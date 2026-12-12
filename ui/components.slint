@@ -1,0 +1,226 @@
+import { Palette } from "theme.slint";
+
+export component PxIcon inherits Image {
+    in property <color> tint: Palette.fg;
+    in property <length> icon-size: 16px;
+    width: icon-size;
+    height: icon-size;
+    image-fit: contain;
+    image-rendering: pixelated;
+    colorize: tint;
+}
+
+export component PxIconButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> active: false;
+    in property <string> tooltip: "";
+    callback clicked();
+
+    width: 30px;
+    height: 30px;
+    background: active ? Palette.accent : (ta.has-hover ? Palette.lighter-bg : Palette.bg);
+    border-width: 2px;
+    border-color: active ? Palette.accent : (ta.has-hover ? Palette.accent : Palette.muted);
+
+    PxIcon {
+        source: root.icon;
+        icon-size: 15px;
+        tint: root.active ? Palette.accent-fg : Palette.fg;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component PxButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> danger: false;
+    in property <bool> success: false;
+    in property <bool> enabled: true;
+    in property <length> px-height: 32px;
+    callback clicked();
+
+    height: px-height;
+    min-width: 74px;
+    opacity: enabled ? 1.0 : 0.45;
+    background: primary
+        ? (ta.has-hover && enabled ? Palette.bright-fg : Palette.accent)
+        : (ta.has-hover && enabled ? Palette.lighter-bg : Palette.darker-bg);
+    border-width: 2px;
+    border-color: primary
+        ? Palette.bright-fg
+        : (danger ? Palette.red : (success ? Palette.green : (ta.has-hover ? Palette.accent : Palette.muted)));
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        alignment: center;
+        Text {
+            text: root.label;
+            font-family: Palette.font-family;
+            font-size: 11.5px;
+            font-weight: 800;
+            color: primary
+                ? Palette.accent-fg
+                : (danger ? Palette.red : (success ? Palette.green : Palette.bright-fg));
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component PxChip inherits Rectangle {
+    in property <string> label;
+    in property <color> border-tint: Palette.muted;
+    in property <color> text-tint: Palette.fg;
+    in property <color> bg-tint: Palette.darker-bg;
+    in property <bool> clickable: false;
+    callback clicked();
+
+    height: 26px;
+    background: (clickable && ta.has-hover) ? Palette.lighter-bg : bg-tint;
+    border-width: 2px;
+    border-color: border-tint;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        alignment: center;
+        Text {
+            text: root.label;
+            font-family: Palette.font-family;
+            font-size: 10.5px;
+            font-weight: 700;
+            color: root.text-tint;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.clickable;
+        mouse-cursor: root.clickable ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component PxSwitch inherits Rectangle {
+    in-out property <bool> checked: false;
+    callback toggled(bool);
+
+    width: 42px;
+    height: 22px;
+    background: Palette.darker-bg;
+    border-width: 2px;
+    border-color: checked ? Palette.accent : Palette.muted;
+
+    Rectangle {
+        width: 14px;
+        height: 12px;
+        y: 3px;
+        x: root.checked ? (parent.width - self.width - 4px) : 4px;
+        background: root.checked ? Palette.accent : Palette.muted;
+        animate x { duration: 100ms; }
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}
+
+export component PxInput inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder: "";
+    in property <bool> password: false;
+    in property <length> px-height: 34px;
+    callback accepted(string);
+    callback edited(string);
+
+    height: px-height;
+    background: Palette.darker-bg;
+    border-width: 2px;
+    border-color: inp.has-focus ? Palette.accent : Palette.muted;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        alignment: stretch;
+
+        Rectangle {
+            horizontal-stretch: 1;
+            clip: true;
+
+            if root.text == "" : Text {
+                text: root.placeholder;
+                font-family: Palette.font-family;
+                font-size: 11.5px;
+                color: Palette.dark-fg;
+                vertical-alignment: center;
+                height: parent.height;
+                width: parent.width;
+            }
+
+            inp := TextInput {
+                text <=> root.text;
+                font-family: Palette.font-family;
+                font-size: 11.5px;
+                color: Palette.bright-fg;
+                selection-background-color: Palette.accent;
+                selection-foreground-color: Palette.accent-fg;
+                input-type: root.password ? InputType.password : InputType.text;
+                vertical-alignment: center;
+                width: parent.width;
+                height: parent.height;
+                accepted => { root.accepted(self.text); }
+                edited => { root.edited(self.text); }
+            }
+        }
+    }
+}
+
+export component PxSpriteTile inherits Rectangle {
+    in property <string> initials: "AP";
+    in property <int> accent-index: 0;
+    in property <length> tile-size: 38px;
+
+    width: tile-size;
+    height: tile-size;
+    background: Palette.darker-bg;
+    border-width: 2px;
+    border-color: Palette.lighter-bg;
+
+    // Subtle pixel corner accent notch
+    Rectangle {
+        x: 2px;
+        y: 2px;
+        width: 5px;
+        height: 5px;
+        background: Palette.sprite-color(root.accent-index);
+    }
+
+    Text {
+        text: root.initials;
+        font-family: Palette.font-family;
+        font-size: tile-size > 44px ? 16px : 13px;
+        font-weight: 800;
+        color: Palette.sprite-color(root.accent-index);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        width: parent.width;
+        height: parent.height;
+    }
+}

@@ -1,0 +1,498 @@
+import { ScrollView, ComboBox } from "std-widgets.slint";
+import { Palette, UiReadmeBlock, UiScreenshotItem } from "theme.slint";
+import { PxIcon, PxButton, PxChip, PxSpriteTile } from "components.slint";
+import { ReadmeBlockList } from "readme_view.slint";
+
+export component DetailView inherits Rectangle {
+    in property <string> full-name;
+    in property <string> name;
+    in property <string> owner;
+    in property <string> initials;
+    in property <int> accent-index: 0;
+    in property <string> description;
+    in property <string> license: "MIT";
+    in property <string> pushed-text: "";
+    in property <string> stars-text: "0";
+    in property <string> forks-text: "0";
+    in property <string> issues-text: "0";
+    in property <string> install-target-text: "~/.local/bin/";
+
+    in property <bool> starred: false;
+    in property <bool> star-busy: false;
+
+    // Release & Asset selectors
+    in property <string> channel: "stable"; // stable | prerelease | all
+    in property <[string]> version-options;
+    in-out property <int> selected-version-index: 0;
+    in property <[string]> asset-options;
+    in-out property <int> selected-asset-index: 0;
+    in property <string> selected-asset-badge: "ARCH MATCH";
+    in property <string> install-btn-label: "УСТАНОВИТЬ";
+
+    // Installation status
+    in property <bool> installed: false;
+    in property <bool> has-update: false;
+    in property <string> installed-version: "";
+    in property <bool> installing: false;
+    in property <float> install-progress: 0.0;
+    in property <string> install-stage: "";
+
+    // Screenshots + README + Translation
+    in property <[UiScreenshotItem]> screenshots;
+    in property <string> readme-tab: "overview"; // overview | changelog | full
+    in property <[UiReadmeBlock]> readme-blocks;
+    in property <bool> readme-loading: false;
+    in property <bool> translated: false;
+    in property <bool> translating: false;
+    in property <string> translator-label: "DEEPL: RU";
+
+    callback toggle-star();
+    callback open-github();
+    callback set-channel(string);
+    callback version-changed(int);
+    callback asset-changed(int);
+    callback install-clicked();
+    callback cancel-install-clicked();
+    callback launch-clicked();
+    callback uninstall-clicked();
+    callback set-readme-tab(string);
+    callback toggle-translate();
+    callback copy-code(string);
+    callback open-screenshot(int);
+    callback open-url(string);
+
+    background: Palette.bg;
+
+    ScrollView {
+        width: parent.width;
+        height: parent.height;
+
+        VerticalLayout {
+            padding: 18px;
+            spacing: 14px;
+
+            // 1. Hero Card
+            Rectangle {
+                background: Palette.dark-bg;
+                border-width: 2px;
+                border-color: Palette.muted;
+
+                HorizontalLayout {
+                    padding: 15px;
+                    spacing: 14px;
+
+                    PxSpriteTile {
+                        initials: root.initials;
+                        accent-index: root.accent-index;
+                        tile-size: 52px;
+                    }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 5px;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: stretch;
+
+                            Text {
+                                text: root.name;
+                                font-family: Palette.font-family;
+                                font-size: 18px;
+                                font-weight: 800;
+                                color: Palette.bright-fg;
+                                vertical-alignment: center;
+                            }
+
+                            PxChip {
+                                label: root.selected-asset-badge;
+                                border-tint: Palette.green;
+                                text-tint: Palette.green;
+                                y: (parent.height - self.height) / 2;
+                            }
+
+                            Rectangle { horizontal-stretch: 1; }
+
+                            // Interactive GitHub Star Button
+                            PxChip {
+                                label: root.star-busy
+                                    ? "★ …"
+                                    : (root.starred ? ("★ STARRED · " + root.stars-text) : ("☆ STAR · " + root.stars-text));
+                                border-tint: root.starred ? Palette.yellow : Palette.muted;
+                                text-tint: root.starred ? Palette.yellow : Palette.fg;
+                                clickable: !root.star-busy;
+                                y: (parent.height - self.height) / 2;
+                                clicked => { root.toggle-star(); }
+                            }
+
+                            PxChip {
+                                label: "↗ GITHUB";
+                                clickable: true;
+                                y: (parent.height - self.height) / 2;
+                                clicked => { root.open-github(); }
+                            }
+                        }
+
+                        Text {
+                            text: "@" + root.owner + " · " + root.license + (root.pushed-text != "" ? (" · PUSH: " + root.pushed-text) : "");
+                            font-family: Palette.font-family;
+                            font-size: 11px;
+                            color: Palette.dark-fg;
+                        }
+
+                        Text {
+                            text: root.description;
+                            font-family: Palette.font-family;
+                            font-size: 12px;
+                            color: Palette.fg;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+
+            // 2. Channel + Asset + Version + Primary CTA
+            VerticalLayout {
+                spacing: 8px;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: space-between;
+
+                    // Channel Segmented Tabs
+                    Rectangle {
+                        height: 28px;
+                        background: Palette.darker-bg;
+                        border-width: 2px;
+                        border-color: Palette.muted;
+
+                        HorizontalLayout {
+                            for ch in [
+                                { id: "stable", label: "СТАБИЛЬНАЯ" },
+                                { id: "prerelease", label: "PRE-RELEASE" },
+                                { id: "all", label: "ВСЕ" },
+                            ] : Rectangle {
+                                min-width: 94px;
+                                background: root.channel == ch.id ? Palette.accent : (c-ta.has-hover ? Palette.lighter-bg : transparent);
+                                Text {
+                                    text: ch.label;
+                                    font-family: Palette.font-family;
+                                    font-size: 10px;
+                                    font-weight: 800;
+                                    color: root.channel == ch.id ? Palette.accent-fg : Palette.dark-fg;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    width: parent.width;
+                                    height: parent.height;
+                                }
+                                c-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.set-channel(ch.id); }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.installed : Text {
+                        text: "● УСТАНОВЛЕНО: " + root.installed-version;
+                        font-family: Palette.font-family;
+                        font-size: 11px;
+                        font-weight: 800;
+                        color: Palette.green;
+                        vertical-alignment: center;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: stretch;
+
+                    VerticalLayout {
+                        horizontal-stretch: 2;
+                        spacing: 4px;
+                        Text {
+                            text: "РЕСУРС (УМНЫЙ ПОДБОР ПОД ARCH/LINUX)";
+                            font-family: Palette.font-family;
+                            font-size: 9.5px;
+                            font-weight: 800;
+                            color: Palette.dark-fg;
+                        }
+                        ComboBox {
+                            model: root.asset-options;
+                            current-index <=> root.selected-asset-index;
+                            height: 34px;
+                            selected => { root.asset-changed(self.current-index); }
+                        }
+                    }
+
+                    VerticalLayout {
+                        width: 150px;
+                        spacing: 4px;
+                        Text {
+                            text: "ВЕРСИЯ";
+                            font-family: Palette.font-family;
+                            font-size: 9.5px;
+                            font-weight: 800;
+                            color: Palette.dark-fg;
+                        }
+                        ComboBox {
+                            model: root.version-options;
+                            current-index <=> root.selected-version-index;
+                            height: 34px;
+                            selected => { root.version-changed(self.current-index); }
+                        }
+                    }
+
+                    // Primary CTA / Progress / Installed controls
+                    VerticalLayout {
+                        width: 245px;
+                        spacing: 4px;
+                        Text {
+                            text: root.installing ? root.install-stage : "ДЕЙСТВИЕ";
+                            font-family: Palette.font-family;
+                            font-size: 9.5px;
+                            font-weight: 800;
+                            color: root.installing ? Palette.yellow : Palette.dark-fg;
+                        }
+
+                        if !root.installing && !root.installed : PxButton {
+                            label: "↓ " + root.install-btn-label;
+                            primary: true;
+                            px-height: 34px;
+                            enabled: root.asset-options.length > 0;
+                            clicked => { root.install-clicked(); }
+                        }
+
+                        if !root.installing && root.installed : HorizontalLayout {
+                            spacing: 6px;
+                            if root.has-update : PxButton {
+                                horizontal-stretch: 1;
+                                label: "↑ ОБНОВИТЬ";
+                                primary: true;
+                                px-height: 34px;
+                                clicked => { root.install-clicked(); }
+                            }
+                            if !root.has-update : PxButton {
+                                horizontal-stretch: 1;
+                                label: "▶ ОТКРЫТЬ";
+                                success: true;
+                                px-height: 34px;
+                                clicked => { root.launch-clicked(); }
+                            }
+                            PxButton {
+                                label: "УДАЛИТЬ";
+                                danger: true;
+                                px-height: 34px;
+                                clicked => { root.uninstall-clicked(); }
+                            }
+                        }
+
+                        if root.installing : HorizontalLayout {
+                            spacing: 6px;
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 34px;
+                                background: Palette.darker-bg;
+                                border-width: 2px;
+                                border-color: Palette.accent;
+
+                                Rectangle {
+                                    x: 2px;
+                                    y: 2px;
+                                    height: parent.height - 4px;
+                                    width: Math.max(0px, (parent.width - 4px) * root.install-progress);
+                                    background: Palette.accent;
+                                }
+                                Text {
+                                    text: Math.round(root.install-progress * 100) + "%";
+                                    font-family: Palette.font-family;
+                                    font-size: 11px;
+                                    font-weight: 800;
+                                    color: Palette.bright-fg;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    width: parent.width;
+                                    height: parent.height;
+                                }
+                            }
+                            PxButton {
+                                label: "✕";
+                                danger: true;
+                                px-height: 34px;
+                                clicked => { root.cancel-install-clicked(); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Stats Strip
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: stretch;
+
+                for st in [
+                    { k: "ЗВЁЗДЫ", v: "★ " + root.stars-text, c: Palette.yellow },
+                    { k: "ФОРКИ", v: root.forks-text, c: Palette.bright-fg },
+                    { k: "ISSUES", v: root.issues-text, c: Palette.red },
+                    { k: "ЦЕЛЬ УСТАНОВКИ", v: root.install-target-text, c: Palette.green },
+                ] : Rectangle {
+                    horizontal-stretch: 1;
+                    height: 52px;
+                    background: Palette.dark-bg;
+                    border-width: 2px;
+                    border-color: Palette.lighter-bg;
+
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 2px;
+                        Text { text: st.k; font-family: Palette.font-family; font-size: 9.5px; font-weight: 700; color: Palette.dark-fg; }
+                        Text { text: st.v; font-family: Palette.font-family; font-size: 12.5px; font-weight: 800; color: st.c; overflow: elide; }
+                    }
+                }
+            }
+
+            // 4. Screenshot Gallery Carousel (extracted cleanly from README!)
+            if root.screenshots.length > 0 : VerticalLayout {
+                spacing: 6px;
+                Text {
+                    text: "// ГАЛЕРЕЯ СКРИНШОТОВ (" + root.screenshots.length + ") — НАЖМИТЕ ДЛЯ ПРОСМОТРА";
+                    font-family: Palette.font-family;
+                    font-size: 10px;
+                    font-weight: 800;
+                    color: Palette.dark-fg;
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    height: 124px;
+
+                    for shot[idx] in root.screenshots : Rectangle {
+                        horizontal-stretch: 1;
+                        max-width: 300px;
+                        background: Palette.darker-bg;
+                        border-width: 2px;
+                        border-color: s-ta.has-hover ? Palette.accent : Palette.muted;
+                        clip: true;
+
+                        if shot.loaded : Image {
+                            source: shot.image;
+                            width: parent.width - 4px;
+                            height: parent.height - 24px;
+                            x: 2px;
+                            y: 2px;
+                            image-fit: contain;
+                        }
+                        if !shot.loaded : Text {
+                            text: "[LOADING IMG " + (idx + 1) + "]";
+                            font-family: Palette.font-family;
+                            font-size: 10.5px;
+                            color: Palette.accent;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            width: parent.width;
+                            height: parent.height - 22px;
+                        }
+
+                        Rectangle {
+                            y: parent.height - 22px;
+                            width: parent.width;
+                            height: 22px;
+                            background: Palette.dark-bg;
+                            Text {
+                                text: shot.alt;
+                                font-family: Palette.font-family;
+                                font-size: 9.5px;
+                                color: Palette.dark-fg;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                width: parent.width;
+                                height: parent.height;
+                                overflow: elide;
+                            }
+                        }
+
+                        s-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.open-screenshot(idx); }
+                        }
+                    }
+                }
+            }
+
+            // 5. Storefront README Panel with Native Blocks & Translation Toggle
+            Rectangle {
+                background: Palette.dark-bg;
+                border-width: 2px;
+                border-color: Palette.muted;
+
+                VerticalLayout {
+                    padding: 15px;
+                    spacing: 12px;
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        spacing: 10px;
+
+                        // README Tabs
+                        Rectangle {
+                            height: 30px;
+                            background: Palette.darker-bg;
+                            border-width: 2px;
+                            border-color: Palette.muted;
+
+                            HorizontalLayout {
+                                for tab in [
+                                    { id: "overview", label: "ОБЗОР" },
+                                    { id: "changelog", label: "ЧТО НОВОГО" },
+                                    { id: "full", label: "ПОЛНЫЙ README" },
+                                ] : Rectangle {
+                                    min-width: 96px;
+                                    background: root.readme-tab == tab.id ? Palette.accent : (t-ta.has-hover ? Palette.lighter-bg : transparent);
+                                    Text {
+                                        text: tab.label;
+                                        font-family: Palette.font-family;
+                                        font-size: 10.5px;
+                                        font-weight: 800;
+                                        color: root.readme-tab == tab.id ? Palette.accent-fg : Palette.dark-fg;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                        width: parent.width;
+                                        height: parent.height;
+                                    }
+                                    t-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.set-readme-tab(tab.id); }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Translation control
+                        HorizontalLayout {
+                            spacing: 8px;
+                            PxChip {
+                                label: root.translating
+                                    ? "ПЕРЕВОД…"
+                                    : (root.translated ? ("✓ " + root.translator-label + " · ОРИГИНАЛ") : ("[TR] ПЕРЕВЕСТИ (" + root.translator-label + ")"));
+                                border-tint: root.translated ? Palette.green : Palette.accent;
+                                text-tint: root.translated ? Palette.green : Palette.accent;
+                                clickable: !root.translating;
+                                y: (parent.height - self.height) / 2;
+                                clicked => { root.toggle-translate(); }
+                            }
+                        }
+                    }
+
+                    Rectangle { height: 2px; background: Palette.lighter-bg; }
+
+                    ReadmeBlockList {
+                        blocks: root.readme-blocks;
+                        loading: root.readme-loading;
+                        copy-code(code) => { root.copy-code(code); }
+                        open-url(url) => { root.open-url(url); }
+                    }
+                }
+            }
+        }
+    }
+}

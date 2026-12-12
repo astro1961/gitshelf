@@ -1,0 +1,788 @@
+import { ScrollView } from "std-widgets.slint";
+import { Palette, UiAppItem } from "theme.slint";
+import { PxIcon, PxChip, PxSpriteTile } from "components.slint";
+
+component AppGridCard inherits Rectangle {
+    in property <UiAppItem> item;
+    in property <bool> selected: false;
+    callback clicked();
+
+    height: 158px;
+
+    // Hard 4px pixel shadow
+    Rectangle {
+        x: 4px;
+        y: 4px;
+        width: parent.width - 4px;
+        height: parent.height - 4px;
+        background: Palette.darker-bg;
+    }
+
+    // Main sharp card surface
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width - 4px;
+        height: parent.height - 4px;
+        background: ta.has-hover ? Palette.lighter-bg : Palette.dark-bg;
+        border-width: 2px;
+        border-color: root.selected ? Palette.accent : (ta.has-hover ? Palette.accent : Palette.muted);
+
+        VerticalLayout {
+            padding: 13px;
+            spacing: 9px;
+
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: stretch;
+
+                PxSpriteTile {
+                    initials: root.item.initials;
+                    accent-index: root.item.accent_index;
+                    tile-size: 38px;
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+
+                    Text {
+                        text: root.item.name;
+                        font-family: Palette.font-family;
+                        font-size: 13.5px;
+                        font-weight: 800;
+                        color: Palette.bright-fg;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: "@" + root.item.owner;
+                        font-family: Palette.font-family;
+                        font-size: 10.5px;
+                        color: Palette.dark-fg;
+                        overflow: elide;
+                    }
+                }
+
+                Rectangle {
+                    y: 0px;
+                    height: 20px;
+                    background: Palette.darker-bg;
+                    border-width: 1px;
+                    border-color: root.item.has_update
+                        ? Palette.yellow
+                        : (root.item.installed ? Palette.green : Palette.muted);
+
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        Text {
+                            text: root.item.has_update
+                                ? "[UPDATE]"
+                                : (root.item.installed ? "[INSTALLED]" : root.item.version);
+                            font-family: Palette.font-family;
+                            font-size: 9.5px;
+                            font-weight: 800;
+                            color: root.item.has_update
+                                ? Palette.yellow
+                                : (root.item.installed ? Palette.green : Palette.dark-fg);
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            Text {
+                text: root.item.description;
+                font-family: Palette.font-family;
+                font-size: 11.5px;
+                color: Palette.fg;
+                wrap: word-wrap;
+                vertical-stretch: 1;
+                overflow: elide;
+            }
+
+            Rectangle { height: 1px; background: Palette.muted; }
+
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: space-between;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    HorizontalLayout {
+                        spacing: 4px;
+                        PxIcon {
+                            source: @image-url("../assets/icons/star.svg");
+                            icon-size: 11px;
+                            tint: Palette.yellow;
+                            y: (parent.height - self.height) / 2;
+                        }
+                        Text {
+                            text: root.item.stars_text;
+                            font-family: Palette.font-family;
+                            font-size: 10.5px;
+                            font-weight: 700;
+                            color: Palette.yellow;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Text {
+                        text: "↓ " + root.item.downloads_text;
+                        font-family: Palette.font-family;
+                        font-size: 10.5px;
+                        color: Palette.dark-fg;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Rectangle {
+                    height: 20px;
+                    background: Palette.darker-bg;
+                    border-width: 1px;
+                    border-color: Palette.muted;
+
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        spacing: 4px;
+                        PxIcon {
+                            source: @image-url("../assets/icons/linux.svg");
+                            icon-size: 11px;
+                            tint: Palette.cyan;
+                            y: (parent.height - self.height) / 2;
+                        }
+                        Text {
+                            text: root.item.format_tag;
+                            font-family: Palette.font-family;
+                            font-size: 10px;
+                            font-weight: 700;
+                            color: Palette.cyan;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+}
+
+component AppListRow inherits Rectangle {
+    in property <UiAppItem> item;
+    in property <bool> selected: false;
+    callback clicked();
+    callback quick-action();
+
+    height: 52px;
+
+    Rectangle {
+        x: 3px;
+        y: 3px;
+        width: parent.width - 3px;
+        height: parent.height - 3px;
+        background: Palette.darker-bg;
+    }
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width - 3px;
+        height: parent.height - 3px;
+        background: root.selected ? Palette.lighter-bg : (ta.has-hover ? Palette.lighter-bg : Palette.dark-bg);
+        border-width: 2px;
+        border-color: root.selected ? Palette.accent : (ta.has-hover ? Palette.accent : Palette.lighter-bg);
+
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+
+        HorizontalLayout {
+            padding-left: 11px;
+            padding-right: 11px;
+            spacing: 12px;
+            alignment: stretch;
+
+            // Name + Owner
+            HorizontalLayout {
+                width: 225px;
+                spacing: 9px;
+
+                PxSpriteTile {
+                    initials: root.item.initials;
+                    accent-index: root.item.accent_index;
+                    tile-size: 30px;
+                    y: (parent.height - self.height) / 2;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: root.item.name;
+                        font-family: Palette.font-family;
+                        font-size: 12px;
+                        font-weight: 800;
+                        color: Palette.bright-fg;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: "@" + root.item.owner;
+                        font-family: Palette.font-family;
+                        font-size: 10px;
+                        color: Palette.dark-fg;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            // 1-line Description
+            Text {
+                text: root.item.description;
+                font-family: Palette.font-family;
+                font-size: 11.5px;
+                color: Palette.fg;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+
+            // Format
+            Rectangle {
+                width: 86px;
+                height: 22px;
+                y: (parent.height - self.height) / 2;
+                background: Palette.darker-bg;
+                border-width: 1px;
+                border-color: Palette.muted;
+                Text {
+                    text: root.item.format_tag;
+                    font-family: Palette.font-family;
+                    font-size: 10px;
+                    font-weight: 700;
+                    color: Palette.cyan;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    width: parent.width;
+                    height: parent.height;
+                }
+            }
+
+            // Version
+            Text {
+                width: 78px;
+                text: root.item.version;
+                font-family: Palette.font-family;
+                font-size: 11px;
+                color: Palette.yellow;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            // Rating
+            Text {
+                width: 116px;
+                text: "★ " + root.item.stars_text + " · ↓ " + root.item.downloads_text;
+                font-family: Palette.font-family;
+                font-size: 10.5px;
+                color: Palette.dark-fg;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            // Action button
+            Rectangle {
+                width: 104px;
+                height: 28px;
+                y: (parent.height - self.height) / 2;
+                background: act-ta.has-hover ? Palette.accent : Palette.darker-bg;
+                border-width: 2px;
+                border-color: root.item.installed ? Palette.green : Palette.accent;
+
+                Text {
+                    text: root.item.installed ? "[ OPEN ]" : "[ ↓ GET ]";
+                    font-family: Palette.font-family;
+                    font-size: 10.5px;
+                    font-weight: 800;
+                    color: act-ta.has-hover
+                        ? Palette.accent-fg
+                        : (root.item.installed ? Palette.green : Palette.accent);
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    width: parent.width;
+                    height: parent.height;
+                }
+                act-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.quick-action(); }
+                }
+            }
+        }
+    }
+}
+
+component AppRailCard inherits Rectangle {
+    in property <UiAppItem> item;
+    in property <bool> selected: false;
+    callback clicked();
+
+    height: 58px;
+
+    Rectangle {
+        x: root.selected ? 3px : 0px;
+        y: root.selected ? 3px : 0px;
+        width: parent.width - 3px;
+        height: parent.height - 3px;
+        background: Palette.darker-bg;
+        visible: root.selected;
+    }
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width - 3px;
+        height: parent.height - 3px;
+        background: root.selected ? Palette.lighter-bg : (ta.has-hover ? Palette.bg : Palette.dark-bg);
+        border-width: 2px;
+        border-color: root.selected ? Palette.accent : (ta.has-hover ? Palette.muted : Palette.lighter-bg);
+
+        HorizontalLayout {
+            padding: 8px;
+            spacing: 9px;
+
+            PxSpriteTile {
+                initials: root.item.initials;
+                accent-index: root.item.accent_index;
+                tile-size: 32px;
+                y: (parent.height - self.height) / 2;
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text {
+                        text: root.item.name;
+                        font-family: Palette.font-family;
+                        font-size: 12px;
+                        font-weight: 800;
+                        color: Palette.bright-fg;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: "★ " + root.item.stars_text;
+                        font-family: Palette.font-family;
+                        font-size: 10px;
+                        font-weight: 700;
+                        color: Palette.yellow;
+                    }
+                }
+                Text {
+                    text: "@" + root.item.owner + " · " + root.item.version + " · " + root.item.format_tag;
+                    font-family: Palette.font-family;
+                    font-size: 10px;
+                    color: Palette.dark-fg;
+                    overflow: elide;
+                }
+            }
+        }
+
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+}
+
+export component TopBar inherits Rectangle {
+    in property <string> page-title: "ОБЗОР";
+    in-out property <string> search-query: "";
+    in property <string> platform-chip: "LINUX · x86_64";
+    in property <string> sort-label: "TOP";
+    in property <string> view-mode: "grid"; // "grid" | "list"
+    in property <bool> detail-open: false;
+    in property <bool> searching: false;
+
+    callback search-edited(string);
+    callback search-submitted(string);
+    callback cycle-sort();
+    callback set-view-mode(string);
+    callback close-detail();
+
+    height: 52px;
+    background: Palette.dark-bg;
+
+    Rectangle {
+        y: parent.height - 2px;
+        width: parent.width;
+        height: 2px;
+        background: Palette.muted;
+    }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-bottom: 2px;
+        spacing: 10px;
+        alignment: stretch;
+
+        Text {
+            text: "[ " + root.page-title + " ]";
+            font-family: Palette.font-family;
+            font-size: 13.5px;
+            font-weight: 800;
+            color: Palette.bright-fg;
+            vertical-alignment: center;
+        }
+
+        // Search input box
+        Rectangle {
+            horizontal-stretch: 1;
+            max-width: 440px;
+            height: 32px;
+            y: (parent.height - self.height) / 2;
+            background: Palette.darker-bg;
+            border-width: 2px;
+            border-color: search-inp.has-focus ? Palette.accent : Palette.muted;
+
+            HorizontalLayout {
+                padding-left: 9px;
+                padding-right: 7px;
+                spacing: 8px;
+
+                PxIcon {
+                    source: @image-url("../assets/icons/search.svg");
+                    icon-size: 14px;
+                    tint: root.searching ? Palette.yellow : Palette.dark-fg;
+                    y: (parent.height - self.height) / 2;
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    clip: true;
+
+                    if root.search-query == "" : Text {
+                        text: "Поиск репозитория или owner/repo (Enter)…";
+                        font-family: Palette.font-family;
+                        font-size: 11.5px;
+                        color: Palette.dark-fg;
+                        vertical-alignment: center;
+                        width: parent.width;
+                        height: parent.height;
+                    }
+
+                    search-inp := TextInput {
+                        text <=> root.search-query;
+                        font-family: Palette.font-family;
+                        font-size: 11.5px;
+                        color: Palette.bright-fg;
+                        selection-background-color: Palette.accent;
+                        selection-foreground-color: Palette.accent-fg;
+                        vertical-alignment: center;
+                        width: parent.width;
+                        height: parent.height;
+                        edited => { root.search-edited(self.text); }
+                        accepted => { root.search-submitted(self.text); }
+                    }
+                }
+
+                Rectangle {
+                    height: 18px;
+                    min-width: 20px;
+                    y: (parent.height - self.height) / 2;
+                    background: Palette.lighter-bg;
+                    border-width: 1px;
+                    border-color: Palette.muted;
+                    Text {
+                        text: "/";
+                        font-family: Palette.font-family;
+                        font-size: 10px;
+                        font-weight: 700;
+                        color: Palette.bright-fg;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        width: parent.width;
+                        height: parent.height;
+                    }
+                }
+            }
+        }
+
+        if !root.detail-open : PxChip {
+            label: root.platform-chip;
+            border-tint: Palette.accent;
+            text-tint: Palette.accent;
+            y: (parent.height - self.height) / 2;
+        }
+
+        if !root.detail-open : PxChip {
+            label: "SORT: " + root.sort-label + " ▾";
+            clickable: true;
+            y: (parent.height - self.height) / 2;
+            clicked => { root.cycle-sort(); }
+        }
+
+        Rectangle { horizontal-stretch: 1; }
+
+        // Segmented Grid / List Switcher
+        Rectangle {
+            height: 30px;
+            y: (parent.height - self.height) / 2;
+            background: Palette.darker-bg;
+            border-width: 2px;
+            border-color: Palette.muted;
+
+            HorizontalLayout {
+                spacing: 0px;
+
+                Rectangle {
+                    min-width: 82px;
+                    background: root.view-mode == "grid" ? Palette.accent : (g-ta.has-hover ? Palette.lighter-bg : transparent);
+
+                    HorizontalLayout {
+                        padding-left: 9px;
+                        padding-right: 9px;
+                        spacing: 5px;
+                        alignment: center;
+                        PxIcon {
+                            source: @image-url("../assets/icons/grid.svg");
+                            icon-size: 12px;
+                            tint: root.view-mode == "grid" ? Palette.accent-fg : Palette.dark-fg;
+                            y: (parent.height - self.height) / 2;
+                        }
+                        Text {
+                            text: "ПЛИТКИ";
+                            font-family: Palette.font-family;
+                            font-size: 10.5px;
+                            font-weight: 800;
+                            color: root.view-mode == "grid" ? Palette.accent-fg : Palette.dark-fg;
+                            vertical-alignment: center;
+                        }
+                    }
+                    g-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.set-view-mode("grid"); }
+                    }
+                }
+
+                Rectangle {
+                    min-width: 82px;
+                    background: root.view-mode == "list" ? Palette.accent : (l-ta.has-hover ? Palette.lighter-bg : transparent);
+
+                    HorizontalLayout {
+                        padding-left: 9px;
+                        padding-right: 9px;
+                        spacing: 5px;
+                        alignment: center;
+                        PxIcon {
+                            source: @image-url("../assets/icons/list.svg");
+                            icon-size: 12px;
+                            tint: root.view-mode == "list" ? Palette.accent-fg : Palette.dark-fg;
+                            y: (parent.height - self.height) / 2;
+                        }
+                        Text {
+                            text: "СПИСОК";
+                            font-family: Palette.font-family;
+                            font-size: 10.5px;
+                            font-weight: 800;
+                            color: root.view-mode == "list" ? Palette.accent-fg : Palette.dark-fg;
+                            vertical-alignment: center;
+                        }
+                    }
+                    l-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.set-view-mode("list"); }
+                    }
+                }
+            }
+        }
+
+        if root.detail-open : PxChip {
+            label: "[✕ ESC]";
+            clickable: true;
+            border-tint: Palette.muted;
+            text-tint: Palette.bright-fg;
+            y: (parent.height - self.height) / 2;
+            clicked => { root.close-detail(); }
+        }
+    }
+}
+
+export component CatalogGridPane inherits Rectangle {
+    in property <[UiAppItem]> items;
+    in property <string> selected-full-name: "";
+    in property <string> empty-message: "Ничего не найдено. Нажмите Enter для поиска на GitHub.";
+    callback app-selected(string);
+
+    background: Palette.bg;
+
+    if items.length == 0 : Text {
+        text: root.empty-message;
+        font-family: Palette.font-family;
+        font-size: 12.5px;
+        color: Palette.dark-fg;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        width: parent.width;
+        height: parent.height;
+    }
+
+    if items.length > 0 : ScrollView {
+        width: parent.width;
+        height: parent.height;
+
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+
+            // Responsive 3-column pixel grid (groups of 3 items per row)
+            for row-idx in Math.ceil(root.items.length / 3) : HorizontalLayout {
+                spacing: 12px;
+                alignment: stretch;
+
+                if (row-idx * 3) < root.items.length : AppGridCard {
+                    horizontal-stretch: 1;
+                    item: root.items[row-idx * 3];
+                    selected: root.items[row-idx * 3].full_name == root.selected-full-name;
+                    clicked => { root.app-selected(root.items[row-idx * 3].full_name); }
+                }
+                if (row-idx * 3 + 1) < root.items.length : AppGridCard {
+                    horizontal-stretch: 1;
+                    item: root.items[row-idx * 3 + 1];
+                    selected: root.items[row-idx * 3 + 1].full_name == root.selected-full-name;
+                    clicked => { root.app-selected(root.items[row-idx * 3 + 1].full_name); }
+                }
+                if (row-idx * 3 + 1) >= root.items.length : Rectangle { horizontal-stretch: 1; }
+
+                if (row-idx * 3 + 2) < root.items.length : AppGridCard {
+                    horizontal-stretch: 1;
+                    item: root.items[row-idx * 3 + 2];
+                    selected: root.items[row-idx * 3 + 2].full_name == root.selected-full-name;
+                    clicked => { root.app-selected(root.items[row-idx * 3 + 2].full_name); }
+                }
+                if (row-idx * 3 + 2) >= root.items.length : Rectangle { horizontal-stretch: 1; }
+            }
+        }
+    }
+}
+
+export component CatalogListPane inherits Rectangle {
+    in property <[UiAppItem]> items;
+    in property <string> selected-full-name: "";
+    in property <string> empty-message: "Ничего не найдено. Нажмите Enter для поиска на GitHub.";
+    callback app-selected(string);
+    callback app-quick-action(string);
+
+    background: Palette.bg;
+
+    if items.length == 0 : Text {
+        text: root.empty-message;
+        font-family: Palette.font-family;
+        font-size: 12.5px;
+        color: Palette.dark-fg;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        width: parent.width;
+        height: parent.height;
+    }
+
+    if items.length > 0 : VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 6px;
+
+        // Compact table header
+        Rectangle {
+            height: 28px;
+            Rectangle {
+                y: parent.height - 2px;
+                width: parent.width;
+                height: 2px;
+                background: Palette.muted;
+            }
+            HorizontalLayout {
+                padding-left: 11px;
+                padding-right: 14px;
+                spacing: 12px;
+                Text { width: 225px; text: "ПРИЛОЖЕНИЕ"; font-family: Palette.font-family; font-size: 10px; font-weight: 800; color: Palette.dark-fg; vertical-alignment: center; }
+                Text { horizontal-stretch: 1; text: "ОПИСАНИЕ"; font-family: Palette.font-family; font-size: 10px; font-weight: 800; color: Palette.dark-fg; vertical-alignment: center; }
+                Text { width: 86px; text: "ФОРМАТ"; font-family: Palette.font-family; font-size: 10px; font-weight: 800; color: Palette.dark-fg; horizontal-alignment: center; vertical-alignment: center; }
+                Text { width: 78px; text: "ВЕРСИЯ"; font-family: Palette.font-family; font-size: 10px; font-weight: 800; color: Palette.dark-fg; vertical-alignment: center; }
+                Text { width: 116px; text: "РЕЙТИНГ"; font-family: Palette.font-family; font-size: 10px; font-weight: 800; color: Palette.dark-fg; vertical-alignment: center; }
+                Text { width: 104px; text: "ДЕЙСТВИЕ"; font-family: Palette.font-family; font-size: 10px; font-weight: 800; color: Palette.dark-fg; horizontal-alignment: center; vertical-alignment: center; }
+            }
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                spacing: 6px;
+                padding-top: 2px;
+                padding-bottom: 12px;
+
+                for app in root.items : AppListRow {
+                    item: app;
+                    selected: app.full_name == root.selected-full-name;
+                    clicked => { root.app-selected(app.full_name); }
+                    quick-action => { root.app-quick-action(app.full_name); }
+                }
+            }
+        }
+    }
+}
+
+export component CatalogRailPane inherits Rectangle {
+    in property <[UiAppItem]> items;
+    in property <string> selected-full-name: "";
+    callback app-selected(string);
+
+    width: 292px;
+    background: Palette.dark-bg;
+
+    Rectangle {
+        x: parent.width - 2px;
+        width: 2px;
+        height: parent.height;
+        background: Palette.muted;
+    }
+
+    VerticalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 6px;
+
+        Text {
+            text: "// КАТАЛОГ (1 КОЛОНКА)";
+            font-family: Palette.font-family;
+            font-size: 10px;
+            font-weight: 800;
+            color: Palette.dark-fg;
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                spacing: 6px;
+                padding-bottom: 8px;
+
+                for app in root.items : AppRailCard {
+                    item: app;
+                    selected: app.full_name == root.selected-full-name;
+                    clicked => { root.app-selected(app.full_name); }
+                }
+            }
+        }
+    }
+}

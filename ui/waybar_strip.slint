@@ -1,0 +1,114 @@
+import { Palette } from "theme.slint";
+
+export component WaybarStrip inherits Rectangle {
+    in property <string> host-label: "ARCH · x86_64";
+    in property <int> updates-count: 0;
+    in property <string> translator-badge: "GOOGLE: RU";
+    in property <string> rate-limit-text: "GH API 60/60";
+    in property <string> status-text: "READY";
+    callback check-updates-clicked();
+
+    height: 30px;
+    background: Palette.darker-bg;
+
+    // Bottom 2px structural divider
+    Rectangle {
+        y: parent.height - 2px;
+        width: parent.width;
+        height: 2px;
+        background: Palette.muted;
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-bottom: 2px;
+        spacing: 12px;
+        alignment: space-between;
+
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+
+            Text {
+                text: "■ OMASTORE // 0.1";
+                font-family: Palette.font-family;
+                font-size: 11px;
+                font-weight: 800;
+                color: Palette.accent;
+                vertical-alignment: center;
+            }
+            Text { text: "│"; font-family: Palette.font-family; font-size: 11px; color: Palette.muted; vertical-alignment: center; }
+
+            HorizontalLayout {
+                spacing: 6px;
+                Rectangle {
+                    width: 6px;
+                    height: 6px;
+                    y: (parent.height - self.height) / 2;
+                    background: Palette.green;
+                }
+                Text {
+                    text: root.host-label;
+                    font-family: Palette.font-family;
+                    font-size: 11px;
+                    color: Palette.dark-fg;
+                    vertical-alignment: center;
+                }
+            }
+
+            Text { text: "│"; font-family: Palette.font-family; font-size: 11px; color: Palette.muted; vertical-alignment: center; }
+            Text {
+                text: "THEME: " + Palette.theme-name;
+                font-family: Palette.font-family;
+                font-size: 11px;
+                color: Palette.dark-fg;
+                vertical-alignment: center;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: end;
+
+            TouchArea {
+                mouse-cursor: pointer;
+                width: upd-lbl.preferred-width;
+                clicked => { root.check-updates-clicked(); }
+                upd-lbl := Text {
+                    text: root.updates-count > 0 ? ("↑ " + root.updates-count + " UPDATES") : "✓ UP TO DATE";
+                    font-family: Palette.font-family;
+                    font-size: 11px;
+                    font-weight: 700;
+                    color: root.updates-count > 0 ? Palette.yellow : Palette.green;
+                    vertical-alignment: center;
+                }
+            }
+            Text { text: "│"; font-family: Palette.font-family; font-size: 11px; color: Palette.muted; vertical-alignment: center; }
+            Text {
+                text: root.translator-badge;
+                font-family: Palette.font-family;
+                font-size: 11px;
+                color: Palette.cyan;
+                vertical-alignment: center;
+            }
+            Text { text: "│"; font-family: Palette.font-family; font-size: 11px; color: Palette.muted; vertical-alignment: center; }
+            Text {
+                text: root.rate-limit-text;
+                font-family: Palette.font-family;
+                font-size: 11px;
+                color: Palette.dark-fg;
+                vertical-alignment: center;
+            }
+            Text { text: "│"; font-family: Palette.font-family; font-size: 11px; color: Palette.muted; vertical-alignment: center; }
+            Text {
+                text: root.status-text;
+                font-family: Palette.font-family;
+                font-size: 11px;
+                font-weight: 700;
+                color: Palette.bright-fg;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

@@ -1,0 +1,490 @@
+import { ScrollView } from "std-widgets.slint";
+import { Palette } from "theme.slint";
+import { PxButton, PxChip, PxIcon, PxInput, PxSwitch } from "components.slint";
+
+component ProviderCard inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 62px;
+    background: active ? Palette.lighter-bg : (ta.has-hover ? Palette.bg : Palette.bg);
+    border-width: 2px;
+    border-color: active ? Palette.accent : (ta.has-hover ? Palette.muted : Palette.lighter-bg);
+
+    VerticalLayout {
+        padding: 9px;
+        spacing: 3px;
+        alignment: center;
+
+        HorizontalLayout {
+            alignment: space-between;
+            Text {
+                text: (root.active ? "[x] " : "[ ] ") + root.title;
+                font-family: Palette.font-family;
+                font-size: 11.5px;
+                font-weight: 800;
+                color: root.active ? Palette.accent : Palette.bright-fg;
+            }
+            if root.active : Text {
+                text: "ACTIVE";
+                font-family: Palette.font-family;
+                font-size: 9.5px;
+                font-weight: 800;
+                color: Palette.green;
+            }
+        }
+        Text {
+            text: root.subtitle;
+            font-family: Palette.font-family;
+            font-size: 10px;
+            color: Palette.dark-fg;
+            overflow: elide;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component SettingsView inherits Rectangle {
+    // Translation settings
+    in-out property <string> tr-provider: "google";
+    in-out property <string> tr-api-key: "";
+    in-out property <string> tr-target-lang: "ru";
+    in-out property <string> tr-endpoint: "";
+    in-out property <string> tr-model: "gpt-4o-mini";
+    in-out property <string> tr-folder-id: "";
+    in-out property <bool> tr-auto: false;
+    in-out property <bool> tr-protect-code: true;
+    in property <string> tr-test-result: "";
+
+    // GitHub auth & cache
+    in-out property <string> gh-token: "";
+    in-out property <string> gh-client-id: "";
+    in property <bool> gh-authenticated: false;
+    in property <string> gh-login: "";
+    in property <string> gh-rate-text: "60/60";
+    in property <string> device-code-text: "";
+    in property <string> device-uri-text: "";
+    in property <string> cache-size-text: "0 KB";
+
+    // Linux install toggles
+    in-out property <bool> inst-desktop: true;
+    in-out property <bool> inst-symlink: true;
+    in-out property <bool> inst-hide-foreign: true;
+
+    callback select-provider(string);
+    callback save-settings();
+    callback test-translator();
+    callback import-gh-cli();
+    callback start-device-flow();
+    callback open-device-url();
+    callback verify-gh-token();
+    callback logout-gh();
+    callback clear-cache();
+
+    background: Palette.bg;
+
+    ScrollView {
+        width: parent.width;
+        height: parent.height;
+
+        HorizontalLayout {
+            padding: 18px;
+            spacing: 16px;
+            alignment: stretch;
+
+            // Left column: Translation providers & options
+            Rectangle {
+                horizontal-stretch: 1.2;
+                background: Palette.dark-bg;
+                border-width: 2px;
+                border-color: Palette.muted;
+
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 12px;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        PxIcon {
+                            source: @image-url("../assets/icons/globe.svg");
+                            icon-size: 15px;
+                            tint: Palette.accent;
+                            y: (parent.height - self.height) / 2;
+                        }
+                        Text {
+                            text: "ПЕРЕВОД ОПИСАНИЙ И README";
+                            font-family: Palette.font-family;
+                            font-size: 13.5px;
+                            font-weight: 800;
+                            color: Palette.bright-fg;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Text {
+                        text: "Переводит текстовые блоки AST (заголовки, абзацы, списки, алерты), сохраняя code-блоки и CLI-команды в оригинале. Кэшируется в SQLite.";
+                        font-family: Palette.font-family;
+                        font-size: 11px;
+                        color: Palette.dark-fg;
+                        wrap: word-wrap;
+                    }
+
+                    Text { text: "ПРОВАЙДЕР ПЕРЕВОДА"; font-family: Palette.font-family; font-size: 9.5px; font-weight: 800; color: Palette.dark-fg; }
+
+                    VerticalLayout {
+                        spacing: 8px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            ProviderCard {
+                                horizontal-stretch: 1;
+                                title: "DeepL API";
+                                subtitle: "Free / Pro ключ · точный тех. перевод";
+                                active: root.tr-provider == "deepl";
+                                clicked => { root.select-provider("deepl"); }
+                            }
+                            ProviderCard {
+                                horizontal-stretch: 1;
+                                title: "Google Translate";
+                                subtitle: "Быстрый перевод (без ключа или Cloud API)";
+                                active: root.tr-provider == "google";
+                                clicked => { root.select-provider("google"); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            ProviderCard {
+                                horizontal-stretch: 1;
+                                title: "LibreTranslate";
+                                subtitle: "Open-source / свой локальный инстанс";
+                                active: root.tr-provider == "libretranslate";
+                                clicked => { root.select-provider("libretranslate"); }
+                            }
+                            ProviderCard {
+                                horizontal-stretch: 1;
+                                title: "OpenAI-совм. LLM";
+                                subtitle: "OpenAI, Gemini, Ollama, OpenRouter";
+                                active: root.tr-provider == "openai";
+                                clicked => { root.select-provider("openai"); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            ProviderCard {
+                                horizontal-stretch: 1;
+                                title: "Yandex / Microsoft";
+                                subtitle: "Облачный API по ключу (Yandex Cloud / Azure)";
+                                active: root.tr-provider == "yandex" || root.tr-provider == "microsoft";
+                                clicked => { root.select-provider(root.tr-provider == "yandex" ? "microsoft" : "yandex"); }
+                            }
+                            ProviderCard {
+                                horizontal-stretch: 1;
+                                title: "Отключён";
+                                subtitle: "Показывать описания только на языке оригинала";
+                                active: root.tr-provider == "disabled";
+                                clicked => { root.select-provider("disabled"); }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 10px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            Text { text: "API KEY (ХРАНИТСЯ С CHMOD 0600)"; font-family: Palette.font-family; font-size: 9.5px; font-weight: 800; color: Palette.dark-fg; }
+                            PxInput {
+                                text <=> root.tr-api-key;
+                                password: true;
+                                placeholder: "Ключ API (для Google бесплатно можно оставить пустым)";
+                            }
+                        }
+                        VerticalLayout {
+                            width: 140px;
+                            spacing: 4px;
+                            Text { text: "ЯЗЫК (RU/EN/DE…)"; font-family: Palette.font-family; font-size: 9.5px; font-weight: 800; color: Palette.dark-fg; }
+                            PxInput {
+                                text <=> root.tr-target-lang;
+                                placeholder: "ru";
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 10px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            Text { text: "ENDPOINT URL"; font-family: Palette.font-family; font-size: 9.5px; font-weight: 800; color: Palette.dark-fg; }
+                            PxInput {
+                                text <=> root.tr-endpoint;
+                                placeholder: "https://api-free.deepl.com/v2/translate";
+                            }
+                        }
+                        VerticalLayout {
+                            width: 170px;
+                            spacing: 4px;
+                            Text { text: "MODEL / REGION"; font-family: Palette.font-family; font-size: 9.5px; font-weight: 800; color: Palette.dark-fg; }
+                            PxInput {
+                                text <=> root.tr-model;
+                                placeholder: "gpt-4o-mini";
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        PxButton {
+                            label: "СОХРАНИТЬ НАСТРОЙКИ";
+                            primary: true;
+                            clicked => { root.save-settings(); }
+                        }
+                        PxButton {
+                            label: "ТЕСТ ПЕРЕВОДА";
+                            clicked => { root.test-translator(); }
+                        }
+                        if root.tr-test-result != "" : Text {
+                            text: root.tr-test-result;
+                            font-family: Palette.font-family;
+                            font-size: 11px;
+                            color: Palette.green;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: Palette.muted; }
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            Text { text: "Автоперевод открытой карточки"; font-family: Palette.font-family; font-size: 11.5px; font-weight: 700; color: Palette.bright-fg; }
+                            Text { text: "Если выкл — перевод запускается кнопкой [ПЕРЕВЕСТИ]"; font-family: Palette.font-family; font-size: 10px; color: Palette.dark-fg; }
+                        }
+                        PxSwitch {
+                            checked <=> root.tr-auto;
+                            y: (parent.height - self.height) / 2;
+                            toggled => { root.save-settings(); }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            Text { text: "Защита блоков кода и CLI-команд"; font-family: Palette.font-family; font-size: 11.5px; font-weight: 700; color: Palette.bright-fg; }
+                            Text { text: "Не отправляет fenced code blocks в переводчик"; font-family: Palette.font-family; font-size: 10px; color: Palette.dark-fg; }
+                        }
+                        PxSwitch {
+                            checked <=> root.tr-protect-code;
+                            y: (parent.height - self.height) / 2;
+                            toggled => { root.save-settings(); }
+                        }
+                    }
+                }
+            }
+
+            // Right column: GitHub Auth + Omarchy Linux installation
+            VerticalLayout {
+                horizontal-stretch: 0.85;
+                spacing: 14px;
+
+                Rectangle {
+                    background: Palette.dark-bg;
+                    border-width: 2px;
+                    border-color: Palette.muted;
+
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 10px;
+                        alignment: start;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                PxIcon {
+                                    source: @image-url("../assets/icons/key.svg");
+                                    icon-size: 15px;
+                                    tint: Palette.yellow;
+                                    y: (parent.height - self.height) / 2;
+                                }
+                                Text {
+                                    text: "GITHUB АВТОРИЗАЦИЯ И ЗВЁЗДЫ";
+                                    font-family: Palette.font-family;
+                                    font-size: 13px;
+                                    font-weight: 800;
+                                    color: Palette.bright-fg;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            PxChip {
+                                label: root.gh-authenticated ? ("@" + root.gh-login) : "ГОСТЬ";
+                                border-tint: root.gh-authenticated ? Palette.green : Palette.muted;
+                                text-tint: root.gh-authenticated ? Palette.green : Palette.dark-fg;
+                            }
+                        }
+
+                        Text {
+                            text: "Авторизация поднимает лимит API с 60 до 5 000 req/h, открывает раздел «Мои звёзды» и позволяет ставить ★ Star на репозитории.";
+                            font-family: Palette.font-family;
+                            font-size: 11px;
+                            color: Palette.dark-fg;
+                            wrap: word-wrap;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            PxButton {
+                                horizontal-stretch: 1;
+                                label: "ВОЙТИ ЧЕРЕЗ GH CLI";
+                                primary: !root.gh-authenticated;
+                                clicked => { root.import-gh-cli(); }
+                            }
+                            if root.gh-authenticated : PxButton {
+                                label: "ВЫЙТИ";
+                                danger: true;
+                                clicked => { root.logout-gh(); }
+                            }
+                        }
+
+                        VerticalLayout {
+                            spacing: 4px;
+                            Text { text: "PERSONAL ACCESS TOKEN (ИЛИ ENV GITHUB_TOKEN) · " + root.gh-rate-text; font-family: Palette.font-family; font-size: 9.5px; font-weight: 800; color: Palette.dark-fg; }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                PxInput {
+                                    horizontal-stretch: 1;
+                                    text <=> root.gh-token;
+                                    password: true;
+                                    placeholder: "ghp_… или github_pat_…";
+                                }
+                                PxButton {
+                                    label: "ПРОВЕРИТЬ";
+                                    clicked => { root.verify-gh-token(); }
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            spacing: 4px;
+                            Text { text: "OAUTH DEVICE FLOW CLIENT ID (ОПЦИОНАЛЬНО)"; font-family: Palette.font-family; font-size: 9.5px; font-weight: 800; color: Palette.dark-fg; }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                PxInput {
+                                    horizontal-stretch: 1;
+                                    text <=> root.gh-client-id;
+                                    placeholder: "Ov23li… (github.com/settings/developers)";
+                                }
+                                PxButton {
+                                    label: "DEVICE FLOW";
+                                    clicked => { root.start-device-flow(); }
+                                }
+                            }
+                        }
+
+                        if root.device-code-text != "" : Rectangle {
+                            background: Palette.darker-bg;
+                            border-width: 2px;
+                            border-color: Palette.yellow;
+                            HorizontalLayout {
+                                padding: 10px;
+                                alignment: space-between;
+                                VerticalLayout {
+                                    Text { text: "КОД ПОДТВЕРЖДЕНИЯ:"; font-family: Palette.font-family; font-size: 9.5px; color: Palette.dark-fg; }
+                                    Text { text: root.device-code-text; font-family: Palette.font-family; font-size: 16px; font-weight: 800; color: Palette.yellow; }
+                                }
+                                PxButton {
+                                    label: "ОТКРЫТЬ БРАУЗЕР";
+                                    primary: true;
+                                    clicked => { root.open-device-url(); }
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text {
+                                text: "Кэш SQLite: " + root.cache-size-text;
+                                font-family: Palette.font-family;
+                                font-size: 11px;
+                                color: Palette.dark-fg;
+                                vertical-alignment: center;
+                            }
+                            PxButton {
+                                label: "ОЧИСТИТЬ КЭШ";
+                                clicked => { root.clear-cache(); }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    background: Palette.dark-bg;
+                    border-width: 2px;
+                    border-color: Palette.muted;
+
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 12px;
+                        alignment: start;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            PxIcon {
+                                source: @image-url("../assets/icons/linux.svg");
+                                icon-size: 15px;
+                                tint: Palette.cyan;
+                                y: (parent.height - self.height) / 2;
+                            }
+                            Text {
+                                text: "УСТАНОВКА НА LINUX / OMARCHY";
+                                font-family: Palette.font-family;
+                                font-size: 13px;
+                                font-weight: 800;
+                                color: Palette.bright-fg;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            alignment: space-between;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                Text { text: "Авто-создание .desktop"; font-family: Palette.font-family; font-size: 11.5px; font-weight: 700; color: Palette.bright-fg; }
+                                Text { text: "AppImage сразу виден в Super + Space"; font-family: Palette.font-family; font-size: 10px; color: Palette.dark-fg; }
+                            }
+                            PxSwitch { checked <=> root.inst-desktop; toggled => { root.save-settings(); } }
+                        }
+
+                        HorizontalLayout {
+                            alignment: space-between;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                Text { text: "Симлинки CLI → ~/.local/bin"; font-family: Palette.font-family; font-size: 11.5px; font-weight: 700; color: Palette.bright-fg; }
+                                Text { text: "Утилиты сразу доступны в терминале"; font-family: Palette.font-family; font-size: 10px; color: Palette.dark-fg; }
+                            }
+                            PxSwitch { checked <=> root.inst-symlink; toggled => { root.save-settings(); } }
+                        }
+
+                        HorizontalLayout {
+                            alignment: space-between;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                Text { text: "Скрывать .deb / .rpm на Arch"; font-family: Palette.font-family; font-size: 11.5px; font-weight: 700; color: Palette.bright-fg; }
+                                Text { text: "Приоритет AppImage и tar.gz/xz/zst"; font-family: Palette.font-family; font-size: 10px; color: Palette.dark-fg; }
+                            }
+                            PxSwitch { checked <=> root.inst-hide-foreign; toggled => { root.save-settings(); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,318 @@
+import { Palette, UiReadmeBlock } from "theme.slint";
+import { PxIcon } from "components.slint";
+
+component DetailsAccordion inherits Rectangle {
+    in property <string> summary;
+    in property <string> body;
+    in-out property <bool> open: false;
+
+    background: Palette.darker-bg;
+    border-width: 2px;
+    border-color: Palette.lighter-bg;
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+
+        Rectangle {
+            height: 22px;
+            HorizontalLayout {
+                alignment: space-between;
+                Text {
+                    text: (root.open ? "[-] " : "[+] ") + root.summary;
+                    font-family: Palette.font-family;
+                    font-size: 12px;
+                    font-weight: 800;
+                    color: Palette.accent;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.open = !root.open; }
+            }
+        }
+
+        if root.open : Text {
+            text: root.body;
+            font-family: Palette.font-family;
+            font-size: 11.5px;
+            color: Palette.fg;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component ReadmeBlockList inherits VerticalLayout {
+    in property <[UiReadmeBlock]> blocks;
+    in property <bool> loading: false;
+    callback copy-code(string);
+    callback open-url(string);
+
+    spacing: 10px;
+
+    if root.loading : Rectangle {
+        height: 60px;
+        background: Palette.darker-bg;
+        border-width: 2px;
+        border-color: Palette.muted;
+        Text {
+            text: "Загрузка и разбор README (GFM + HTML5 AST)…";
+            font-family: Palette.font-family;
+            font-size: 12px;
+            color: Palette.accent;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            width: parent.width;
+            height: parent.height;
+        }
+    }
+
+    if !root.loading && root.blocks.length == 0 : Text {
+        text: "Описание отсутствует для данного раздела.";
+        font-family: Palette.font-family;
+        font-size: 12px;
+        color: Palette.dark-fg;
+    }
+
+    for blk in root.blocks : VerticalLayout {
+        // Heading
+        if blk.kind == "heading" : VerticalLayout {
+            spacing: 4px;
+            padding-top: blk.level <= 2 ? 6px : 2px;
+            Text {
+                text: (blk.level == 1 ? "# " : (blk.level == 2 ? "## " : "### ")) + blk.text;
+                font-family: Palette.font-family;
+                font-size: blk.level == 1 ? 16px : (blk.level == 2 ? 14px : 12.5px);
+                font-weight: 800;
+                color: blk.level == 1 ? Palette.bright-fg : Palette.accent;
+                wrap: word-wrap;
+            }
+            if blk.level <= 2 : Rectangle { height: 1px; background: Palette.lighter-bg; }
+        }
+
+        // Paragraph
+        if blk.kind == "paragraph" : Text {
+            text: blk.text;
+            font-family: Palette.font-family;
+            font-size: 12px;
+            color: Palette.fg;
+            wrap: word-wrap;
+        }
+
+        // Callout ([!NOTE], [!TIP], [!WARNING], [!CAUTION])
+        if blk.kind == "callout" : Rectangle {
+            background: Palette.darker-bg;
+            border-width: 2px;
+            border-color: blk.secondary == "WARNING" || blk.secondary == "CAUTION"
+                ? Palette.yellow
+                : (blk.secondary == "TIP" ? Palette.green : Palette.accent);
+
+            HorizontalLayout {
+                spacing: 0px;
+                Rectangle {
+                    width: 6px;
+                    background: blk.secondary == "WARNING" || blk.secondary == "CAUTION"
+                        ? Palette.yellow
+                        : (blk.secondary == "TIP" ? Palette.green : Palette.accent);
+                }
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 4px;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: "[!" + blk.secondary + "]";
+                        font-family: Palette.font-family;
+                        font-size: 10.5px;
+                        font-weight: 800;
+                        color: blk.secondary == "WARNING" || blk.secondary == "CAUTION"
+                            ? Palette.yellow
+                            : (blk.secondary == "TIP" ? Palette.green : Palette.accent);
+                    }
+                    Text {
+                        text: blk.text;
+                        font-family: Palette.font-family;
+                        font-size: 11.5px;
+                        color: Palette.fg;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+
+        // Code block with language tag + Copy button
+        if blk.kind == "code" : Rectangle {
+            background: Palette.darker-bg;
+            border-width: 2px;
+            border-color: Palette.lighter-bg;
+
+            VerticalLayout {
+                padding: 10px;
+                spacing: 6px;
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text {
+                        text: blk.secondary != "" ? ("CODE // " + blk.secondary) : "CODE";
+                        font-family: Palette.font-family;
+                        font-size: 9.5px;
+                        font-weight: 800;
+                        color: Palette.dark-fg;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        height: 22px;
+                        background: cp-ta.has-hover ? Palette.accent : Palette.bg;
+                        border-width: 1px;
+                        border-color: Palette.muted;
+
+                        HorizontalLayout {
+                            padding-left: 7px;
+                            padding-right: 7px;
+                            spacing: 5px;
+                            PxIcon {
+                                source: @image-url("../assets/icons/copy.svg");
+                                icon-size: 11px;
+                                tint: cp-ta.has-hover ? Palette.accent-fg : Palette.fg;
+                                y: (parent.height - self.height) / 2;
+                            }
+                            Text {
+                                text: "COPY";
+                                font-family: Palette.font-family;
+                                font-size: 9.5px;
+                                font-weight: 800;
+                                color: cp-ta.has-hover ? Palette.accent-fg : Palette.fg;
+                                vertical-alignment: center;
+                            }
+                        }
+                        cp-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.copy-code(blk.text); }
+                        }
+                    }
+                }
+
+                Text {
+                    text: blk.text;
+                    font-family: Palette.font-family;
+                    font-size: 11.5px;
+                    color: Palette.cyan;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        // Blockquote
+        if blk.kind == "quote" : Rectangle {
+            background: Palette.bg;
+            HorizontalLayout {
+                spacing: 10px;
+                Rectangle { width: 4px; background: Palette.muted; }
+                Text {
+                    text: blk.text;
+                    font-family: Palette.font-family;
+                    font-size: 11.5px;
+                    color: Palette.dark-fg;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+
+        // List item / GFM checklist
+        if blk.kind == "list" : HorizontalLayout {
+            padding-left: blk.level * 16px;
+            spacing: 8px;
+            Text {
+                text: blk.checked == 1 ? "[x]" : (blk.checked == 0 ? "[ ]" : blk.secondary);
+                font-family: Palette.font-family;
+                font-size: 11.5px;
+                font-weight: 800;
+                color: blk.checked == 1 ? Palette.green : Palette.accent;
+            }
+            Text {
+                text: blk.text;
+                font-family: Palette.font-family;
+                font-size: 11.5px;
+                color: Palette.fg;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+            }
+        }
+
+        // Table row
+        if blk.kind == "table" : Rectangle {
+            background: blk.level == 1 ? Palette.darker-bg : Palette.bg;
+            border-width: 1px;
+            border-color: Palette.lighter-bg;
+
+            HorizontalLayout {
+                padding: 7px;
+                Text {
+                    text: blk.text;
+                    font-family: Palette.font-family;
+                    font-size: 11px;
+                    font-weight: blk.level == 1 ? 800 : 500;
+                    color: blk.level == 1 ? Palette.yellow : Palette.fg;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+
+        // Interactive <details> accordion
+        if blk.kind == "details" : DetailsAccordion {
+            summary: blk.text;
+            body: blk.secondary;
+        }
+
+        // Badge strip (neatly wrapped shields.io labels — never overflows!)
+        if blk.kind == "badge" : Rectangle {
+            background: Palette.darker-bg;
+            border-width: 1px;
+            border-color: Palette.muted;
+            HorizontalLayout {
+                padding: 7px;
+                Text {
+                    text: "BADGES // " + blk.text;
+                    font-family: Palette.font-family;
+                    font-size: 10px;
+                    color: Palette.dark-fg;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+
+        // Image reference inside Full README
+        if blk.kind == "image" : Rectangle {
+            background: Palette.darker-bg;
+            border-width: 1px;
+            border-color: Palette.muted;
+            HorizontalLayout {
+                padding: 8px;
+                spacing: 8px;
+                Text {
+                    text: "[IMG] " + (blk.text != "" ? blk.text : blk.url);
+                    font-family: Palette.font-family;
+                    font-size: 10.5px;
+                    color: Palette.cyan;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.open-url(blk.url); }
+            }
+        }
+
+        // Horizontal rule
+        if blk.kind == "hr" : Rectangle {
+            height: 2px;
+            background: Palette.lighter-bg;
+        }
+    }
+}

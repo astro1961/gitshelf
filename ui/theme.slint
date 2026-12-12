@@ -1,0 +1,66 @@
+export struct UiAppItem {
+    full_name: string,
+    owner: string,
+    name: string,
+    initials: string,
+    description: string,
+    category: string,
+    stars_text: string,
+    downloads_text: string,
+    version: string,
+    format_tag: string,
+    installed: bool,
+    has_update: bool,
+    accent_index: int,
+}
+
+export struct UiReadmeBlock {
+    kind: string,       // "heading" | "paragraph" | "code" | "callout" | "quote" | "list" | "table" | "details" | "badge" | "image" | "hr"
+    level: int,
+    text: string,
+    secondary: string,
+    url: string,
+    checked: int,       // -1, 0, 1
+    expanded: bool,
+}
+
+export struct UiScreenshotItem {
+    alt: string,
+    url: string,
+    image: image,
+    loaded: bool,
+}
+
+export global Palette {
+    in-out property <string> theme-name: "OMARCHY-MOCHA";
+    in-out property <bool> is-light: false;
+    in-out property <string> font-family: "JetBrainsMono Nerd Font";
+
+    in-out property <color> bg: #1e1e2e;
+    in-out property <color> dark-bg: #171723;
+    in-out property <color> darker-bg: #0f0f17;
+    in-out property <color> lighter-bg: #353543;
+    in-out property <color> selection: #353543;
+    in-out property <color> muted: #45475a;
+
+    in-out property <color> fg: #cdd6f4;
+    in-out property <color> dark-fg: #9aa1b7;
+    in-out property <color> bright-fg: #dae0f7;
+
+    in-out property <color> accent: #89b4fa;
+    in-out property <color> accent-fg: #1e1e2e;
+    in-out property <color> green: #a6e3a1;
+    in-out property <color> yellow: #f9e2af;
+    in-out property <color> cyan: #94e2d5;
+    in-out property <color> magenta: #cba6f7;
+    in-out property <color> red: #f38ba8;
+
+    pure public function sprite-color(idx: int) -> color {
+        if (idx == 0) { return root.accent; }
+        if (idx == 1) { return root.cyan; }
+        if (idx == 2) { return root.yellow; }
+        if (idx == 3) { return root.red; }
+        if (idx == 4) { return root.magenta; }
+        return root.green;
+    }
+}

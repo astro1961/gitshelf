@@ -1,0 +1,41 @@
+[package]
+name = "omastore"
+version = "0.1.0"
+edition = "2024"
+description = "Native Linux / Omarchy GitHub Apps Store built with Rust + Slint"
+license = "MIT"
+
+[dependencies]
+anyhow = "1.0"
+chrono = { version = "0.4", features = ["serde"] }
+comrak = "0.35"
+dirs = "6.0"
+flate2 = "1.1"
+futures-util = "0.3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+notify = "7.0"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+resvg = "0.45"
+rusqlite = { version = "0.32", features = ["bundled"] }
+scraper = "0.22"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software"] }
+tar = "0.4"
+thiserror = "2.0"
+tokio = { version = "1.44", features = ["rt-multi-thread", "macros", "sync", "time", "process", "fs"] }
+tokio-util = "0.7"
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2.5"
+xz2 = "0.1"
+zip = { version = "2.2", default-features = false, features = ["deflate"] }
+zstd = "0.13"
+
+[build-dependencies]
+slint-build = "1.19.1"
+
+[dev-dependencies]
+tempfile = "3.19"
+wiremock = "0.6"

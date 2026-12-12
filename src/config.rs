@@ -1,0 +1,206 @@
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TranslateProviderKind {
+    DeepL,
+    Google,
+    LibreTranslate,
+    OpenAi,
+    Yandex,
+    Microsoft,
+    Disabled,
+}
+
+impl TranslateProviderKind {
+    pub fn as_id(&self) -> &'static str {
+        match self {
+            Self::DeepL => "deepl",
+            Self::Google => "google",
+            Self::LibreTranslate => "libretranslate",
+            Self::OpenAi => "openai",
+            Self::Yandex => "yandex",
+            Self::Microsoft => "microsoft",
+            Self::Disabled => "disabled",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Self {
+        match id.trim().to_lowercase().as_str() {
+            "deepl" => Self::DeepL,
+            "google" => Self::Google,
+            "libretranslate" | "libre" => Self::LibreTranslate,
+            "openai" | "llm" => Self::OpenAi,
+            "yandex" => Self::Yandex,
+            "microsoft" | "azure" => Self::Microsoft,
+            _ => Self::Disabled,
+        }
+    }
+
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            Self::DeepL => "DEEPL",
+            Self::Google => "GOOGLE",
+            Self::LibreTranslate => "LIBRE",
+            Self::OpenAi => "LLM",
+            Self::Yandex => "YANDEX",
+            Self::Microsoft => "MS",
+            Self::Disabled => "OFF",
+        }
+    }
+
+    pub fn default_endpoint(&self) -> &'static str {
+        match self {
+            Self::DeepL => "https://api-free.deepl.com/v2/translate",
+            Self::Google => "https://translate.googleapis.com/translate_a/single",
+            Self::LibreTranslate => "https://libretranslate.com/translate",
+            Self::OpenAi => "https://api.openai.com/v1/chat/completions",
+            Self::Yandex => "https://translate.api.cloud.yandex.net/translate/v2/translate",
+            Self::Microsoft => "https://api.cognitive.microsofttranslator.com/translate?api-version=3.0",
+            Self::Disabled => "",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TranslationConfig {
+    pub provider: TranslateProviderKind,
+    pub target_lang: String,
+    pub api_key: String,
+    pub endpoint: String,
+    pub model: String,
+    pub folder_id: String, // Yandex folder_id or Azure region
+    pub auto_translate: bool,
+    pub protect_code_blocks: bool,
+}
+
+impl Default for TranslationConfig {
+    fn default() -> Self {
+        Self {
+            provider: TranslateProviderKind::Google,
+            target_lang: "ru".into(),
+            api_key: String::new(),
+            endpoint: TranslateProviderKind::Google.default_endpoint().into(),
+            model: "gpt-4o-mini".into(),
+            folder_id: String::new(),
+            auto_translate: false,
+            protect_code_blocks: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InstallConfig {
+    pub create_desktop_entry: bool,
+    pub symlink_cli_binaries: bool,
+    pub hide_foreign_linux_pkgs: bool,
+}
+
+impl Default for InstallConfig {
+    fn default() -> Self {
+        Self {
+            create_desktop_entry: true,
+            symlink_cli_binaries: true,
+            hide_foreign_linux_pkgs: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UiConfig {
+    pub view_mode: String, // "grid" | "list"
+    pub sidebar_collapsed: bool,
+}
+
+impl Default for UiConfig {
+    fn default() -> Self {
+        Self {
+            view_mode: "grid".into(),
+            sidebar_collapsed: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AppConfig {
+    #[serde(default)]
+    pub github_token: String,
+    #[serde(default)]
+    pub github_client_id: String,
+    #[serde(default)]
+    pub translation: TranslationConfig,
+    #[serde(default)]
+    pub install: InstallConfig,
+    #[serde(default)]
+    pub ui: UiConfig,
+}
+
+impl AppConfig {
+    pub fn default_path() -> PathBuf {
+        dirs::config_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("omastore")
+            .join("config.toml")
+    }
+
+    pub fn load() -> Self {
+        Self::load_from(&Self::default_path()).unwrap_or_default()
+    }
+
+    pub fn load_from(path: &Path) -> Result<Self> {
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+        let raw = fs::read_to_string(path)
+            .with_context(|| format!("failed reading config at {}", path.display()))?;
+        let cfg: AppConfig = toml::from_str(&raw)
+            .with_context(|| format!("failed parsing config at {}", path.display()))?;
+        Ok(cfg)
+    }
+
+    pub fn save(&self) -> Result<()> {
+        self.save_to(&Self::default_path())
+    }
+
+    pub fn save_to(&self, path: &Path) -> Result<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let content = toml::to_string_pretty(self)?;
+        let tmp = path.with_extension("toml.tmp");
+        fs::write(&tmp, content)?;
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
+        fs::rename(&tmp, path)?;
+        Ok(())
+    }
+
+    pub fn effective_github_token(&self) -> Option<String> {
+        if !self.github_token.trim().is_empty() {
+            return Some(self.github_token.trim().to_string());
+        }
+        if let Ok(env_tok) = std::env::var("GITHUB_TOKEN") {
+            let trimmed = env_tok.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+        None
+    }
+
+    pub fn effective_client_id(&self) -> Option<String> {
+        if !self.github_client_id.trim().is_empty() {
+            return Some(self.github_client_id.trim().to_string());
+        }
+        if let Ok(env_id) = std::env::var("OMASTORE_GITHUB_CLIENT_ID") {
+            let trimmed = env_id.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+        None
+    }
+}

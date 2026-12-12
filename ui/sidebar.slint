@@ -1,0 +1,501 @@
+import { ScrollView } from "std-widgets.slint";
+import { Palette } from "theme.slint";
+import { PxIcon, PxIconButton } from "components.slint";
+
+component NavRow inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> active: false;
+    in property <string> badge: "";
+    callback clicked();
+
+    height: 34px;
+    background: active ? Palette.lighter-bg : (ta.has-hover ? Palette.bg : transparent);
+    border-width: 2px;
+    border-color: active ? Palette.accent : (ta.has-hover ? Palette.muted : transparent);
+
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 8px;
+        spacing: 9px;
+        alignment: stretch;
+
+        PxIcon {
+            source: root.icon;
+            icon-size: 15px;
+            tint: root.active ? Palette.accent : Palette.fg;
+            y: (parent.height - self.height) / 2;
+        }
+
+        Text {
+            text: root.label;
+            font-family: Palette.font-family;
+            font-size: 12px;
+            font-weight: root.active ? 800 : 500;
+            color: root.active ? Palette.bright-fg : Palette.fg;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+
+        if root.badge != "" : Rectangle {
+            y: (parent.height - self.height) / 2;
+            height: 18px;
+            min-width: 24px;
+            background: Palette.darker-bg;
+            border-width: 1px;
+            border-color: Palette.accent;
+
+            HorizontalLayout {
+                padding-left: 5px;
+                padding-right: 5px;
+                Text {
+                    text: root.badge;
+                    font-family: Palette.font-family;
+                    font-size: 10px;
+                    font-weight: 800;
+                    color: Palette.accent;
+                    vertical-alignment: center;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component FilterItem inherits Rectangle {
+    in property <string> prefix: "[ ]";
+    in property <string> label;
+    in property <bool> selected: false;
+    callback clicked();
+
+    height: 27px;
+    background: selected ? Palette.lighter-bg : (ta.has-hover ? Palette.bg : transparent);
+    border-width: 1px;
+    border-color: selected ? Palette.accent : transparent;
+
+    HorizontalLayout {
+        padding-left: 7px;
+        padding-right: 7px;
+        spacing: 7px;
+
+        Text {
+            text: root.prefix;
+            font-family: Palette.font-family;
+            font-size: 11px;
+            font-weight: 800;
+            color: root.selected ? Palette.accent : Palette.muted;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.label;
+            font-family: Palette.font-family;
+            font-size: 11.5px;
+            font-weight: root.selected ? 700 : 500;
+            color: root.selected ? Palette.accent : Palette.dark-fg;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component AccordionHeader inherits Rectangle {
+    in property <string> title;
+    in property <bool> expanded: true;
+    callback toggled();
+
+    height: 30px;
+    background: ta.has-hover ? Palette.lighter-bg : Palette.bg;
+    border-width: 2px;
+    border-color: Palette.lighter-bg;
+
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        alignment: space-between;
+
+        Text {
+            text: root.title;
+            font-family: Palette.font-family;
+            font-size: 11px;
+            font-weight: 800;
+            color: Palette.bright-fg;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.expanded ? "[-]" : "[+]";
+            font-family: Palette.font-family;
+            font-size: 11px;
+            font-weight: 700;
+            color: Palette.accent;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(); }
+    }
+}
+
+export component Sidebar inherits Rectangle {
+    in-out property <bool> collapsed: false;
+    in property <string> active-nav: "discover"; // discover | new | popular | starred | installed | settings
+    in property <string> selected-platform: "linux";
+    in property <string> selected-category: "all";
+    in property <int> new-count: 12;
+    in property <int> updates-count: 0;
+    in property <bool> authenticated: false;
+    in property <string> profile-login: "Гость";
+    in property <string> profile-initials: "GH";
+
+    in-out property <bool> platforms-open: true;
+    in-out property <bool> categories-open: true;
+
+    callback toggle-collapse();
+    callback select-nav(string);
+    callback select-platform(string);
+    callback select-category(string);
+    callback open-settings();
+    callback open-profile();
+    callback check-updates();
+
+    width: collapsed ? 58px : 246px;
+    background: Palette.dark-bg;
+
+    // Right 2px border
+    Rectangle {
+        x: parent.width - 2px;
+        width: 2px;
+        height: parent.height;
+        background: Palette.muted;
+    }
+
+    if !collapsed : VerticalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        padding-top: 12px;
+        padding-bottom: 10px;
+        spacing: 6px;
+
+        // Top Brand + Collapse button (Google AI Studio layout)
+        HorizontalLayout {
+            height: 36px;
+            alignment: space-between;
+
+            HorizontalLayout {
+                spacing: 8px;
+                PxIcon {
+                    source: @image-url("../assets/icons/logo.svg");
+                    icon-size: 20px;
+                    tint: Palette.accent;
+                    y: (parent.height - self.height) / 2;
+                }
+                Text {
+                    text: "OMASTORE";
+                    font-family: Palette.font-family;
+                    font-size: 14px;
+                    font-weight: 800;
+                    color: Palette.bright-fg;
+                    vertical-alignment: center;
+                }
+            }
+
+            PxIconButton {
+                icon: @image-url("../assets/icons/collapse_l.svg");
+                y: (parent.height - self.height) / 2;
+                clicked => { root.toggle-collapse(); }
+            }
+        }
+
+        Rectangle { height: 2px; background: Palette.lighter-bg; }
+
+        // Scrollable middle navigation + collapsible filters
+        ScrollView {
+            vertical-stretch: 1;
+
+            VerticalLayout {
+                spacing: 4px;
+                padding-right: 2px;
+
+                Text {
+                    text: "// НАВИГАЦИЯ";
+                    font-family: Palette.font-family;
+                    font-size: 10px;
+                    font-weight: 700;
+                    color: Palette.dark-fg;
+                    height: 20px;
+                    vertical-alignment: bottom;
+                }
+
+                NavRow {
+                    label: "Обзор / Discovery";
+                    icon: @image-url("../assets/icons/compass.svg");
+                    active: root.active-nav == "discover";
+                    clicked => { root.select-nav("discover"); }
+                }
+                NavRow {
+                    label: "Новые релизы";
+                    icon: @image-url("../assets/icons/sparkle.svg");
+                    active: root.active-nav == "new";
+                    badge: root.new-count > 0 ? "" + root.new-count : "";
+                    clicked => { root.select-nav("new"); }
+                }
+                NavRow {
+                    label: "Популярное";
+                    icon: @image-url("../assets/icons/flame.svg");
+                    active: root.active-nav == "popular";
+                    clicked => { root.select-nav("popular"); }
+                }
+                NavRow {
+                    label: "Мои звёзды";
+                    icon: @image-url("../assets/icons/star.svg");
+                    active: root.active-nav == "starred";
+                    clicked => { root.select-nav("starred"); }
+                }
+
+                Text {
+                    text: "// ФИЛЬТРЫ";
+                    font-family: Palette.font-family;
+                    font-size: 10px;
+                    font-weight: 700;
+                    color: Palette.dark-fg;
+                    height: 24px;
+                    vertical-alignment: bottom;
+                }
+
+                // Collapsible Platforms Accordion
+                AccordionHeader {
+                    title: "ПЛАТФОРМЫ";
+                    expanded: root.platforms-open;
+                    toggled => { root.platforms-open = !root.platforms-open; }
+                }
+                if root.platforms-open : VerticalLayout {
+                    padding-left: 8px;
+                    spacing: 2px;
+
+                    FilterItem {
+                        prefix: root.selected-platform == "all" ? "[x]" : "[ ]";
+                        label: "Все платформы";
+                        selected: root.selected-platform == "all";
+                        clicked => { root.select-platform("all"); }
+                    }
+                    FilterItem {
+                        prefix: root.selected-platform == "linux" ? "[x]" : "[ ]";
+                        label: "Linux";
+                        selected: root.selected-platform == "linux";
+                        clicked => { root.select-platform("linux"); }
+                    }
+                    FilterItem {
+                        prefix: root.selected-platform == "windows" ? "[x]" : "[ ]";
+                        label: "Windows";
+                        selected: root.selected-platform == "windows";
+                        clicked => { root.select-platform("windows"); }
+                    }
+                    FilterItem {
+                        prefix: root.selected-platform == "macos" ? "[x]" : "[ ]";
+                        label: "macOS";
+                        selected: root.selected-platform == "macos";
+                        clicked => { root.select-platform("macos"); }
+                    }
+                    FilterItem {
+                        prefix: root.selected-platform == "android" ? "[x]" : "[ ]";
+                        label: "Android";
+                        selected: root.selected-platform == "android";
+                        clicked => { root.select-platform("android"); }
+                    }
+                }
+
+                // Collapsible Categories Accordion
+                AccordionHeader {
+                    title: "КАТЕГОРИИ";
+                    expanded: root.categories-open;
+                    toggled => { root.categories-open = !root.categories-open; }
+                }
+                if root.categories-open : VerticalLayout {
+                    padding-left: 8px;
+                    spacing: 2px;
+
+                    FilterItem { prefix: root.selected-category == "all" ? "▸" : "·"; label: "Все категории"; selected: root.selected-category == "all"; clicked => { root.select-category("all"); } }
+                    FilterItem { prefix: root.selected-category == "ai" ? "▸" : "·"; label: "ИИ и агенты"; selected: root.selected-category == "ai"; clicked => { root.select-category("ai"); } }
+                    FilterItem { prefix: root.selected-category == "dev" ? "▸" : "·"; label: "Разработка / CLI"; selected: root.selected-category == "dev"; clicked => { root.select-category("dev"); } }
+                    FilterItem { prefix: root.selected-category == "privacy" ? "▸" : "·"; label: "Приватность"; selected: root.selected-category == "privacy"; clicked => { root.select-category("privacy"); } }
+                    FilterItem { prefix: root.selected-category == "network" ? "▸" : "·"; label: "Сеть и файлы"; selected: root.selected-category == "network"; clicked => { root.select-category("network"); } }
+                    FilterItem { prefix: root.selected-category == "media" ? "▸" : "·"; label: "Медиа и графика"; selected: root.selected-category == "media"; clicked => { root.select-category("media"); } }
+                    FilterItem { prefix: root.selected-category == "reading" ? "▸" : "·"; label: "Чтение и заметки"; selected: root.selected-category == "reading"; clicked => { root.select-category("reading"); } }
+                    FilterItem { prefix: root.selected-category == "social" ? "▸" : "·"; label: "Соцсети"; selected: root.selected-category == "social"; clicked => { root.select-category("social"); } }
+                    FilterItem { prefix: root.selected-category == "utils" ? "▸" : "·"; label: "Утилиты"; selected: root.selected-category == "utils"; clicked => { root.select-category("utils"); } }
+                }
+            }
+        }
+
+        // Bottom utility bar + Profile card (Google AI Studio style)
+        Rectangle { height: 2px; background: Palette.lighter-bg; }
+
+        HorizontalLayout {
+            height: 34px;
+            alignment: space-between;
+            padding-left: 2px;
+            padding-right: 2px;
+
+            PxIconButton {
+                icon: @image-url("../assets/icons/bell.svg");
+                active: root.updates-count > 0;
+                clicked => { root.check-updates(); }
+            }
+            PxIconButton {
+                icon: @image-url("../assets/icons/gear.svg");
+                active: root.active-nav == "settings";
+                clicked => { root.open-settings(); }
+            }
+            PxIconButton {
+                icon: @image-url("../assets/icons/box.svg");
+                active: root.active-nav == "installed";
+                clicked => { root.select-nav("installed"); }
+            }
+            PxIconButton {
+                icon: @image-url("../assets/icons/key.svg");
+                active: false;
+                clicked => { root.open-profile(); }
+            }
+        }
+
+        // Profile Pill Box
+        Rectangle {
+            height: 46px;
+            background: prof-ta.has-hover ? Palette.lighter-bg : Palette.bg;
+            border-width: 2px;
+            border-color: root.authenticated ? Palette.green : Palette.muted;
+
+            HorizontalLayout {
+                padding: 7px;
+                spacing: 9px;
+
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    y: (parent.height - self.height) / 2;
+                    background: root.authenticated ? Palette.accent : Palette.lighter-bg;
+                    border-width: 2px;
+                    border-color: Palette.bright-fg;
+
+                    Text {
+                        text: root.profile-initials;
+                        font-family: Palette.font-family;
+                        font-size: 11px;
+                        font-weight: 800;
+                        color: root.authenticated ? Palette.accent-fg : Palette.fg;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        width: parent.width;
+                        height: parent.height;
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    spacing: 1px;
+
+                    Text {
+                        text: root.authenticated ? ("@" + root.profile-login) : "Войти в GitHub";
+                        font-family: Palette.font-family;
+                        font-size: 11.5px;
+                        font-weight: 800;
+                        color: Palette.bright-fg;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: root.authenticated ? "● GH CONNECTED" : "○ 60 req/h (гость)";
+                        font-family: Palette.font-family;
+                        font-size: 9.5px;
+                        font-weight: 700;
+                        color: root.authenticated ? Palette.green : Palette.dark-fg;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            prof-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.open-profile(); }
+            }
+        }
+    }
+
+    // Collapsed Narrow Rail
+    if collapsed : VerticalLayout {
+        padding-top: 12px;
+        padding-bottom: 10px;
+        padding-left: 12px;
+        padding-right: 14px;
+        spacing: 8px;
+        alignment: start;
+
+        PxIcon {
+            source: @image-url("../assets/icons/logo.svg");
+            icon-size: 20px;
+            tint: Palette.accent;
+            x: (parent.width - self.width) / 2;
+        }
+        PxIconButton {
+            icon: @image-url("../assets/icons/expand_r.svg");
+            clicked => { root.toggle-collapse(); }
+        }
+
+        Rectangle { height: 2px; background: Palette.lighter-bg; }
+
+        PxIconButton { icon: @image-url("../assets/icons/compass.svg"); active: root.active-nav == "discover"; clicked => { root.select-nav("discover"); } }
+        PxIconButton { icon: @image-url("../assets/icons/sparkle.svg"); active: root.active-nav == "new"; clicked => { root.select-nav("new"); } }
+        PxIconButton { icon: @image-url("../assets/icons/flame.svg"); active: root.active-nav == "popular"; clicked => { root.select-nav("popular"); } }
+        PxIconButton { icon: @image-url("../assets/icons/star.svg"); active: root.active-nav == "starred"; clicked => { root.select-nav("starred"); } }
+
+        Rectangle { height: 2px; background: Palette.lighter-bg; }
+
+        PxIconButton { icon: @image-url("../assets/icons/linux.svg"); active: root.selected-platform == "linux"; clicked => { root.toggle-collapse(); } }
+        PxIconButton { icon: @image-url("../assets/icons/tag.svg"); active: root.selected-category != "all"; clicked => { root.toggle-collapse(); } }
+
+        Rectangle { vertical-stretch: 1; }
+
+        Rectangle { height: 2px; background: Palette.lighter-bg; }
+
+        PxIconButton { icon: @image-url("../assets/icons/bell.svg"); active: root.updates-count > 0; clicked => { root.check-updates(); } }
+        PxIconButton { icon: @image-url("../assets/icons/gear.svg"); active: root.active-nav == "settings"; clicked => { root.open-settings(); } }
+        PxIconButton { icon: @image-url("../assets/icons/box.svg"); active: root.active-nav == "installed"; clicked => { root.select-nav("installed"); } }
+
+        Rectangle {
+            width: 30px;
+            height: 30px;
+            background: root.authenticated ? Palette.accent : Palette.bg;
+            border-width: 2px;
+            border-color: root.authenticated ? Palette.green : Palette.muted;
+
+            Text {
+                text: root.profile-initials;
+                font-family: Palette.font-family;
+                font-size: 10.5px;
+                font-weight: 800;
+                color: root.authenticated ? Palette.accent-fg : Palette.fg;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                width: parent.width;
+                height: parent.height;
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.open-profile(); }
+            }
+        }
+    }
+}

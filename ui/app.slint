@@ -1,0 +1,474 @@
+import { Palette, UiAppItem, UiReadmeBlock, UiScreenshotItem } from "theme.slint";
+import { WaybarStrip } from "waybar_strip.slint";
+import { Sidebar } from "sidebar.slint";
+import { TopBar, CatalogGridPane, CatalogListPane, CatalogRailPane } from "catalog_view.slint";
+import { DetailView } from "detail_view.slint";
+import { SettingsView } from "settings_view.slint";
+import { PxButton } from "components.slint";
+
+export { Palette, UiAppItem, UiReadmeBlock, UiScreenshotItem }
+
+export component MainWindow inherits Window {
+    title: "OmaStore";
+    preferred-width: 1440px;
+    preferred-height: 860px;
+    min-width: 960px;
+    min-height: 620px;
+    background: Palette.bg;
+    default-font-family: Palette.font-family;
+
+    // Global status & navigation
+    in-out property <string> host-label: "ARCH · x86_64";
+    in-out property <int> updates-count: 0;
+    in-out property <string> translator-badge: "GOOGLE: RU";
+    in-out property <string> rate-limit-text: "GH API 60/60";
+    in-out property <string> status-text: "READY";
+    in-out property <string> toast-message: "";
+
+    in-out property <bool> sidebar-collapsed: false;
+    in-out property <string> active-nav: "discover";
+    in-out property <string> selected-platform: "linux";
+    in-out property <string> selected-category: "all";
+    in-out property <string> view-mode: "grid";
+    in-out property <string> sort-label: "TOP";
+    in-out property <string> page-title: "ОБЗОР";
+    in-out property <string> search-query: "";
+    in-out property <bool> searching: false;
+    in-out property <int> new-count: 12;
+
+    // Auth profile
+    in-out property <bool> authenticated: false;
+    in-out property <string> profile-login: "Гость";
+    in-out property <string> profile-initials: "GH";
+
+    // Catalog model
+    in-out property <[UiAppItem]> catalog-items;
+    in-out property <string> selected-full-name: "";
+    in-out property <bool> detail-open: false;
+
+    // Detail pane properties
+    in-out property <string> detail-name: "";
+    in-out property <string> detail-owner: "";
+    in-out property <string> detail-initials: "AP";
+    in-out property <int> detail-accent-index: 0;
+    in-out property <string> detail-description: "";
+    in-out property <string> detail-license: "MIT";
+    in-out property <string> detail-pushed: "";
+    in-out property <string> detail-stars: "0";
+    in-out property <string> detail-forks: "0";
+    in-out property <string> detail-issues: "0";
+    in-out property <string> detail-install-target: "~/.local/bin/";
+    in-out property <bool> detail-starred: false;
+    in-out property <bool> detail-star-busy: false;
+
+    in-out property <string> detail-channel: "stable";
+    in-out property <[string]> detail-versions;
+    in-out property <int> detail-version-index: 0;
+    in-out property <[string]> detail-assets;
+    in-out property <int> detail-asset-index: 0;
+    in-out property <string> detail-asset-badge: "ARCH MATCH";
+    in-out property <string> detail-install-label: "УСТАНОВИТЬ";
+
+    in-out property <bool> detail-installed: false;
+    in-out property <bool> detail-has-update: false;
+    in-out property <string> detail-installed-version: "";
+    in-out property <bool> detail-installing: false;
+    in-out property <float> detail-install-progress: 0.0;
+    in-out property <string> detail-install-stage: "";
+
+    in-out property <[UiScreenshotItem]> detail-screenshots;
+    in-out property <string> detail-readme-tab: "overview";
+    in-out property <[UiReadmeBlock]> detail-readme-blocks;
+    in-out property <bool> detail-readme-loading: false;
+    in-out property <bool> detail-translated: false;
+    in-out property <bool> detail-translating: false;
+
+    // Lightbox state
+    in-out property <bool> lightbox-open: false;
+    in-out property <image> lightbox-image;
+    in-out property <string> lightbox-caption: "";
+
+    // Settings state
+    in-out property <string> set-tr-provider: "google";
+    in-out property <string> set-tr-api-key: "";
+    in-out property <string> set-tr-target-lang: "ru";
+    in-out property <string> set-tr-endpoint: "";
+    in-out property <string> set-tr-model: "gpt-4o-mini";
+    in-out property <bool> set-tr-auto: false;
+    in-out property <bool> set-tr-protect-code: true;
+    in-out property <string> set-tr-test-result: "";
+    in-out property <string> set-gh-token: "";
+    in-out property <string> set-gh-client-id: "";
+    in-out property <string> set-device-code: "";
+    in-out property <string> set-device-uri: "";
+    in-out property <string> set-cache-size: "0 KB";
+    in-out property <bool> set-inst-desktop: true;
+    in-out property <bool> set-inst-symlink: true;
+    in-out property <bool> set-inst-hide-foreign: true;
+
+    // Callbacks wired to Rust AppController
+    callback toggle-sidebar();
+    callback select-nav(string);
+    callback select-platform(string);
+    callback select-category(string);
+    callback set-view-mode(string);
+    callback cycle-sort();
+    callback search-edited(string);
+    callback search-submitted(string);
+    callback app-selected(string);
+    callback app-quick-action(string);
+    callback close-detail();
+
+    callback toggle-star();
+    callback open-github();
+    callback set-channel(string);
+    callback version-changed(int);
+    callback asset-changed(int);
+    callback install-clicked();
+    callback cancel-install-clicked();
+    callback launch-clicked();
+    callback uninstall-clicked();
+    callback set-readme-tab(string);
+    callback toggle-translate();
+    callback copy-code(string);
+    callback open-url(string);
+    callback check-updates();
+
+    callback select-provider(string);
+    callback save-settings();
+    callback test-translator();
+    callback import-gh-cli();
+    callback start-device-flow();
+    callback open-device-url();
+    callback verify-gh-token();
+    callback logout-gh();
+    callback clear-cache();
+    callback dismiss-toast();
+
+    // Global keyboard navigation (Esc closes lightbox or detail split)
+    FocusScope {
+        width: parent.width;
+        height: parent.height;
+
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                if (root.lightbox-open) {
+                    root.lightbox-open = false;
+                    return accept;
+                }
+                if (root.detail-open) {
+                    root.close-detail();
+                    return accept;
+                }
+            }
+            return reject;
+        }
+
+        // Main outer 2px Omarchy frame
+        Rectangle {
+            width: parent.width;
+            height: parent.height;
+            background: Palette.bg;
+            border-width: 2px;
+            border-color: Palette.muted;
+
+            VerticalLayout {
+                padding: 2px;
+                spacing: 0px;
+
+                WaybarStrip {
+                    host-label: root.host-label;
+                    updates-count: root.updates-count;
+                    translator-badge: root.translator-badge;
+                    rate-limit-text: root.rate-limit-text;
+                    status-text: root.status-text;
+                    check-updates-clicked => { root.check-updates(); }
+                }
+
+                HorizontalLayout {
+                    vertical-stretch: 1;
+                    spacing: 0px;
+
+                    Sidebar {
+                        collapsed <=> root.sidebar-collapsed;
+                        active-nav: root.active-nav;
+                        selected-platform: root.selected-platform;
+                        selected-category: root.selected-category;
+                        new-count: root.new-count;
+                        updates-count: root.updates-count;
+                        authenticated: root.authenticated;
+                        profile-login: root.profile-login;
+                        profile-initials: root.profile-initials;
+
+                        toggle-collapse => { root.toggle-sidebar(); }
+                        select-nav(n) => { root.select-nav(n); }
+                        select-platform(p) => { root.select-platform(p); }
+                        select-category(c) => { root.select-category(c); }
+                        open-settings => { root.select-nav("settings"); }
+                        open-profile => { root.select-nav("settings"); }
+                        check-updates => { root.check-updates(); }
+                    }
+
+                    // Main right workspace
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 0px;
+
+                        if root.active-nav != "settings" : TopBar {
+                            page-title: root.detail-open ? (root.page-title + " :: " + root.detail-name) : root.page-title;
+                            search-query <=> root.search-query;
+                            platform-chip: root.selected-platform == "all" ? "ВСЕ ОС" : root.host-label;
+                            sort-label: root.sort-label;
+                            view-mode: root.view-mode;
+                            detail-open: root.detail-open;
+                            searching: root.searching;
+
+                            search-edited(q) => { root.search-edited(q); }
+                            search-submitted(q) => { root.search-submitted(q); }
+                            cycle-sort => { root.cycle-sort(); }
+                            set-view-mode(m) => { root.set-view-mode(m); }
+                            close-detail => { root.close-detail(); }
+                        }
+
+                        if root.active-nav == "settings" : Rectangle {
+                            height: 52px;
+                            background: Palette.dark-bg;
+                            Rectangle { y: parent.height - 2px; width: parent.width; height: 2px; background: Palette.muted; }
+                            HorizontalLayout {
+                                padding-left: 18px;
+                                padding-right: 18px;
+                                alignment: space-between;
+                                Text {
+                                    text: "[ НАСТРОЙКИ :: ПЕРЕВОД И API ]";
+                                    font-family: Palette.font-family;
+                                    font-size: 13.5px;
+                                    font-weight: 800;
+                                    color: Palette.bright-fg;
+                                    vertical-alignment: center;
+                                }
+                                PxButton {
+                                    label: "← НАЗАД В ОБЗОР";
+                                    y: (parent.height - self.height) / 2;
+                                    clicked => { root.select-nav("discover"); }
+                                }
+                            }
+                        }
+
+                        // Workspace body: Settings OR Discovery (Grid/List) OR Master-Detail Split
+                        if root.active-nav == "settings" : SettingsView {
+                            vertical-stretch: 1;
+                            tr-provider <=> root.set-tr-provider;
+                            tr-api-key <=> root.set-tr-api-key;
+                            tr-target-lang <=> root.set-tr-target-lang;
+                            tr-endpoint <=> root.set-tr-endpoint;
+                            tr-model <=> root.set-tr-model;
+                            tr-auto <=> root.set-tr-auto;
+                            tr-protect-code <=> root.set-tr-protect-code;
+                            tr-test-result: root.set-tr-test-result;
+
+                            gh-token <=> root.set-gh-token;
+                            gh-client-id <=> root.set-gh-client-id;
+                            gh-authenticated: root.authenticated;
+                            gh-login: root.profile-login;
+                            gh-rate-text: root.rate-limit-text;
+                            device-code-text: root.set-device-code;
+                            device-uri-text: root.set-device-uri;
+                            cache-size-text: root.set-cache-size;
+
+                            inst-desktop <=> root.set-inst-desktop;
+                            inst-symlink <=> root.set-inst-symlink;
+                            inst-hide-foreign <=> root.set-inst-hide-foreign;
+
+                            select-provider(p) => { root.select-provider(p); }
+                            save-settings => { root.save-settings(); }
+                            test-translator => { root.test-translator(); }
+                            import-gh-cli => { root.import-gh-cli(); }
+                            start-device-flow => { root.start-device-flow(); }
+                            open-device-url => { root.open-device-url(); }
+                            verify-gh-token => { root.verify-gh-token(); }
+                            logout-gh => { root.logout-gh(); }
+                            clear-cache => { root.clear-cache(); }
+                        }
+
+                        if root.active-nav != "settings" && !root.detail-open && root.view-mode == "grid" : CatalogGridPane {
+                            vertical-stretch: 1;
+                            items: root.catalog-items;
+                            selected-full-name: root.selected-full-name;
+                            app-selected(id) => { root.app-selected(id); }
+                        }
+
+                        if root.active-nav != "settings" && !root.detail-open && root.view-mode == "list" : CatalogListPane {
+                            vertical-stretch: 1;
+                            items: root.catalog-items;
+                            selected-full-name: root.selected-full-name;
+                            app-selected(id) => { root.app-selected(id); }
+                            app-quick-action(id) => { root.app-quick-action(id); }
+                        }
+
+                        // When an app is clicked: catalog collapses to 1-column rail + Detail pane opens on right!
+                        if root.active-nav != "settings" && root.detail-open : HorizontalLayout {
+                            vertical-stretch: 1;
+                            spacing: 0px;
+
+                            CatalogRailPane {
+                                items: root.catalog-items;
+                                selected-full-name: root.selected-full-name;
+                                app-selected(id) => { root.app-selected(id); }
+                            }
+
+                            DetailView {
+                                horizontal-stretch: 1;
+                                full-name: root.selected-full-name;
+                                name: root.detail-name;
+                                owner: root.detail-owner;
+                                initials: root.detail-initials;
+                                accent-index: root.detail-accent-index;
+                                description: root.detail-description;
+                                license: root.detail-license;
+                                pushed-text: root.detail-pushed;
+                                stars-text: root.detail-stars;
+                                forks-text: root.detail-forks;
+                                issues-text: root.detail-issues;
+                                install-target-text: root.detail-install-target;
+                                starred: root.detail-starred;
+                                star-busy: root.detail-star-busy;
+
+                                channel: root.detail-channel;
+                                version-options: root.detail-versions;
+                                selected-version-index <=> root.detail-version-index;
+                                asset-options: root.detail-assets;
+                                selected-asset-index <=> root.detail-asset-index;
+                                selected-asset-badge: root.detail-asset-badge;
+                                install-btn-label: root.detail-install-label;
+
+                                installed: root.detail-installed;
+                                has-update: root.detail-has-update;
+                                installed-version: root.detail-installed-version;
+                                installing: root.detail-installing;
+                                install-progress: root.detail-install-progress;
+                                install-stage: root.detail-install-stage;
+
+                                screenshots: root.detail-screenshots;
+                                readme-tab: root.detail-readme-tab;
+                                readme-blocks: root.detail-readme-blocks;
+                                readme-loading: root.detail-readme-loading;
+                                translated: root.detail-translated;
+                                translating: root.detail-translating;
+                                translator-label: root.translator-badge;
+
+                                toggle-star => { root.toggle-star(); }
+                                open-github => { root.open-github(); }
+                                set-channel(c) => { root.set-channel(c); }
+                                version-changed(i) => { root.version-changed(i); }
+                                asset-changed(i) => { root.asset-changed(i); }
+                                install-clicked => { root.install-clicked(); }
+                                cancel-install-clicked => { root.cancel-install-clicked(); }
+                                launch-clicked => { root.launch-clicked(); }
+                                uninstall-clicked => { root.uninstall-clicked(); }
+                                set-readme-tab(t) => { root.set-readme-tab(t); }
+                                toggle-translate => { root.toggle-translate(); }
+                                copy-code(c) => { root.copy-code(c); }
+                                open-url(u) => { root.open-url(u); }
+                                open-screenshot(idx) => {
+                                    if (idx >= 0 && idx < root.detail-screenshots.length) {
+                                        root.lightbox-image = root.detail-screenshots[idx].image;
+                                        root.lightbox-caption = root.detail-screenshots[idx].alt;
+                                        root.lightbox-open = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Toast notification banner (bottom-right)
+            if root.toast-message != "" : Rectangle {
+                x: parent.width - self.width - 18px;
+                y: parent.height - self.height - 16px;
+                height: 36px;
+                max-width: 560px;
+                background: Palette.darker-bg;
+                border-width: 2px;
+                border-color: Palette.accent;
+
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 12px;
+                    Text {
+                        text: "■ " + root.toast-message;
+                        font-family: Palette.font-family;
+                        font-size: 11.5px;
+                        font-weight: 700;
+                        color: Palette.bright-fg;
+                        vertical-alignment: center;
+                    }
+                    TouchArea {
+                        width: 18px;
+                        mouse-cursor: pointer;
+                        clicked => { root.dismiss-toast(); }
+                        Text {
+                            text: "✕";
+                            font-family: Palette.font-family;
+                            font-size: 11px;
+                            color: Palette.dark-fg;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            width: parent.width;
+                            height: parent.height;
+                        }
+                    }
+                }
+            }
+
+            // Fullscreen Screenshot Lightbox Overlay
+            if root.lightbox-open : Rectangle {
+                width: parent.width;
+                height: parent.height;
+                background: #0b0b12e8;
+
+                TouchArea {
+                    clicked => { root.lightbox-open = false; }
+                }
+
+                VerticalLayout {
+                    padding: 36px;
+                    spacing: 12px;
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text {
+                            text: "[ LIGHTBOX ] " + root.lightbox-caption;
+                            font-family: Palette.font-family;
+                            font-size: 13px;
+                            font-weight: 800;
+                            color: Palette.bright-fg;
+                            vertical-alignment: center;
+                        }
+                        PxButton {
+                            label: "✕ ЗАКРЫТЬ (ESC)";
+                            clicked => { root.lightbox-open = false; }
+                        }
+                    }
+
+                    Rectangle {
+                        vertical-stretch: 1;
+                        background: Palette.darker-bg;
+                        border-width: 2px;
+                        border-color: Palette.accent;
+
+                        Image {
+                            source: root.lightbox-image;
+                            width: parent.width - 16px;
+                            height: parent.height - 16px;
+                            x: 8px;
+                            y: 8px;
+                            image-fit: contain;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

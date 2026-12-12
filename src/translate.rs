@@ -1,0 +1,523 @@
+use crate::config::{TranslateProviderKind, TranslationConfig};
+use crate::db::StoreDb;
+use crate::models::{ReadmeBlock, ReadmeBlockKind};
+use anyhow::{Context, Result, anyhow};
+use reqwest::Client;
+use serde_json::{Value, json};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+
+#[derive(Clone)]
+pub struct TranslateEngine {
+    http: Client,
+    db: StoreDb,
+}
+
+impl TranslateEngine {
+    pub fn new(db: StoreDb) -> Result<Self> {
+        let http = Client::builder()
+            .timeout(std::time::Duration::from_secs(25))
+            .build()?;
+        Ok(Self { http, db })
+    }
+
+    /// Translates only translatable AST blocks (skipping code blocks, badges, images, hr).
+    /// Results are cached in SQLite keyed by content hash + provider + target_lang.
+    pub async fn translate_blocks(
+        &self,
+        repo_key: &str,
+        blocks: &[ReadmeBlock],
+        cfg: &TranslationConfig,
+    ) -> Result<Vec<ReadmeBlock>> {
+        if cfg.provider == TranslateProviderKind::Disabled {
+            return Ok(blocks.to_vec());
+        }
+
+        // Collect (block_index, field_kind, text)
+        // field_kind: 0 = text, 1 = secondary (Details body)
+        let mut slots: Vec<(usize, u8, String)> = Vec::new();
+        for (idx, b) in blocks.iter().enumerate() {
+            if cfg.protect_code_blocks && !b.translatable {
+                continue;
+            }
+            if !b.text.trim().is_empty() && b.translatable {
+                slots.push((idx, 0, b.text.clone()));
+            }
+            if b.kind == ReadmeBlockKind::Details && !b.secondary.trim().is_empty() {
+                slots.push((idx, 1, b.secondary.clone()));
+            }
+        }
+
+        if slots.is_empty() {
+            return Ok(blocks.to_vec());
+        }
+
+        let sources: Vec<String> = slots.iter().map(|(_, _, t)| t.clone()).collect();
+        let cache_key = compute_cache_key(repo_key, cfg, &sources);
+
+        let translated_texts = if let Some(cached) = self.db.get_translation_cache(&cache_key)? {
+            if cached.len() == sources.len() {
+                cached
+            } else {
+                let fresh = self.translate_batch(&sources, cfg).await?;
+                let _ = self.db.put_translation_cache(
+                    &cache_key,
+                    cfg.provider.as_id(),
+                    &cfg.target_lang,
+                    &fresh,
+                );
+                fresh
+            }
+        } else {
+            let fresh = self.translate_batch(&sources, cfg).await?;
+            let _ = self.db.put_translation_cache(
+                &cache_key,
+                cfg.provider.as_id(),
+                &cfg.target_lang,
+                &fresh,
+            );
+            fresh
+        };
+
+        let mut out = blocks.to_vec();
+        for ((idx, field, _), tr) in slots.into_iter().zip(translated_texts) {
+            if field == 0 {
+                out[idx].text = tr;
+            } else {
+                out[idx].secondary = tr;
+            }
+        }
+        Ok(out)
+    }
+
+    pub async fn test_connection(&self, cfg: &TranslationConfig) -> Result<String> {
+        if cfg.provider == TranslateProviderKind::Disabled {
+            return Ok("Перевод отключён".into());
+        }
+        let sample = vec!["Fast open-source application store for Linux.".to_string()];
+        let res = self.translate_batch(&sample, cfg).await?;
+        Ok(res.into_iter().next().unwrap_or_default())
+    }
+
+    pub async fn translate_batch(
+        &self,
+        texts: &[String],
+        cfg: &TranslationConfig,
+    ) -> Result<Vec<String>> {
+        if texts.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Chunk into reasonable batches of 20 items to respect provider limits
+        let mut results = Vec::with_capacity(texts.len());
+        for chunk in texts.chunks(20) {
+            let translated = match cfg.provider {
+                TranslateProviderKind::DeepL => self.translate_deepl(chunk, cfg).await?,
+                TranslateProviderKind::Google => self.translate_google(chunk, cfg).await?,
+                TranslateProviderKind::LibreTranslate => self.translate_libre(chunk, cfg).await?,
+                TranslateProviderKind::OpenAi => self.translate_openai(chunk, cfg).await?,
+                TranslateProviderKind::Yandex => self.translate_yandex(chunk, cfg).await?,
+                TranslateProviderKind::Microsoft => self.translate_microsoft(chunk, cfg).await?,
+                TranslateProviderKind::Disabled => chunk.to_vec(),
+            };
+            results.extend(translated);
+        }
+        Ok(results)
+    }
+
+    async fn translate_deepl(
+        &self,
+        texts: &[String],
+        cfg: &TranslationConfig,
+    ) -> Result<Vec<String>> {
+        if cfg.api_key.trim().is_empty() {
+            return Err(anyhow!("Укажите DeepL API Key в настройках"));
+        }
+        let endpoint = if cfg.endpoint.trim().is_empty() {
+            if cfg.api_key.trim().ends_with(":fx") {
+                "https://api-free.deepl.com/v2/translate"
+            } else {
+                "https://api.deepl.com/v2/translate"
+            }
+        } else {
+            cfg.endpoint.trim()
+        };
+
+        let body = json!({
+            "text": texts,
+            "target_lang": cfg.target_lang.to_uppercase(),
+        });
+
+        let resp = self
+            .http
+            .post(endpoint)
+            .header("Authorization", format!("DeepL-Auth-Key {}", cfg.api_key.trim()))
+            .json(&body)
+            .send()
+            .await
+            .context("ошибка сети DeepL")?;
+        if !resp.status().is_success() {
+            return Err(anyhow!("DeepL API вернул HTTP {}", resp.status()));
+        }
+        let v: Value = resp.json().await?;
+        let arr = v["translations"]
+            .as_array()
+            .ok_or_else(|| anyhow!("Некорректный ответ DeepL"))?;
+        Ok(arr
+            .iter()
+            .map(|item| item["text"].as_str().unwrap_or("").to_string())
+            .collect())
+    }
+
+    async fn translate_google(
+        &self,
+        texts: &[String],
+        cfg: &TranslationConfig,
+    ) -> Result<Vec<String>> {
+        // If API key is provided, use official Google Cloud Translation v2 API
+        if !cfg.api_key.trim().is_empty() {
+            let endpoint = if cfg.endpoint.trim().is_empty()
+                || cfg.endpoint.contains("translate_a/single")
+            {
+                "https://translation.googleapis.com/language/translate/v2"
+            } else {
+                cfg.endpoint.trim()
+            };
+            let url = format!("{endpoint}?key={}", cfg.api_key.trim());
+            let body = json!({
+                "q": texts,
+                "target": cfg.target_lang.to_lowercase(),
+                "format": "text"
+            });
+            let resp = self.http.post(url).json(&body).send().await?;
+            if !resp.status().is_success() {
+                return Err(anyhow!("Google Cloud Translate HTTP {}", resp.status()));
+            }
+            let v: Value = resp.json().await?;
+            let arr = v["data"]["translations"]
+                .as_array()
+                .ok_or_else(|| anyhow!("Некорректный ответ Google Cloud Translate"))?;
+            return Ok(arr
+                .iter()
+                .map(|t| t["translatedText"].as_str().unwrap_or("").to_string())
+                .collect());
+        }
+
+        // Free Google Translate endpoint (same strategy as Komi Store)
+        let endpoint = if cfg.endpoint.trim().is_empty() {
+            TranslateProviderKind::Google.default_endpoint()
+        } else {
+            cfg.endpoint.trim()
+        };
+
+        let mut out = Vec::with_capacity(texts.len());
+        for text in texts {
+            let resp = self
+                .http
+                .get(endpoint)
+                .query(&[
+                    ("client", "gtx"),
+                    ("sl", "auto"),
+                    ("tl", cfg.target_lang.as_str()),
+                    ("dt", "t"),
+                    ("q", text.as_str()),
+                ])
+                .send()
+                .await
+                .context("ошибка сети Google Translate")?;
+            if !resp.status().is_success() {
+                return Err(anyhow!("Google Translate вернул HTTP {}", resp.status()));
+            }
+            let v: Value = resp.json().await?;
+            let mut combined = String::new();
+            if let Some(sentences) = v.get(0).and_then(|s| s.as_array()) {
+                for seg in sentences {
+                    if let Some(piece) = seg.get(0).and_then(|p| p.as_str()) {
+                        combined.push_str(piece);
+                    }
+                }
+            }
+            out.push(if combined.is_empty() {
+                text.clone()
+            } else {
+                combined
+            });
+        }
+        Ok(out)
+    }
+
+    async fn translate_libre(
+        &self,
+        texts: &[String],
+        cfg: &TranslationConfig,
+    ) -> Result<Vec<String>> {
+        let endpoint = if cfg.endpoint.trim().is_empty() {
+            TranslateProviderKind::LibreTranslate.default_endpoint()
+        } else {
+            cfg.endpoint.trim()
+        };
+        let mut out = Vec::with_capacity(texts.len());
+        for text in texts {
+            let mut body = json!({
+                "q": text,
+                "source": "auto",
+                "target": cfg.target_lang.to_lowercase(),
+                "format": "text"
+            });
+            if !cfg.api_key.trim().is_empty() {
+                body["api_key"] = json!(cfg.api_key.trim());
+            }
+            let resp = self.http.post(endpoint).json(&body).send().await?;
+            if !resp.status().is_success() {
+                return Err(anyhow!("LibreTranslate вернул HTTP {}", resp.status()));
+            }
+            let v: Value = resp.json().await?;
+            out.push(
+                v["translatedText"]
+                    .as_str()
+                    .unwrap_or(text.as_str())
+                    .to_string(),
+            );
+        }
+        Ok(out)
+    }
+
+    async fn translate_openai(
+        &self,
+        texts: &[String],
+        cfg: &TranslationConfig,
+    ) -> Result<Vec<String>> {
+        let endpoint = if cfg.endpoint.trim().is_empty() {
+            TranslateProviderKind::OpenAi.default_endpoint()
+        } else {
+            cfg.endpoint.trim()
+        };
+        let model = if cfg.model.trim().is_empty() {
+            "gpt-4o-mini"
+        } else {
+            cfg.model.trim()
+        };
+        let payload = serde_json::to_string(texts)?;
+        let sys = format!(
+            "Translate every string in the provided JSON array into language '{}'. Preserve inline backtick code, CLI flags, URLs, and technical names. Respond ONLY with a valid JSON array of translated strings of identical length.",
+            cfg.target_lang
+        );
+        let body = json!({
+            "model": model,
+            "temperature": 0.1,
+            "messages": [
+                {"role": "system", "content": sys},
+                {"role": "user", "content": payload}
+            ]
+        });
+
+        let mut req = self.http.post(endpoint).json(&body);
+        if !cfg.api_key.trim().is_empty() {
+            req = req.header("Authorization", format!("Bearer {}", cfg.api_key.trim()));
+        }
+        let resp = req.send().await?;
+        if !resp.status().is_success() {
+            return Err(anyhow!("LLM API вернул HTTP {}", resp.status()));
+        }
+        let v: Value = resp.json().await?;
+        let raw_content = v["choices"][0]["message"]["content"]
+            .as_str()
+            .ok_or_else(|| anyhow!("Пустой ответ LLM"))?
+            .trim();
+        let cleaned = raw_content
+            .trim_start_matches("```json")
+            .trim_start_matches("```")
+            .trim_end_matches("```")
+            .trim();
+        let parsed: Vec<String> = serde_json::from_str(cleaned)
+            .context("LLM вернул невалидный JSON-массив перевода")?;
+        if parsed.len() != texts.len() {
+            return Err(anyhow!(
+                "LLM вернул {} строк вместо {}",
+                parsed.len(),
+                texts.len()
+            ));
+        }
+        Ok(parsed)
+    }
+
+    async fn translate_yandex(
+        &self,
+        texts: &[String],
+        cfg: &TranslationConfig,
+    ) -> Result<Vec<String>> {
+        if cfg.api_key.trim().is_empty() {
+            return Err(anyhow!("Укажите Yandex Cloud API Key"));
+        }
+        let endpoint = if cfg.endpoint.trim().is_empty() {
+            TranslateProviderKind::Yandex.default_endpoint()
+        } else {
+            cfg.endpoint.trim()
+        };
+        let mut body = json!({
+            "targetLanguageCode": cfg.target_lang.to_lowercase(),
+            "texts": texts,
+        });
+        if !cfg.folder_id.trim().is_empty() {
+            body["folderId"] = json!(cfg.folder_id.trim());
+        }
+        let resp = self
+            .http
+            .post(endpoint)
+            .header("Authorization", format!("Api-Key {}", cfg.api_key.trim()))
+            .json(&body)
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            return Err(anyhow!("Yandex Translate HTTP {}", resp.status()));
+        }
+        let v: Value = resp.json().await?;
+        let arr = v["translations"]
+            .as_array()
+            .ok_or_else(|| anyhow!("Некорректный ответ Yandex Translate"))?;
+        Ok(arr
+            .iter()
+            .map(|t| t["text"].as_str().unwrap_or("").to_string())
+            .collect())
+    }
+
+    async fn translate_microsoft(
+        &self,
+        texts: &[String],
+        cfg: &TranslationConfig,
+    ) -> Result<Vec<String>> {
+        if cfg.api_key.trim().is_empty() {
+            return Err(anyhow!("Укажите Microsoft Translator API Key"));
+        }
+        let base = if cfg.endpoint.trim().is_empty() {
+            TranslateProviderKind::Microsoft.default_endpoint()
+        } else {
+            cfg.endpoint.trim()
+        };
+        let sep = if base.contains('?') { '&' } else { '?' };
+        let url = format!("{base}{sep}to={}", cfg.target_lang.to_lowercase());
+        let body: Vec<Value> = texts.iter().map(|t| json!({ "Text": t })).collect();
+        let mut req = self
+            .http
+            .post(url)
+            .header("Ocp-Apim-Subscription-Key", cfg.api_key.trim())
+            .json(&body);
+        if !cfg.folder_id.trim().is_empty() {
+            req = req.header("Ocp-Apim-Subscription-Region", cfg.folder_id.trim());
+        }
+        let resp = req.send().await?;
+        if !resp.status().is_success() {
+            return Err(anyhow!("Microsoft Translator HTTP {}", resp.status()));
+        }
+        let arr: Vec<Value> = resp.json().await?;
+        Ok(arr
+            .iter()
+            .map(|item| {
+                item["translations"][0]["text"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string()
+            })
+            .collect())
+    }
+}
+
+fn compute_cache_key(repo_key: &str, cfg: &TranslationConfig, sources: &[String]) -> String {
+    let mut h = DefaultHasher::new();
+    repo_key.hash(&mut h);
+    cfg.provider.as_id().hash(&mut h);
+    cfg.target_lang.hash(&mut h);
+    sources.hash(&mut h);
+    format!(
+        "{}:{}:{}:{:x}",
+        repo_key,
+        cfg.provider.as_id(),
+        cfg.target_lang,
+        h.finish()
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+    use wiremock::matchers::{header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[tokio::test]
+    async fn deepl_translates_text_skips_code_and_uses_sqlite_cache() {
+        let server = MockServer::start().await;
+        let dir = TempDir::new().unwrap();
+        let db = StoreDb::open(&dir.path().join("tr.db")).unwrap();
+        let engine = TranslateEngine::new(db).unwrap();
+
+        Mock::given(method("POST"))
+            .and(path("/v2/translate"))
+            .and(header("Authorization", "DeepL-Auth-Key secret:fx"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "translations": [
+                    { "text": "Быстрый прокси" },
+                    { "text": "Экономит токены." }
+                ]
+            })))
+            .expect(1) // Must be called ONCE; second call must hit SQLite cache!
+            .mount(&server)
+            .await;
+
+        let blocks = vec![
+            ReadmeBlock {
+                kind: ReadmeBlockKind::Heading,
+                level: 1,
+                text: "Fast proxy".into(),
+                secondary: String::new(),
+                url: String::new(),
+                dark_url: String::new(),
+                checked: -1,
+                translatable: true,
+            },
+            ReadmeBlock {
+                kind: ReadmeBlockKind::CodeBlock,
+                level: 0,
+                text: "rtk init --global".into(),
+                secondary: "bash".into(),
+                url: String::new(),
+                dark_url: String::new(),
+                checked: -1,
+                translatable: false,
+            },
+            ReadmeBlock {
+                kind: ReadmeBlockKind::Paragraph,
+                level: 0,
+                text: "Saves tokens.".into(),
+                secondary: String::new(),
+                url: String::new(),
+                dark_url: String::new(),
+                checked: -1,
+                translatable: true,
+            },
+        ];
+
+        let cfg = TranslationConfig {
+            provider: TranslateProviderKind::DeepL,
+            target_lang: "ru".into(),
+            api_key: "secret:fx".into(),
+            endpoint: format!("{}/v2/translate", server.uri()),
+            protect_code_blocks: true,
+            ..Default::default()
+        };
+
+        let tr1 = engine
+            .translate_blocks("rtk-ai/rtk", &blocks, &cfg)
+            .await
+            .unwrap();
+        assert_eq!(tr1[0].text, "Быстрый прокси");
+        assert_eq!(tr1[1].text, "rtk init --global"); // Code untouched!
+        assert_eq!(tr1[2].text, "Экономит токены.");
+
+        // Second call hits SQLite cache (mock expects only 1 HTTP hit)
+        let tr2 = engine
+            .translate_blocks("rtk-ai/rtk", &blocks, &cfg)
+            .await
+            .unwrap();
+        assert_eq!(tr1, tr2);
+    }
+}
