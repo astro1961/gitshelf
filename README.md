@@ -69,15 +69,12 @@ cargo run -- --screenshot out.png --view detail   # grid | list | detail | setti
 
 ## Roadmap
 
-- [ ] **Multi-Source App Providers (`v0.2`)**: pluggable `SourceProvider` architecture to browse and install releases beyond GitHub:
-  - **Codeberg / Forgejo / Gitea** (including custom self-hosted instances)
-  - **GitLab** (`gitlab.com` and self-hosted GitLab instances)
-  - **Flathub** (AppStream catalog + native `flatpak --user` install/update)
-  - **AUR** (Arch User Repository search & build helper)
-  - **F-Droid / IzzyOnDroid** (for Android APK downloads)
-- [ ] **Cross-Platform Desktop Builds**: Windows and macOS native builds (abstracting Unix-specific installer helpers).
-- [ ] **Modular Architecture**: split `main.rs` into dedicated `app/`, `catalog/`, `sources/`, and `ui/` modules.
-- [ ] **Binary Size Optimization**: trim optional `comrak` syntax-highlighting grammars (`default-features = false`) for an even smaller binary.
+See the full technical roadmap in [ROADMAP.md](ROADMAP.md). Key upcoming milestones:
+
+- [ ] **Multi-Source App Providers (`v0.2`)**: pluggable `SourceProvider` architecture for **Flathub**, **Codeberg / Forgejo / Gitea** (including self-hosted), **GitLab**, **AUR**, and **F-Droid / IzzyOnDroid**.
+- [ ] **Modular Architecture & Expanded Tests (`v0.2`)**: split `main.rs` into dedicated `app/`, `catalog/`, `sources/`, `installer/`, and `ui/` modules.
+- [ ] **Cross-Platform Desktop & Packaging (`v0.3`)**: native Windows & macOS builds, AUR `PKGBUILD`, and `.AppImage` releases.
+- [ ] **Further Footprint Reduction**: drop unused `comrak` syntax-highlighting grammars (`default-features = false`) and share a single HTTP/2 connection pool.
 
 ## Inspiration & Credits
 
