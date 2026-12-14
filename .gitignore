@@ -1,5 +1,5 @@
 /target
 *.psd
 *.png
+!docs/screenshots/*.png
 .DS_Store
-Cargo.lock

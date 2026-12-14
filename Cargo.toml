@@ -1,9 +1,14 @@
 [package]
-name = "omastore"
+name = "gitshelf"
 version = "0.1.0"
 edition = "2024"
-description = "Native Linux / Omarchy GitHub Apps Store built with Rust + Slint"
+description = "Native GitHub Apps Store for Linux built with Rust + Slint"
 license = "MIT"
+readme = "README.md"
+repository = "https://github.com/astro1961/gitshelf"
+homepage = "https://github.com/astro1961/gitshelf"
+keywords = ["github", "store", "linux", "releases", "slint"]
+categories = ["gui", "command-line-utilities"]
 
 [dependencies]
 anyhow = "1.0"
@@ -14,7 +19,7 @@ flate2 = "1.1"
 futures-util = "0.3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 notify = "7.0"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "gzip", "http2"] }
 resvg = "0.45"
 rusqlite = { version = "0.32", features = ["bundled"] }
 scraper = "0.22"
@@ -39,3 +44,8 @@ slint-build = "1.19.1"
 [dev-dependencies]
 tempfile = "3.19"
 wiremock = "0.6"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

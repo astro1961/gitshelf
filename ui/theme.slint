@@ -12,6 +12,16 @@ export struct UiAppItem {
     installed: bool,
     has_update: bool,
     accent_index: int,
+    icon: image,
+    has_icon: bool,
+}
+
+export struct UiAppGridRow {
+    item0: UiAppItem,
+    has1: bool,
+    item1: UiAppItem,
+    has2: bool,
+    item2: UiAppItem,
 }
 
 export struct UiReadmeBlock {
@@ -22,17 +32,13 @@ export struct UiReadmeBlock {
     url: string,
     checked: int,       // -1, 0, 1
     expanded: bool,
-}
-
-export struct UiScreenshotItem {
-    alt: string,
-    url: string,
-    image: image,
-    loaded: bool,
+    img: image,
+    img_state: int,     // 0 = loading, 1 = loaded, 2 = failed
+    img_height: int,
 }
 
 export global Palette {
-    in-out property <string> theme-name: "OMARCHY-MOCHA";
+    in-out property <string> theme-name: "CATPPUCCIN-MOCHA";
     in-out property <bool> is-light: false;
     in-out property <string> font-family: "JetBrainsMono Nerd Font";
 

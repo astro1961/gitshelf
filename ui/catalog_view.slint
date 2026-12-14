@@ -1,5 +1,5 @@
-import { ScrollView } from "std-widgets.slint";
-import { Palette, UiAppItem } from "theme.slint";
+import { ListView } from "std-widgets.slint";
+import { Palette, UiAppItem, UiAppGridRow } from "theme.slint";
 import { PxIcon, PxChip, PxSpriteTile } from "components.slint";
 
 component AppGridCard inherits Rectangle {
@@ -39,6 +39,8 @@ component AppGridCard inherits Rectangle {
                 PxSpriteTile {
                     initials: root.item.initials;
                     accent-index: root.item.accent_index;
+                    icon: root.item.icon;
+                    has-icon: root.item.has_icon;
                     tile-size: 38px;
                 }
 
@@ -216,6 +218,8 @@ component AppListRow inherits Rectangle {
                 PxSpriteTile {
                     initials: root.item.initials;
                     accent-index: root.item.accent_index;
+                    icon: root.item.icon;
+                    has-icon: root.item.has_icon;
                     tile-size: 30px;
                     y: (parent.height - self.height) / 2;
                 }
@@ -357,6 +361,8 @@ component AppRailCard inherits Rectangle {
             PxSpriteTile {
                 initials: root.item.initials;
                 accent-index: root.item.accent_index;
+                icon: root.item.icon;
+                has-icon: root.item.has_icon;
                 tile-size: 32px;
                 y: (parent.height - self.height) / 2;
             }
@@ -415,7 +421,6 @@ export component TopBar inherits Rectangle {
     callback search-submitted(string);
     callback cycle-sort();
     callback set-view-mode(string);
-    callback close-detail();
 
     height: 52px;
     background: Palette.dark-bg;
@@ -604,71 +609,270 @@ export component TopBar inherits Rectangle {
                 }
             }
         }
+    }
+}
 
-        if root.detail-open : PxChip {
-            label: "[✕ ESC]";
-            clickable: true;
-            border-tint: Palette.muted;
-            text-tint: Palette.bright-fg;
-            y: (parent.height - self.height) / 2;
-            clicked => { root.close-detail(); }
+component CatalogFeedFooter inherits Rectangle {
+    in property <bool> loading-more: false;
+    in property <bool> has-more: false;
+    in property <string> load-error: "";
+    in property <int> item-count: 0;
+    in property <bool> compact: false;
+    callback load-more();
+
+    height: root.load-error != "" ? (root.compact ? 76px : 56px) : 48px;
+
+    if root.loading-more : Rectangle {
+        width: parent.width;
+        height: 38px;
+        y: (parent.height - self.height) / 2;
+        background: Palette.dark-bg;
+        border-width: 2px;
+        border-color: Palette.accent;
+
+        Text {
+            text: root.compact ? "⟳ ЗАГРУЗКА…" : "⟳ ЗАГРУЗКА СЛЕДУЮЩИХ ПРОЕКТОВ ИЗ GITHUB…";
+            font-family: Palette.font-family;
+            font-size: 11px;
+            font-weight: 800;
+            color: Palette.accent;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            width: parent.width;
+            height: parent.height;
+        }
+    }
+
+    if !root.loading-more && root.load-error != "" : Rectangle {
+        width: parent.width;
+        height: parent.height - 6px;
+        y: 3px;
+        background: Palette.darker-bg;
+        border-width: 2px;
+        border-color: Palette.yellow;
+
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 8px;
+            alignment: space-between;
+
+            Text {
+                text: "⚠ " + root.load-error;
+                font-family: Palette.font-family;
+                font-size: 10.5px;
+                color: Palette.yellow;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+
+            Rectangle {
+                width: root.compact ? 84px : 118px;
+                height: 28px;
+                y: (parent.height - self.height) / 2;
+                background: retry-ta.has-hover ? Palette.yellow : Palette.dark-bg;
+                border-width: 2px;
+                border-color: Palette.yellow;
+
+                Text {
+                    text: "[ ↻ ПОВТОР ]";
+                    font-family: Palette.font-family;
+                    font-size: 10px;
+                    font-weight: 800;
+                    color: retry-ta.has-hover ? Palette.accent-fg : Palette.yellow;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    width: parent.width;
+                    height: parent.height;
+                }
+
+                retry-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.load-more(); }
+                }
+            }
+        }
+    }
+
+    if !root.loading-more && root.load-error == "" && root.has-more : Rectangle {
+        width: parent.width;
+        height: 36px;
+        y: (parent.height - self.height) / 2;
+        background: more-ta.has-hover ? Palette.lighter-bg : Palette.dark-bg;
+        border-width: 2px;
+        border-color: more-ta.has-hover ? Palette.accent : Palette.muted;
+
+        Text {
+            text: root.compact
+                ? "[ ↓ ЗАГРУЗИТЬ ЕЩЁ ]"
+                : ("[ ↓ ЗАГРУЗИТЬ ЕЩЁ ПРОЕКТОВ · ПОКАЗАНО " + root.item-count + " ]");
+            font-family: Palette.font-family;
+            font-size: 11px;
+            font-weight: 800;
+            color: more-ta.has-hover ? Palette.accent : Palette.bright-fg;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            width: parent.width;
+            height: parent.height;
+        }
+
+        more-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.load-more(); }
+        }
+    }
+
+    if !root.loading-more && root.load-error == "" && !root.has-more && root.item-count > 0 : Rectangle {
+        width: parent.width;
+        height: 32px;
+        y: (parent.height - self.height) / 2;
+        background: transparent;
+
+        Text {
+            text: root.compact
+                ? ("— ВСЕ ПРОЕКТЫ (" + root.item-count + ") —")
+                : ("— ВСЕ ДОСТУПНЫЕ ПРОЕКТЫ ЗАГРУЖЕНЫ (" + root.item-count + ") —");
+            font-family: Palette.font-family;
+            font-size: 10.5px;
+            font-weight: 700;
+            color: Palette.dark-fg;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            width: parent.width;
+            height: parent.height;
         }
     }
 }
 
 export component CatalogGridPane inherits Rectangle {
-    in property <[UiAppItem]> items;
+    in property <[UiAppGridRow]> grid-rows;
+    in property <int> item-count: 0;
     in property <string> selected-full-name: "";
     in property <string> empty-message: "Ничего не найдено. Нажмите Enter для поиска на GitHub.";
+    in property <bool> loading-more: false;
+    in property <bool> has-more: true;
+    in property <string> load-error: "";
+    in property <int> scroll-reset-seq: 0;
+    private property <bool> near-bottom: false;
     callback app-selected(string);
+    callback load-more();
 
     background: Palette.bg;
 
-    if items.length == 0 : Text {
-        text: root.empty-message;
-        font-family: Palette.font-family;
-        font-size: 12.5px;
-        color: Palette.dark-fg;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        width: parent.width;
-        height: parent.height;
+    if item-count == 0 : VerticalLayout {
+        alignment: center;
+        spacing: 12px;
+        padding: 24px;
+
+        Text {
+            text: root.loading-more ? "⟳ Загрузка приложений из GitHub…" : root.empty-message;
+            font-family: Palette.font-family;
+            font-size: 12.5px;
+            color: root.loading-more ? Palette.accent : Palette.dark-fg;
+            horizontal-alignment: center;
+        }
+
+        if root.load-error != "" || (root.has-more && !root.loading-more) : CatalogFeedFooter {
+            loading-more: root.loading-more;
+            has-more: root.has-more;
+            load-error: root.load-error;
+            item-count: 0;
+            load-more => { root.load-more(); }
+        }
     }
 
-    if items.length > 0 : ScrollView {
-        width: parent.width;
-        height: parent.height;
+    if item-count > 0 : VerticalLayout {
+        padding-top: 10px;
+        padding-bottom: 6px;
+        spacing: 0px;
 
-        VerticalLayout {
-            padding: 16px;
-            spacing: 12px;
+        grid-lv := ListView {
+            property <int> reset-seq: root.scroll-reset-seq;
+            changed reset-seq => {
+                self.content-y = 0px;
+                root.near-bottom = false;
+            }
 
-            // Responsive 3-column pixel grid (groups of 3 items per row)
-            for row-idx in Math.ceil(root.items.length / 3) : HorizontalLayout {
-                spacing: 12px;
-                alignment: stretch;
+            vertical-stretch: 1;
 
-                if (row-idx * 3) < root.items.length : AppGridCard {
-                    horizontal-stretch: 1;
-                    item: root.items[row-idx * 3];
-                    selected: root.items[row-idx * 3].full_name == root.selected-full-name;
-                    clicked => { root.app-selected(root.items[row-idx * 3].full_name); }
+            scrolled => {
+                root.near-bottom = (self.content-height - self.visible-height + self.content-y) <= 180px;
+                if (root.has-more && !root.loading-more && root.load-error == ""
+                    && (self.content-height - self.visible-height + self.content-y) <= Math.max(520px, self.content-height * 0.25)) {
+                    root.load-more();
                 }
-                if (row-idx * 3 + 1) < root.items.length : AppGridCard {
-                    horizontal-stretch: 1;
-                    item: root.items[row-idx * 3 + 1];
-                    selected: root.items[row-idx * 3 + 1].full_name == root.selected-full-name;
-                    clicked => { root.app-selected(root.items[row-idx * 3 + 1].full_name); }
-                }
-                if (row-idx * 3 + 1) >= root.items.length : Rectangle { horizontal-stretch: 1; }
+            }
 
-                if (row-idx * 3 + 2) < root.items.length : AppGridCard {
-                    horizontal-stretch: 1;
-                    item: root.items[row-idx * 3 + 2];
-                    selected: root.items[row-idx * 3 + 2].full_name == root.selected-full-name;
-                    clicked => { root.app-selected(root.items[row-idx * 3 + 2].full_name); }
+            changed content-y => {
+                if (self.content-y < 0px) {
+                    root.near-bottom = (self.content-height - self.visible-height + self.content-y) <= 180px;
+                    if (root.has-more && !root.loading-more && root.load-error == ""
+                        && (self.content-height - self.visible-height + self.content-y) <= Math.max(520px, self.content-height * 0.25)) {
+                        root.load-more();
+                    }
+                } else {
+                    root.near-bottom = false;
                 }
-                if (row-idx * 3 + 2) >= root.items.length : Rectangle { horizontal-stretch: 1; }
+            }
+
+            for row in root.grid-rows : Rectangle {
+                height: 170px;
+                background: transparent;
+
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 18px;
+                    padding-top: 6px;
+                    padding-bottom: 6px;
+                    spacing: 12px;
+                    alignment: stretch;
+
+                    AppGridCard {
+                        horizontal-stretch: 1;
+                        item: row.item0;
+                        selected: row.item0.full_name == root.selected-full-name;
+                        clicked => { root.app-selected(row.item0.full_name); }
+                    }
+
+                    if row.has1 : AppGridCard {
+                        horizontal-stretch: 1;
+                        item: row.item1;
+                        selected: row.item1.full_name == root.selected-full-name;
+                        clicked => { root.app-selected(row.item1.full_name); }
+                    }
+                    if !row.has1 : Rectangle { horizontal-stretch: 1; }
+
+                    if row.has2 : AppGridCard {
+                        horizontal-stretch: 1;
+                        item: row.item2;
+                        selected: row.item2.full_name == root.selected-full-name;
+                        clicked => { root.app-selected(row.item2.full_name); }
+                    }
+                    if !row.has2 : Rectangle { horizontal-stretch: 1; }
+                }
+            }
+        }
+
+        if root.loading-more || root.load-error != "" || !root.has-more || root.near-bottom || root.item-count <= 9 : Rectangle {
+            height: footer-box.preferred-height;
+            background: Palette.bg;
+
+            footer-box := HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 18px;
+                padding-top: 4px;
+                padding-bottom: 4px;
+
+                CatalogFeedFooter {
+                    horizontal-stretch: 1;
+                    loading-more: root.loading-more;
+                    has-more: root.has-more;
+                    load-error: root.load-error;
+                    item-count: root.item-count;
+                    load-more => { root.load-more(); }
+                }
             }
         }
     }
@@ -678,27 +882,44 @@ export component CatalogListPane inherits Rectangle {
     in property <[UiAppItem]> items;
     in property <string> selected-full-name: "";
     in property <string> empty-message: "Ничего не найдено. Нажмите Enter для поиска на GitHub.";
+    in property <bool> loading-more: false;
+    in property <bool> has-more: true;
+    in property <string> load-error: "";
+    in property <int> scroll-reset-seq: 0;
+    private property <bool> near-bottom: false;
     callback app-selected(string);
     callback app-quick-action(string);
+    callback load-more();
 
     background: Palette.bg;
 
-    if items.length == 0 : Text {
-        text: root.empty-message;
-        font-family: Palette.font-family;
-        font-size: 12.5px;
-        color: Palette.dark-fg;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        width: parent.width;
-        height: parent.height;
+    if items.length == 0 : VerticalLayout {
+        alignment: center;
+        spacing: 12px;
+        padding: 24px;
+
+        Text {
+            text: root.loading-more ? "⟳ Загрузка приложений из GitHub…" : root.empty-message;
+            font-family: Palette.font-family;
+            font-size: 12.5px;
+            color: root.loading-more ? Palette.accent : Palette.dark-fg;
+            horizontal-alignment: center;
+        }
+
+        if root.load-error != "" || (root.has-more && !root.loading-more) : CatalogFeedFooter {
+            loading-more: root.loading-more;
+            has-more: root.has-more;
+            load-error: root.load-error;
+            item-count: 0;
+            load-more => { root.load-more(); }
+        }
     }
 
     if items.length > 0 : VerticalLayout {
         padding-left: 16px;
         padding-right: 16px;
         padding-top: 12px;
-        padding-bottom: 12px;
+        padding-bottom: 8px;
         spacing: 6px;
 
         // Compact table header
@@ -712,7 +933,7 @@ export component CatalogListPane inherits Rectangle {
             }
             HorizontalLayout {
                 padding-left: 11px;
-                padding-right: 14px;
+                padding-right: 24px;
                 spacing: 12px;
                 Text { width: 225px; text: "ПРИЛОЖЕНИЕ"; font-family: Palette.font-family; font-size: 10px; font-weight: 800; color: Palette.dark-fg; vertical-alignment: center; }
                 Text { horizontal-stretch: 1; text: "ОПИСАНИЕ"; font-family: Palette.font-family; font-size: 10px; font-weight: 800; color: Palette.dark-fg; vertical-alignment: center; }
@@ -723,14 +944,43 @@ export component CatalogListPane inherits Rectangle {
             }
         }
 
-        ScrollView {
-            vertical-stretch: 1;
-            VerticalLayout {
-                spacing: 6px;
-                padding-top: 2px;
-                padding-bottom: 12px;
+        list-lv := ListView {
+            property <int> reset-seq: root.scroll-reset-seq;
+            changed reset-seq => {
+                self.content-y = 0px;
+                root.near-bottom = false;
+            }
 
-                for app in root.items : AppListRow {
+            vertical-stretch: 1;
+
+            scrolled => {
+                root.near-bottom = (self.content-height - self.visible-height + self.content-y) <= 140px;
+                if (root.has-more && !root.loading-more && root.load-error == ""
+                    && (self.content-height - self.visible-height + self.content-y) <= Math.max(440px, self.content-height * 0.25)) {
+                    root.load-more();
+                }
+            }
+
+            changed content-y => {
+                if (self.content-y < 0px) {
+                    root.near-bottom = (self.content-height - self.visible-height + self.content-y) <= 140px;
+                    if (root.has-more && !root.loading-more && root.load-error == ""
+                        && (self.content-height - self.visible-height + self.content-y) <= Math.max(440px, self.content-height * 0.25)) {
+                        root.load-more();
+                    }
+                } else {
+                    root.near-bottom = false;
+                }
+            }
+
+            for app in root.items : Rectangle {
+                height: 58px;
+                background: transparent;
+
+                AppListRow {
+                    x: 0px;
+                    y: 3px;
+                    width: parent.width - 10px;
                     item: app;
                     selected: app.full_name == root.selected-full-name;
                     clicked => { root.app-selected(app.full_name); }
@@ -738,13 +988,27 @@ export component CatalogListPane inherits Rectangle {
                 }
             }
         }
+
+        if root.loading-more || root.load-error != "" || !root.has-more || root.near-bottom || root.items.length <= 10 : CatalogFeedFooter {
+            loading-more: root.loading-more;
+            has-more: root.has-more;
+            load-error: root.load-error;
+            item-count: root.items.length;
+            load-more => { root.load-more(); }
+        }
     }
 }
 
 export component CatalogRailPane inherits Rectangle {
     in property <[UiAppItem]> items;
     in property <string> selected-full-name: "";
+    in property <bool> loading-more: false;
+    in property <bool> has-more: true;
+    in property <string> load-error: "";
+    in property <int> scroll-reset-seq: 0;
+    private property <bool> near-bottom: false;
     callback app-selected(string);
+    callback load-more();
 
     width: 292px;
     background: Palette.dark-bg;
@@ -760,7 +1024,7 @@ export component CatalogRailPane inherits Rectangle {
         padding-left: 10px;
         padding-right: 12px;
         padding-top: 10px;
-        padding-bottom: 10px;
+        padding-bottom: 8px;
         spacing: 6px;
 
         Text {
@@ -771,18 +1035,57 @@ export component CatalogRailPane inherits Rectangle {
             color: Palette.dark-fg;
         }
 
-        ScrollView {
-            vertical-stretch: 1;
-            VerticalLayout {
-                spacing: 6px;
-                padding-bottom: 8px;
+        rail-lv := ListView {
+            property <int> reset-seq: root.scroll-reset-seq;
+            changed reset-seq => {
+                self.content-y = 0px;
+                root.near-bottom = false;
+            }
 
-                for app in root.items : AppRailCard {
+            vertical-stretch: 1;
+
+            scrolled => {
+                root.near-bottom = (self.content-height - self.visible-height + self.content-y) <= 120px;
+                if (root.has-more && !root.loading-more && root.load-error == ""
+                    && (self.content-height - self.visible-height + self.content-y) <= Math.max(360px, self.content-height * 0.25)) {
+                    root.load-more();
+                }
+            }
+
+            changed content-y => {
+                if (self.content-y < 0px) {
+                    root.near-bottom = (self.content-height - self.visible-height + self.content-y) <= 120px;
+                    if (root.has-more && !root.loading-more && root.load-error == ""
+                        && (self.content-height - self.visible-height + self.content-y) <= Math.max(360px, self.content-height * 0.25)) {
+                        root.load-more();
+                    }
+                } else {
+                    root.near-bottom = false;
+                }
+            }
+
+            for app in root.items : Rectangle {
+                height: 64px;
+                background: transparent;
+
+                AppRailCard {
+                    x: 0px;
+                    y: 3px;
+                    width: parent.width - 10px;
                     item: app;
                     selected: app.full_name == root.selected-full-name;
                     clicked => { root.app-selected(app.full_name); }
                 }
             }
+        }
+
+        if root.loading-more || root.load-error != "" || !root.has-more || root.near-bottom || root.items.length <= 10 : CatalogFeedFooter {
+            loading-more: root.loading-more;
+            has-more: root.has-more;
+            load-error: root.load-error;
+            item-count: root.items.length;
+            compact: true;
+            load-more => { root.load-more(); }
         }
     }
 }

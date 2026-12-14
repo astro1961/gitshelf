@@ -22,8 +22,8 @@ impl StoreDb {
     pub fn default_path() -> PathBuf {
         dirs::data_local_dir()
             .unwrap_or_else(|| PathBuf::from("."))
-            .join("omastore")
-            .join("omastore.db")
+            .join("gitshelf")
+            .join("gitshelf.db")
     }
 
     pub fn open_default() -> Result<Self> {
@@ -39,6 +39,9 @@ impl StoreDb {
         conn.execute_batch(
             "
             PRAGMA journal_mode = WAL;
+            PRAGMA synchronous = NORMAL;
+            PRAGMA temp_store = MEMORY;
+            PRAGMA cache_size = -16000;
             PRAGMA foreign_keys = ON;
 
             CREATE TABLE IF NOT EXISTS repo_cache (
@@ -69,6 +72,12 @@ impl StoreDb {
                 target_lang TEXT NOT NULL,
                 translated_json TEXT NOT NULL,
                 created_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS search_cache (
+                cache_key TEXT PRIMARY KEY,
+                json TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
             );
 
             CREATE TABLE IF NOT EXISTS installed_apps (
@@ -236,6 +245,37 @@ impl StoreDb {
         Ok(())
     }
 
+    pub fn get_search_cache(&self, cache_key: &str, max_age_secs: i64) -> Result<Option<String>> {
+        let conn = self.conn.lock().unwrap();
+        let row: Option<(String, i64)> = conn
+            .query_row(
+                "SELECT json, updated_at FROM search_cache WHERE cache_key = ?1",
+                params![cache_key],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let now = chrono::Utc::now().timestamp();
+        Ok(row.and_then(|(json, updated_at)| {
+            if now.saturating_sub(updated_at) <= max_age_secs {
+                Some(json)
+            } else {
+                None
+            }
+        }))
+    }
+
+    pub fn put_search_cache(&self, cache_key: &str, json: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().timestamp();
+        conn.execute(
+            "INSERT INTO search_cache (cache_key, json, updated_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(cache_key) DO UPDATE SET json=excluded.json, updated_at=excluded.updated_at",
+            params![cache_key, json, now],
+        )?;
+        Ok(())
+    }
+
     pub fn list_installed(&self) -> Result<Vec<InstalledApp>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
@@ -328,7 +368,7 @@ impl StoreDb {
     pub fn clear_caches(&self) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute_batch(
-            "DELETE FROM repo_cache; DELETE FROM releases_cache; DELETE FROM readme_cache; DELETE FROM translation_cache; VACUUM;",
+            "DELETE FROM repo_cache; DELETE FROM releases_cache; DELETE FROM readme_cache; DELETE FROM translation_cache; DELETE FROM search_cache; VACUUM;",
         )?;
         Ok(())
     }
@@ -373,8 +413,16 @@ mod tests {
             Some(vec!["Привет".to_string()])
         );
 
+        db.put_search_cache("search:test:1", "{\"items\":[]}")
+            .unwrap();
+        assert_eq!(
+            db.get_search_cache("search:test:1", 60).unwrap(),
+            Some("{\"items\":[]}".to_string())
+        );
+
         db.clear_caches().unwrap();
         assert!(db.get_translation_cache("k1").unwrap().is_none());
+        assert!(db.get_search_cache("search:test:1", 60).unwrap().is_none());
         // Installed apps must survive cache clear
         assert!(db.get_installed("rtk-ai/rtk").unwrap().is_some());
     }

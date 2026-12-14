@@ -1,0 +1,76 @@
+# GitShelf
+
+A fast, native **GitHub Apps Store** for **Linux**, built with **Rust + Slint**.
+
+Browse GitHub releases with infinite scroll, inspect rich native-rendered READMEs with inline images and Lightbox preview, pick the right release asset for your system (or download binaries for Windows, macOS, and Android), translate READMEs on the fly, and install/update/uninstall Linux apps cleanly in one click — with built-in Catppuccin Mocha styling and optional live Omarchy theme sync.
+
+![GitShelf Discovery Grid](docs/screenshots/grid.png)
+
+## Features
+
+- **Native Rust + Slint UI**: crisp 2px pixel-bordered desktop aesthetic, Catppuccin Mocha default theme with optional live Omarchy `colors.toml` hot-reload, Grid / Compact List / Split Master-Detail views, keyboard navigation (`Esc`, floating `←` button).
+- **Infinite Scroll Catalog & Live Search**: virtualized `ListView`, `100` repos per page, background prefetch at 75% scroll depth, automatic star-window pagination past GitHub Search API's 1,000-result cap, platform & category filters, and direct `owner/repo` lookup.
+- **Smart Release Picker**: displays all supported OS chips (`LINUX`, `WINDOWS`, `MACOS`, `ANDROID`) in the app header; defaults to compatible assets for your current Linux architecture with a `[ ] ВСЕ ПЛАТФОРМЫ` toggle to download assets for any OS straight into `~/Downloads`.
+- **Transactional Safe Installer**:
+  - Supports `AppImage`, `.tar.gz`/`.tar.xz`/`.tar.zst`/`.zip` ELF archives, standalone Linux binaries, and `.flatpakref` (`flatpak --user`).
+  - Stages and validates updates before swapping with automatic rollback on failure.
+  - Protects `~/.local/bin` from overwriting non-GitShelf user scripts or foreign symlinks.
+  - Downloads `.pkg.tar.zst` and `.flatpak` bundles cleanly into `~/Downloads` with a POSIX-escaped install command copied to clipboard.
+  - Zip-Slip path traversal protection and cancellable streaming downloads.
+- **Native Storefront README Renderer**: parses GFM + HTML5 (`comrak` + `scraper`) into native Slint blocks — headings, alerts (`[!NOTE]`, `[!TIP]`, `[!WARNING]`), copyable code blocks, checklists, tables, `<details>` accordions, progressive rendering for huge READMEs, and **inline images** (dark/light `<picture>` aware) with fullscreen Lightbox.
+- **Built-in README Translation**: DeepL, Google Translate, LibreTranslate, OpenAI-compatible LLMs, Yandex, Microsoft — protects fenced code blocks and caches translations in SQLite.
+- **GitHub Integration & Caching**: HTTP/2 + `gzip`, ETag (`304 Not Modified`), 15-minute SQLite WAL search cache, bounded RAM & auto-pruned disk image caches, GitHub OAuth Device Flow / PAT / `gh` CLI token import, starring, and one-click update checks.
+
+![GitShelf App Detail & Inline README](docs/screenshots/detail.png)
+
+![GitShelf Settings](docs/screenshots/settings.png)
+
+## Installation
+
+### From Source (Linux)
+
+Make sure you have Rust (`edition = 2024`, Rust 1.85+) and standard Linux GUI libraries (`wayland`, `libxkbcommon`, `mesa`/`opengl`, `fontconfig`).
+
+```bash
+git clone https://github.com/astro1961/gitshelf.git
+cd gitshelf
+./scripts/install-local.sh
+```
+
+This builds the release binary and installs:
+- `~/.local/bin/gitshelf`
+- `~/.local/share/applications/gitshelf.desktop`
+- `~/.local/share/icons/hicolor/scalable/apps/gitshelf.svg`
+
+### From GitHub Releases
+
+Download `gitshelf-linux-x86_64.tar.gz` from the [Releases](https://github.com/astro1961/gitshelf/releases) page, extract it, and copy `gitshelf` to `~/.local/bin/`.
+
+## Configuration & Data Paths
+
+- Config (permissions `0600`): `~/.config/gitshelf/config.toml`
+- SQLite cache & installed apps DB: `~/.local/share/gitshelf/gitshelf.db`
+- Installed apps: `~/.local/share/gitshelf/apps/`
+- CLI symlinks: `~/.local/bin/`
+- Desktop entries: `~/.local/share/applications/gitshelf-*.desktop`
+- Image cache (auto-pruned at 150 MB): `~/.cache/gitshelf/images/`
+
+## Development & Tests
+
+```bash
+cargo test
+```
+
+Render headless UI screenshots without launching a window:
+
+```bash
+cargo run -- --screenshot out.png --view detail   # grid | list | detail | settings
+```
+
+## Inspiration & Credits
+
+GitShelf was inspired by **[GitHub Store](https://github.com/rainxchzed/Github-Store)** and **[Komi-Store](https://github.com/komi-store/komi-store)** as the conceptual foundation for turning GitHub Releases into a clean, discoverable app storefront with smart platform-aware asset selection. GitShelf builds on those ideas as a lightweight, native **Rust + Slint** desktop client for Linux.
+
+## License
+
+[MIT](LICENSE)

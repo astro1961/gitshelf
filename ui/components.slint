@@ -196,15 +196,27 @@ export component PxSpriteTile inherits Rectangle {
     in property <string> initials: "AP";
     in property <int> accent-index: 0;
     in property <length> tile-size: 38px;
+    in property <image> icon;
+    in property <bool> has-icon: false;
 
     width: tile-size;
     height: tile-size;
     background: Palette.darker-bg;
     border-width: 2px;
     border-color: Palette.lighter-bg;
+    clip: true;
 
-    // Subtle pixel corner accent notch
-    Rectangle {
+    if root.has-icon : Image {
+        x: 2px;
+        y: 2px;
+        width: parent.width - 4px;
+        height: parent.height - 4px;
+        source: root.icon;
+        image-fit: cover;
+    }
+
+    // Subtle pixel corner accent notch (fallback when icon not yet loaded)
+    if !root.has-icon : Rectangle {
         x: 2px;
         y: 2px;
         width: 5px;
@@ -212,7 +224,7 @@ export component PxSpriteTile inherits Rectangle {
         background: Palette.sprite-color(root.accent-index);
     }
 
-    Text {
+    if !root.has-icon : Text {
         text: root.initials;
         font-family: Palette.font-family;
         font-size: tile-size > 44px ? 16px : 13px;
@@ -222,5 +234,50 @@ export component PxSpriteTile inherits Rectangle {
         vertical-alignment: center;
         width: parent.width;
         height: parent.height;
+    }
+}
+
+export component PxFloatingBackButton inherits Rectangle {
+    callback clicked();
+
+    width: ta.has-hover ? 88px : 40px;
+    height: 36px;
+
+    animate width { duration: 110ms; easing: ease-out; }
+
+    // Crisp Omarchy pixel drop shadow
+    Rectangle {
+        x: 3px;
+        y: 3px;
+        width: parent.width - 3px;
+        height: parent.height - 3px;
+        background: Palette.darker-bg;
+    }
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width - 3px;
+        height: parent.height - 3px;
+        background: ta.has-hover ? Palette.accent : Palette.dark-bg;
+        border-width: 2px;
+        border-color: Palette.accent;
+
+        Text {
+            text: ta.has-hover ? "← ESC" : "←";
+            font-family: Palette.font-family;
+            font-size: 12px;
+            font-weight: 800;
+            color: ta.has-hover ? Palette.accent-fg : Palette.bright-fg;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            width: parent.width;
+            height: parent.height;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
     }
 }

@@ -34,6 +34,23 @@ impl AppSummary {
         let second = chars.next().unwrap_or('P');
         format!("{}{}", first.to_uppercase(), second.to_uppercase())
     }
+
+    pub fn effective_avatar_url(&self) -> String {
+        if !self.avatar_url.is_empty() {
+            if self.avatar_url.contains("avatars.githubusercontent.com")
+                && !self.avatar_url.contains("s=")
+                && !self.avatar_url.contains("size=")
+            {
+                let sep = if self.avatar_url.contains('?') { '&' } else { '?' };
+                return format!("{}{}s=96", self.avatar_url, sep);
+            }
+            return self.avatar_url.clone();
+        }
+        if !self.owner.is_empty() && self.owner != "local" {
+            return format!("https://github.com/{}.png?size=96", self.owner);
+        }
+        String::new()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

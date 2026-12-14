@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=GitShelf
+Comment=Native GitHub Apps Store for Linux
+Comment[ru]=Нативный клиент-стор приложений с GitHub для Linux
+Exec=gitshelf
+Icon=gitshelf
+Terminal=false
+Categories=System;Utility;PackageManager;
+Keywords=github;store;apps;appimage;releases;gitshelf;
+StartupWMClass=gitshelf

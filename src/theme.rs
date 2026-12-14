@@ -1,7 +1,8 @@
-use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rgb {
@@ -37,7 +38,7 @@ impl Rgb {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OmarchyTheme {
     pub name: String,
     pub is_light: bool,
@@ -207,18 +208,57 @@ fn shift_rgb(c: Rgb, delta: i16) -> Rgb {
     }
 }
 
+fn is_relevant_theme_event(ev: &Event) -> bool {
+    // CRITICAL: Ignore Access events (Open/Close/Read) — otherwise calling `load_live()`
+    // inside the watched directory triggers another inotify Access event in an infinite loop!
+    let is_mutation = matches!(
+        ev.kind,
+        EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
+    );
+    if !is_mutation {
+        return false;
+    }
+    if ev.paths.is_empty() {
+        return true;
+    }
+    ev.paths.iter().any(|p| {
+        let s = p.to_string_lossy();
+        s.ends_with("colors.toml")
+            || s.ends_with("/theme")
+            || s.contains("/theme/")
+            || s.ends_with("/current")
+    })
+}
+
 /// Watches the nearest existing ancestor of Omarchy's theme directory so theme switches
-/// (including symlink replacements) update the live UI immediately.
+/// (including symlink replacements) update the live UI immediately without self-triggering.
 pub fn spawn_theme_watcher<F>(on_change: F) -> Option<RecommendedWatcher>
 where
     F: Fn(OmarchyTheme) + Send + 'static,
 {
     let target = OmarchyTheme::colors_toml_path();
     let watch_dir = nearest_existing_dir(&target)?;
+    let last_theme = Mutex::new(OmarchyTheme::load_live());
 
     let mut watcher = notify::recommended_watcher(move |res: Result<Event, notify::Error>| {
-        if res.is_ok() {
-            on_change(OmarchyTheme::load_live());
+        let Ok(ev) = res else {
+            return;
+        };
+        if !is_relevant_theme_event(&ev) {
+            return;
+        }
+        let fresh = OmarchyTheme::load_live();
+        let changed = {
+            let mut guard = last_theme.lock().unwrap();
+            if *guard != fresh {
+                *guard = fresh.clone();
+                true
+            } else {
+                false
+            }
+        };
+        if changed {
+            on_change(fresh);
         }
     })
     .ok()?;
@@ -273,5 +313,34 @@ accent = "#1e66f5"
         let t = OmarchyTheme::parse_colors_toml(sample, "catppuccin-latte");
         assert!(t.is_light);
         assert_eq!(t.accent_foreground, Rgb::new(0xf5, 0xf7, 0xff));
+    }
+
+    #[test]
+    fn theme_watcher_ignores_read_access_and_unrelated_paths() {
+        use notify::event::{AccessKind, AccessMode, ModifyKind};
+        let access_ev = Event {
+            kind: EventKind::Access(AccessKind::Close(AccessMode::Read)),
+            paths: vec![PathBuf::from(
+                "/home/u/.local/state/omarchy/current/theme/colors.toml",
+            )],
+            attrs: Default::default(),
+        };
+        assert!(!is_relevant_theme_event(&access_ev));
+
+        let unrelated_ev = Event {
+            kind: EventKind::Modify(ModifyKind::Any),
+            paths: vec![PathBuf::from("/home/u/.local/state/omarchy/other.log")],
+            attrs: Default::default(),
+        };
+        assert!(!is_relevant_theme_event(&unrelated_ev));
+
+        let real_ev = Event {
+            kind: EventKind::Modify(ModifyKind::Any),
+            paths: vec![PathBuf::from(
+                "/home/u/.local/state/omarchy/current/theme/colors.toml",
+            )],
+            attrs: Default::default(),
+        };
+        assert!(is_relevant_theme_event(&real_ev));
     }
 }

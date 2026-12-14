@@ -48,8 +48,11 @@ component DetailsAccordion inherits Rectangle {
 export component ReadmeBlockList inherits VerticalLayout {
     in property <[UiReadmeBlock]> blocks;
     in property <bool> loading: false;
+    in property <int> hidden-blocks-count: 0;
     callback copy-code(string);
     callback open-url(string);
+    callback open-image(image, string);
+    callback expand-all-readme();
 
     spacing: 10px;
 
@@ -286,11 +289,86 @@ export component ReadmeBlockList inherits VerticalLayout {
             }
         }
 
-        // Image reference inside Full README
-        if blk.kind == "image" : Rectangle {
+        // Inline README image (rendered in place where it appears in README)
+        if blk.kind == "image" && blk.img-state == 1 : Rectangle {
+            background: Palette.darker-bg;
+            border-width: 2px;
+            border-color: img-ta.has-hover ? Palette.accent : Palette.muted;
+
+            VerticalLayout {
+                padding: 8px;
+                spacing: 6px;
+
+                Image {
+                    source: blk.img;
+                    height: (blk.img-height > 0 ? blk.img-height : 220) * 1px;
+                    image-fit: contain;
+                }
+
+                if blk.text != "" : HorizontalLayout {
+                    alignment: space-between;
+                    spacing: 8px;
+                    Text {
+                        text: blk.text;
+                        font-family: Palette.font-family;
+                        font-size: 10px;
+                        color: Palette.dark-fg;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: img-ta.has-hover ? "[ УВЕЛИЧИТЬ ]" : "";
+                        font-family: Palette.font-family;
+                        font-size: 9.5px;
+                        font-weight: 800;
+                        color: Palette.accent;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            img-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.open-image(blk.img, blk.text != "" ? blk.text : blk.url);
+                }
+            }
+        }
+
+        // Inline README image while loading
+        if blk.kind == "image" && blk.img-state == 0 : Rectangle {
+            height: 84px;
+            background: Palette.darker-bg;
+            border-width: 2px;
+            border-color: Palette.muted;
+
+            HorizontalLayout {
+                padding: 12px;
+                spacing: 8px;
+                Text {
+                    text: "⟳ Загрузка изображения" + (blk.text != "" ? (" · " + blk.text) : "…");
+                    font-family: Palette.font-family;
+                    font-size: 10.5px;
+                    color: Palette.accent;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+            }
+
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.open-url(blk.url); }
+            }
+        }
+
+        // Fallback link if inline image could not be decoded/fetched
+        if blk.kind == "image" && blk.img-state == 2 : Rectangle {
             background: Palette.darker-bg;
             border-width: 1px;
-            border-color: Palette.muted;
+            border-color: img-err-ta.has-hover ? Palette.accent : Palette.muted;
             HorizontalLayout {
                 padding: 8px;
                 spacing: 8px;
@@ -303,7 +381,7 @@ export component ReadmeBlockList inherits VerticalLayout {
                     overflow: elide;
                 }
             }
-            TouchArea {
+            img-err-ta := TouchArea {
                 mouse-cursor: pointer;
                 clicked => { root.open-url(blk.url); }
             }
@@ -313,6 +391,30 @@ export component ReadmeBlockList inherits VerticalLayout {
         if blk.kind == "hr" : Rectangle {
             height: 2px;
             background: Palette.lighter-bg;
+        }
+    }
+
+    if !root.loading && root.hidden-blocks-count > 0 : Rectangle {
+        height: 36px;
+        background: exp-ta.has-hover ? Palette.accent : Palette.darker-bg;
+        border-width: 2px;
+        border-color: Palette.accent;
+
+        Text {
+            text: "↓ ПОКАЗАТЬ ОСТАЛЬНОЙ README (ЕЩЁ " + root.hidden-blocks-count + " БЛОКОВ)";
+            font-family: Palette.font-family;
+            font-size: 11px;
+            font-weight: 800;
+            color: exp-ta.has-hover ? Palette.accent-fg : Palette.accent;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            width: parent.width;
+            height: parent.height;
+        }
+
+        exp-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.expand-all-readme(); }
         }
     }
 }

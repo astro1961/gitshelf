@@ -1,15 +1,15 @@
-import { Palette, UiAppItem, UiReadmeBlock, UiScreenshotItem } from "theme.slint";
+import { Palette, UiAppItem, UiAppGridRow, UiReadmeBlock } from "theme.slint";
 import { WaybarStrip } from "waybar_strip.slint";
 import { Sidebar } from "sidebar.slint";
 import { TopBar, CatalogGridPane, CatalogListPane, CatalogRailPane } from "catalog_view.slint";
 import { DetailView } from "detail_view.slint";
 import { SettingsView } from "settings_view.slint";
-import { PxButton } from "components.slint";
+import { PxButton, PxFloatingBackButton } from "components.slint";
 
-export { Palette, UiAppItem, UiReadmeBlock, UiScreenshotItem }
+export { Palette, UiAppItem, UiAppGridRow, UiReadmeBlock }
 
 export component MainWindow inherits Window {
-    title: "OmaStore";
+    title: "GitShelf";
     preferred-width: 1440px;
     preferred-height: 860px;
     min-width: 960px;
@@ -43,6 +43,11 @@ export component MainWindow inherits Window {
 
     // Catalog model
     in-out property <[UiAppItem]> catalog-items;
+    in-out property <[UiAppGridRow]> catalog-grid-rows;
+    in-out property <bool> catalog-loading-more: false;
+    in-out property <bool> catalog-has-more: true;
+    in-out property <string> catalog-load-error: "";
+    in-out property <int> catalog-scroll-reset: 0;
     in-out property <string> selected-full-name: "";
     in-out property <bool> detail-open: false;
 
@@ -51,7 +56,10 @@ export component MainWindow inherits Window {
     in-out property <string> detail-owner: "";
     in-out property <string> detail-initials: "AP";
     in-out property <int> detail-accent-index: 0;
+    in-out property <image> detail-icon;
+    in-out property <bool> detail-has-icon: false;
     in-out property <string> detail-description: "";
+    in-out property <[string]> detail-supported-platforms;
     in-out property <string> detail-license: "MIT";
     in-out property <string> detail-pushed: "";
     in-out property <string> detail-stars: "0";
@@ -66,7 +74,9 @@ export component MainWindow inherits Window {
     in-out property <int> detail-version-index: 0;
     in-out property <[string]> detail-assets;
     in-out property <int> detail-asset-index: 0;
-    in-out property <string> detail-asset-badge: "ARCH MATCH";
+    in-out property <string> detail-asset-header: "ФАЙЛ РЕЛИЗА";
+    in-out property <bool> detail-show-all-platforms: false;
+    in-out property <string> detail-asset-badge: "";
     in-out property <string> detail-install-label: "УСТАНОВИТЬ";
 
     in-out property <bool> detail-installed: false;
@@ -76,10 +86,10 @@ export component MainWindow inherits Window {
     in-out property <float> detail-install-progress: 0.0;
     in-out property <string> detail-install-stage: "";
 
-    in-out property <[UiScreenshotItem]> detail-screenshots;
     in-out property <string> detail-readme-tab: "overview";
     in-out property <[UiReadmeBlock]> detail-readme-blocks;
     in-out property <bool> detail-readme-loading: false;
+    in-out property <int> detail-readme-hidden-count: 0;
     in-out property <bool> detail-translated: false;
     in-out property <bool> detail-translating: false;
 
@@ -118,17 +128,20 @@ export component MainWindow inherits Window {
     callback app-selected(string);
     callback app-quick-action(string);
     callback close-detail();
+    callback load-more();
 
     callback toggle-star();
     callback open-github();
     callback set-channel(string);
     callback version-changed(int);
     callback asset-changed(int);
+    callback toggle-all-platforms();
     callback install-clicked();
     callback cancel-install-clicked();
     callback launch-clicked();
     callback uninstall-clicked();
     callback set-readme-tab(string);
+    callback expand-all-readme();
     callback toggle-translate();
     callback copy-code(string);
     callback open-url(string);
@@ -154,6 +167,10 @@ export component MainWindow inherits Window {
             if (event.text == Key.Escape) {
                 if (root.lightbox-open) {
                     root.lightbox-open = false;
+                    return accept;
+                }
+                if (root.active-nav == "settings") {
+                    root.select-nav("discover");
                     return accept;
                 }
                 if (root.detail-open) {
@@ -217,7 +234,15 @@ export component MainWindow inherits Window {
                         if root.active-nav != "settings" : TopBar {
                             page-title: root.detail-open ? (root.page-title + " :: " + root.detail-name) : root.page-title;
                             search-query <=> root.search-query;
-                            platform-chip: root.selected-platform == "all" ? "ВСЕ ОС" : root.host-label;
+                            platform-chip: root.selected-platform == "all"
+                                ? "ВСЕ ОС"
+                                : (root.selected-platform == "windows"
+                                    ? "WINDOWS"
+                                    : (root.selected-platform == "macos"
+                                        ? "MACOS"
+                                        : (root.selected-platform == "android"
+                                            ? "ANDROID"
+                                            : root.host-label)));
                             sort-label: root.sort-label;
                             view-mode: root.view-mode;
                             detail-open: root.detail-open;
@@ -227,7 +252,6 @@ export component MainWindow inherits Window {
                             search-submitted(q) => { root.search-submitted(q); }
                             cycle-sort => { root.cycle-sort(); }
                             set-view-mode(m) => { root.set-view-mode(m); }
-                            close-detail => { root.close-detail(); }
                         }
 
                         if root.active-nav == "settings" : Rectangle {
@@ -246,63 +270,81 @@ export component MainWindow inherits Window {
                                     color: Palette.bright-fg;
                                     vertical-alignment: center;
                                 }
-                                PxButton {
-                                    label: "← НАЗАД В ОБЗОР";
-                                    y: (parent.height - self.height) / 2;
-                                    clicked => { root.select-nav("discover"); }
-                                }
                             }
                         }
 
                         // Workspace body: Settings OR Discovery (Grid/List) OR Master-Detail Split
-                        if root.active-nav == "settings" : SettingsView {
+                        if root.active-nav == "settings" : Rectangle {
                             vertical-stretch: 1;
-                            tr-provider <=> root.set-tr-provider;
-                            tr-api-key <=> root.set-tr-api-key;
-                            tr-target-lang <=> root.set-tr-target-lang;
-                            tr-endpoint <=> root.set-tr-endpoint;
-                            tr-model <=> root.set-tr-model;
-                            tr-auto <=> root.set-tr-auto;
-                            tr-protect-code <=> root.set-tr-protect-code;
-                            tr-test-result: root.set-tr-test-result;
+                            background: Palette.bg;
 
-                            gh-token <=> root.set-gh-token;
-                            gh-client-id <=> root.set-gh-client-id;
-                            gh-authenticated: root.authenticated;
-                            gh-login: root.profile-login;
-                            gh-rate-text: root.rate-limit-text;
-                            device-code-text: root.set-device-code;
-                            device-uri-text: root.set-device-uri;
-                            cache-size-text: root.set-cache-size;
+                            SettingsView {
+                                width: parent.width;
+                                height: parent.height;
+                                tr-provider <=> root.set-tr-provider;
+                                tr-api-key <=> root.set-tr-api-key;
+                                tr-target-lang <=> root.set-tr-target-lang;
+                                tr-endpoint <=> root.set-tr-endpoint;
+                                tr-model <=> root.set-tr-model;
+                                tr-auto <=> root.set-tr-auto;
+                                tr-protect-code <=> root.set-tr-protect-code;
+                                tr-test-result: root.set-tr-test-result;
 
-                            inst-desktop <=> root.set-inst-desktop;
-                            inst-symlink <=> root.set-inst-symlink;
-                            inst-hide-foreign <=> root.set-inst-hide-foreign;
+                                gh-token <=> root.set-gh-token;
+                                gh-client-id <=> root.set-gh-client-id;
+                                gh-authenticated: root.authenticated;
+                                gh-login: root.profile-login;
+                                gh-rate-text: root.rate-limit-text;
+                                device-code-text: root.set-device-code;
+                                device-uri-text: root.set-device-uri;
+                                cache-size-text: root.set-cache-size;
 
-                            select-provider(p) => { root.select-provider(p); }
-                            save-settings => { root.save-settings(); }
-                            test-translator => { root.test-translator(); }
-                            import-gh-cli => { root.import-gh-cli(); }
-                            start-device-flow => { root.start-device-flow(); }
-                            open-device-url => { root.open-device-url(); }
-                            verify-gh-token => { root.verify-gh-token(); }
-                            logout-gh => { root.logout-gh(); }
-                            clear-cache => { root.clear-cache(); }
+                                inst-desktop <=> root.set-inst-desktop;
+                                inst-symlink <=> root.set-inst-symlink;
+                                inst-hide-foreign <=> root.set-inst-hide-foreign;
+
+                                select-provider(p) => { root.select-provider(p); }
+                                save-settings => { root.save-settings(); }
+                                test-translator => { root.test-translator(); }
+                                import-gh-cli => { root.import-gh-cli(); }
+                                start-device-flow => { root.start-device-flow(); }
+                                open-device-url => { root.open-device-url(); }
+                                verify-gh-token => { root.verify-gh-token(); }
+                                logout-gh => { root.logout-gh(); }
+                                clear-cache => { root.clear-cache(); }
+                            }
+
+                            PxFloatingBackButton {
+                                x: 16px;
+                                y: parent.height - self.height - 16px;
+                                clicked => { root.select-nav("discover"); }
+                            }
                         }
 
                         if root.active-nav != "settings" && !root.detail-open && root.view-mode == "grid" : CatalogGridPane {
                             vertical-stretch: 1;
-                            items: root.catalog-items;
+                            grid-rows: root.catalog-grid-rows;
+                            item-count: root.catalog-items.length;
                             selected-full-name: root.selected-full-name;
+                            loading-more: root.catalog-loading-more;
+                            has-more: root.catalog-has-more;
+                            load-error: root.catalog-load-error;
+                            scroll-reset-seq: root.catalog-scroll-reset;
                             app-selected(id) => { root.app-selected(id); }
+                            load-more => { root.load-more(); }
                         }
 
                         if root.active-nav != "settings" && !root.detail-open && root.view-mode == "list" : CatalogListPane {
                             vertical-stretch: 1;
                             items: root.catalog-items;
                             selected-full-name: root.selected-full-name;
+                            loading-more: root.catalog-loading-more;
+                            has-more: root.catalog-has-more;
+                            load-error: root.catalog-load-error;
+                            scroll-reset-seq: root.catalog-scroll-reset;
                             app-selected(id) => { root.app-selected(id); }
                             app-quick-action(id) => { root.app-quick-action(id); }
+                            load-more => { root.load-more(); }
                         }
 
                         // When an app is clicked: catalog collapses to 1-column rail + Detail pane opens on right!
@@ -313,7 +355,12 @@ export component MainWindow inherits Window {
                             CatalogRailPane {
                                 items: root.catalog-items;
                                 selected-full-name: root.selected-full-name;
+                                loading-more: root.catalog-loading-more;
+                                has-more: root.catalog-has-more;
+                                load-error: root.catalog-load-error;
+                                scroll-reset-seq: root.catalog-scroll-reset;
                                 app-selected(id) => { root.app-selected(id); }
+                                load-more => { root.load-more(); }
                             }
 
                             DetailView {
@@ -323,7 +370,10 @@ export component MainWindow inherits Window {
                                 owner: root.detail-owner;
                                 initials: root.detail-initials;
                                 accent-index: root.detail-accent-index;
+                                icon: root.detail-icon;
+                                has-icon: root.detail-has-icon;
                                 description: root.detail-description;
+                                supported-platforms: root.detail-supported-platforms;
                                 license: root.detail-license;
                                 pushed-text: root.detail-pushed;
                                 stars-text: root.detail-stars;
@@ -338,6 +388,8 @@ export component MainWindow inherits Window {
                                 selected-version-index <=> root.detail-version-index;
                                 asset-options: root.detail-assets;
                                 selected-asset-index <=> root.detail-asset-index;
+                                asset-header: root.detail-asset-header;
+                                show-all-platforms: root.detail-show-all-platforms;
                                 selected-asset-badge: root.detail-asset-badge;
                                 install-btn-label: root.detail-install-label;
 
@@ -348,10 +400,10 @@ export component MainWindow inherits Window {
                                 install-progress: root.detail-install-progress;
                                 install-stage: root.detail-install-stage;
 
-                                screenshots: root.detail-screenshots;
                                 readme-tab: root.detail-readme-tab;
                                 readme-blocks: root.detail-readme-blocks;
                                 readme-loading: root.detail-readme-loading;
+                                readme-hidden-count: root.detail-readme-hidden-count;
                                 translated: root.detail-translated;
                                 translating: root.detail-translating;
                                 translator-label: root.translator-badge;
@@ -361,6 +413,7 @@ export component MainWindow inherits Window {
                                 set-channel(c) => { root.set-channel(c); }
                                 version-changed(i) => { root.version-changed(i); }
                                 asset-changed(i) => { root.asset-changed(i); }
+                                toggle-all-platforms => { root.toggle-all-platforms(); }
                                 install-clicked => { root.install-clicked(); }
                                 cancel-install-clicked => { root.cancel-install-clicked(); }
                                 launch-clicked => { root.launch-clicked(); }
@@ -369,12 +422,12 @@ export component MainWindow inherits Window {
                                 toggle-translate => { root.toggle-translate(); }
                                 copy-code(c) => { root.copy-code(c); }
                                 open-url(u) => { root.open-url(u); }
-                                open-screenshot(idx) => {
-                                    if (idx >= 0 && idx < root.detail-screenshots.length) {
-                                        root.lightbox-image = root.detail-screenshots[idx].image;
-                                        root.lightbox-caption = root.detail-screenshots[idx].alt;
-                                        root.lightbox-open = true;
-                                    }
+                                close-detail => { root.close-detail(); }
+                                expand-all-readme => { root.expand-all-readme(); }
+                                open-image(img, cap) => {
+                                    root.lightbox-image = img;
+                                    root.lightbox-caption = cap;
+                                    root.lightbox-open = true;
                                 }
                             }
                         }

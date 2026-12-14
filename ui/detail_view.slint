@@ -1,6 +1,6 @@
 import { ScrollView, ComboBox } from "std-widgets.slint";
-import { Palette, UiReadmeBlock, UiScreenshotItem } from "theme.slint";
-import { PxIcon, PxButton, PxChip, PxSpriteTile } from "components.slint";
+import { Palette, UiReadmeBlock } from "theme.slint";
+import { PxIcon, PxButton, PxChip, PxSpriteTile, PxFloatingBackButton } from "components.slint";
 import { ReadmeBlockList } from "readme_view.slint";
 
 export component DetailView inherits Rectangle {
@@ -9,7 +9,10 @@ export component DetailView inherits Rectangle {
     in property <string> owner;
     in property <string> initials;
     in property <int> accent-index: 0;
+    in property <image> icon;
+    in property <bool> has-icon: false;
     in property <string> description;
+    in property <[string]> supported-platforms;
     in property <string> license: "MIT";
     in property <string> pushed-text: "";
     in property <string> stars-text: "0";
@@ -26,7 +29,9 @@ export component DetailView inherits Rectangle {
     in-out property <int> selected-version-index: 0;
     in property <[string]> asset-options;
     in-out property <int> selected-asset-index: 0;
-    in property <string> selected-asset-badge: "ARCH MATCH";
+    in property <string> asset-header: "ФАЙЛ РЕЛИЗА";
+    in property <bool> show-all-platforms: false;
+    in property <string> selected-asset-badge: "";
     in property <string> install-btn-label: "УСТАНОВИТЬ";
 
     // Installation status
@@ -37,11 +42,11 @@ export component DetailView inherits Rectangle {
     in property <float> install-progress: 0.0;
     in property <string> install-stage: "";
 
-    // Screenshots + README + Translation
-    in property <[UiScreenshotItem]> screenshots;
+    // README + Translation (images render inline inside README blocks)
     in property <string> readme-tab: "overview"; // overview | changelog | full
     in property <[UiReadmeBlock]> readme-blocks;
     in property <bool> readme-loading: false;
+    in property <int> readme-hidden-count: 0;
     in property <bool> translated: false;
     in property <bool> translating: false;
     in property <string> translator-label: "DEEPL: RU";
@@ -51,6 +56,7 @@ export component DetailView inherits Rectangle {
     callback set-channel(string);
     callback version-changed(int);
     callback asset-changed(int);
+    callback toggle-all-platforms();
     callback install-clicked();
     callback cancel-install-clicked();
     callback launch-clicked();
@@ -58,8 +64,10 @@ export component DetailView inherits Rectangle {
     callback set-readme-tab(string);
     callback toggle-translate();
     callback copy-code(string);
-    callback open-screenshot(int);
+    callback open-image(image, string);
     callback open-url(string);
+    callback close-detail();
+    callback expand-all-readme();
 
     background: Palette.bg;
 
@@ -84,6 +92,8 @@ export component DetailView inherits Rectangle {
                     PxSpriteTile {
                         initials: root.initials;
                         accent-index: root.accent-index;
+                        icon: root.icon;
+                        has-icon: root.has-icon;
                         tile-size: 52px;
                     }
 
@@ -147,6 +157,26 @@ export component DetailView inherits Rectangle {
                             color: Palette.fg;
                             wrap: word-wrap;
                         }
+
+                        if root.supported-platforms.length > 0 : HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+
+                            Text {
+                                text: "ПЛАТФОРМЫ:";
+                                font-family: Palette.font-family;
+                                font-size: 9.5px;
+                                font-weight: 800;
+                                color: Palette.dark-fg;
+                                vertical-alignment: center;
+                            }
+
+                            for plat in root.supported-platforms : PxChip {
+                                label: plat;
+                                border-tint: plat == "LINUX" ? Palette.cyan : Palette.muted;
+                                text-tint: plat == "LINUX" ? Palette.cyan : Palette.fg;
+                            }
+                        }
                     }
                 }
             }
@@ -193,13 +223,24 @@ export component DetailView inherits Rectangle {
                         }
                     }
 
-                    if root.installed : Text {
-                        text: "● УСТАНОВЛЕНО: " + root.installed-version;
-                        font-family: Palette.font-family;
-                        font-size: 11px;
-                        font-weight: 800;
-                        color: Palette.green;
-                        vertical-alignment: center;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        if root.installed : Text {
+                            text: "● УСТАНОВЛЕНО: " + root.installed-version;
+                            font-family: Palette.font-family;
+                            font-size: 11px;
+                            font-weight: 800;
+                            color: Palette.green;
+                            vertical-alignment: center;
+                        }
+                        PxChip {
+                            label: root.show-all-platforms ? "[x] ВСЕ ПЛАТФОРМЫ" : "[ ] ВСЕ ПЛАТФОРМЫ";
+                            clickable: true;
+                            border-tint: root.show-all-platforms ? Palette.accent : Palette.muted;
+                            text-tint: root.show-all-platforms ? Palette.accent : Palette.dark-fg;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { root.toggle-all-platforms(); }
+                        }
                     }
                 }
 
@@ -211,7 +252,7 @@ export component DetailView inherits Rectangle {
                         horizontal-stretch: 2;
                         spacing: 4px;
                         Text {
-                            text: "РЕСУРС (УМНЫЙ ПОДБОР ПОД ARCH/LINUX)";
+                            text: root.asset-header;
                             font-family: Palette.font-family;
                             font-size: 9.5px;
                             font-weight: 800;
@@ -352,74 +393,7 @@ export component DetailView inherits Rectangle {
                 }
             }
 
-            // 4. Screenshot Gallery Carousel (extracted cleanly from README!)
-            if root.screenshots.length > 0 : VerticalLayout {
-                spacing: 6px;
-                Text {
-                    text: "// ГАЛЕРЕЯ СКРИНШОТОВ (" + root.screenshots.length + ") — НАЖМИТЕ ДЛЯ ПРОСМОТРА";
-                    font-family: Palette.font-family;
-                    font-size: 10px;
-                    font-weight: 800;
-                    color: Palette.dark-fg;
-                }
-                HorizontalLayout {
-                    spacing: 10px;
-                    height: 124px;
-
-                    for shot[idx] in root.screenshots : Rectangle {
-                        horizontal-stretch: 1;
-                        max-width: 300px;
-                        background: Palette.darker-bg;
-                        border-width: 2px;
-                        border-color: s-ta.has-hover ? Palette.accent : Palette.muted;
-                        clip: true;
-
-                        if shot.loaded : Image {
-                            source: shot.image;
-                            width: parent.width - 4px;
-                            height: parent.height - 24px;
-                            x: 2px;
-                            y: 2px;
-                            image-fit: contain;
-                        }
-                        if !shot.loaded : Text {
-                            text: "[LOADING IMG " + (idx + 1) + "]";
-                            font-family: Palette.font-family;
-                            font-size: 10.5px;
-                            color: Palette.accent;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                            width: parent.width;
-                            height: parent.height - 22px;
-                        }
-
-                        Rectangle {
-                            y: parent.height - 22px;
-                            width: parent.width;
-                            height: 22px;
-                            background: Palette.dark-bg;
-                            Text {
-                                text: shot.alt;
-                                font-family: Palette.font-family;
-                                font-size: 9.5px;
-                                color: Palette.dark-fg;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                                width: parent.width;
-                                height: parent.height;
-                                overflow: elide;
-                            }
-                        }
-
-                        s-ta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.open-screenshot(idx); }
-                        }
-                    }
-                }
-            }
-
-            // 5. Storefront README Panel with Native Blocks & Translation Toggle
+            // 4. Storefront README Panel with Native Blocks, Inline Images & Translation Toggle
             Rectangle {
                 background: Palette.dark-bg;
                 border-width: 2px;
@@ -488,11 +462,21 @@ export component DetailView inherits Rectangle {
                     ReadmeBlockList {
                         blocks: root.readme-blocks;
                         loading: root.readme-loading;
+                        hidden-blocks-count: root.readme-hidden-count;
                         copy-code(code) => { root.copy-code(code); }
                         open-url(url) => { root.open-url(url); }
+                        open-image(img, cap) => { root.open-image(img, cap); }
+                        expand-all-readme => { root.expand-all-readme(); }
                     }
                 }
             }
         }
+    }
+
+    // Floating bottom-left Back arrow (repeats ESC / close-detail action)
+    PxFloatingBackButton {
+        x: 16px;
+        y: parent.height - self.height - 16px;
+        clicked => { root.close-detail(); }
     }
 }

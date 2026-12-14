@@ -143,7 +143,7 @@ impl AppConfig {
     pub fn default_path() -> PathBuf {
         dirs::config_dir()
             .unwrap_or_else(|| PathBuf::from("."))
-            .join("omastore")
+            .join("gitshelf")
             .join("config.toml")
     }
 
@@ -195,7 +195,7 @@ impl AppConfig {
         if !self.github_client_id.trim().is_empty() {
             return Some(self.github_client_id.trim().to_string());
         }
-        if let Ok(env_id) = std::env::var("OMASTORE_GITHUB_CLIENT_ID") {
+        if let Ok(env_id) = std::env::var("GITSHELF_GITHUB_CLIENT_ID") {
             let trimmed = env_id.trim();
             if !trimmed.is_empty() {
                 return Some(trimmed.to_string());

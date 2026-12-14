@@ -24,10 +24,10 @@ impl InstallPaths {
         let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
         let data = dirs::data_local_dir().unwrap_or_else(|| home.join(".local/share"));
         Self {
-            apps_root: data.join("omastore").join("apps"),
+            apps_root: data.join("gitshelf").join("apps"),
             bin_dir: home.join(".local/bin"),
             applications_dir: data.join("applications"),
-            icons_dir: data.join("omastore").join("icons"),
+            icons_dir: data.join("gitshelf").join("icons"),
         }
     }
 }
@@ -37,6 +37,124 @@ pub struct InstallProgress {
     pub downloaded: u64,
     pub total: u64,
     pub stage: String,
+}
+
+#[derive(Debug, Clone)]
+pub enum InstallOutcome {
+    /// Installed and tracked by GitShelf (`installed_apps`).
+    Installed(InstalledApp),
+    /// Downloaded to `~/Downloads` for manual system package installation (not saved in `installed_apps`).
+    DownloadedWithHint { path: PathBuf, hint_cmd: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FlatpakRefSpec {
+    pub name: String,
+    pub branch: Option<String>,
+}
+
+/// Returns true when the asset is installed & tracked directly by GitShelf.
+/// System packages (`.pkg.tar.zst`) and opaque `.flatpak` bundles without `libflatpak`
+/// are downloaded safely to `~/Downloads` with an escaped shell command instead.
+pub fn is_direct_managed_install(ranked: &RankedAsset) -> bool {
+    if !ranked.compatible_linux {
+        return false;
+    }
+    match ranked.kind {
+        AssetKind::AppImage | AssetKind::Archive | AssetKind::Binary => true,
+        AssetKind::Flatpak => ranked.asset.name.to_lowercase().ends_with(".flatpakref"),
+        AssetKind::ArchPackage => false,
+        _ => false,
+    }
+}
+
+pub fn shell_quote(path: &Path) -> String {
+    let s = path.to_string_lossy();
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+pub fn parse_flatpakref(content: &str) -> Result<FlatpakRefSpec> {
+    let mut in_section = false;
+    let mut name: Option<String> = None;
+    let mut branch: Option<String> = None;
+    let mut is_runtime = false;
+
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            in_section = line == "[Flatpak Ref]";
+            continue;
+        }
+        if !in_section {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            let key = k.trim();
+            let val = v.trim();
+            match key {
+                "Name" => {
+                    if !val.is_empty() {
+                        name = Some(val.to_string());
+                    }
+                }
+                "Branch" => {
+                    if !val.is_empty() {
+                        branch = Some(val.to_string());
+                    }
+                }
+                "IsRuntime" => {
+                    is_runtime = val.eq_ignore_ascii_case("true") || val == "1";
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if is_runtime {
+        return Err(anyhow!(
+            "Файл .flatpakref описывает Flatpak runtime, а не приложение"
+        ));
+    }
+    let app_name = name.ok_or_else(|| anyhow!("В .flatpakref не найдено поле Name"))?;
+    if !is_safe_flatpak_token(&app_name) || !app_name.contains('.') {
+        return Err(anyhow!("Некорректный идентификатор Flatpak Name: {app_name}"));
+    }
+    if let Some(ref b) = branch
+        && !is_safe_flatpak_token(b)
+    {
+        return Err(anyhow!("Некорректный Branch в .flatpakref: {b}"));
+    }
+
+    Ok(FlatpakRefSpec {
+        name: app_name,
+        branch,
+    })
+}
+
+fn is_safe_flatpak_token(s: &str) -> bool {
+    !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+}
+
+fn unique_temp_tag() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("{}-{nanos}", std::process::id())
+}
+
+struct DirCleanupGuard(PathBuf);
+impl Drop for DirCleanupGuard {
+    fn drop(&mut self) {
+        if self.0.exists() {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -62,10 +180,29 @@ impl AppInstaller {
         cfg: &InstallConfig,
         cancel: CancellationToken,
         on_progress: F,
-    ) -> Result<InstalledApp>
+    ) -> Result<InstallOutcome>
     where
         F: Fn(InstallProgress) + Send + Sync + 'static,
     {
+        // System packages (.pkg.tar.zst) and opaque .flatpak bundles:
+        // download cleanly to ~/Downloads and show an escaped command without writing to installed_apps.
+        if ranked.kind == AssetKind::ArchPackage {
+            let path = self
+                .download_asset_to_downloads(ranked, cancel, on_progress)
+                .await?;
+            let hint_cmd = format!("sudo pacman -U {}", shell_quote(&path));
+            return Ok(InstallOutcome::DownloadedWithHint { path, hint_cmd });
+        }
+        if ranked.kind == AssetKind::Flatpak
+            && !ranked.asset.name.to_lowercase().ends_with(".flatpakref")
+        {
+            let path = self
+                .download_asset_to_downloads(ranked, cancel, on_progress)
+                .await?;
+            let hint_cmd = format!("flatpak install --user {}", shell_quote(&path));
+            return Ok(InstallOutcome::DownloadedWithHint { path, hint_cmd });
+        }
+
         fs::create_dir_all(&self.paths.apps_root)?;
         fs::create_dir_all(&self.paths.bin_dir)?;
         fs::create_dir_all(&self.paths.applications_dir)?;
@@ -73,10 +210,16 @@ impl AppInstaller {
 
         let slug = sanitize_slug(&format!("{}__{}", app.owner, app.repo));
         let app_dir = self.paths.apps_root.join(&slug);
-        fs::create_dir_all(&app_dir)?;
+        let staging_dir = self
+            .paths
+            .apps_root
+            .join(format!(".dl-staging-{slug}-{}", unique_temp_tag()));
+        fs::create_dir_all(&staging_dir)?;
+        let _staging_guard = DirCleanupGuard(staging_dir.clone());
 
-        let download_path = app_dir.join(format!("{}.part", sanitize_filename(&ranked.asset.name)));
-        let final_download = app_dir.join(sanitize_filename(&ranked.asset.name));
+        let clean_name = sanitize_filename(&ranked.asset.name);
+        let download_path = staging_dir.join(format!("{clean_name}.part"));
+        let final_download = staging_dir.join(&clean_name);
 
         on_progress(InstallProgress {
             downloaded: 0,
@@ -106,16 +249,6 @@ impl AppInstaller {
             stage: "Установка…".into(),
         });
 
-        // Clean up previous version files if updating
-        if let Ok(Some(old)) = self.db.get_installed(&app.full_name()) {
-            for f in &old.files {
-                let p = Path::new(f);
-                if p != final_download {
-                    remove_path_best_effort(p);
-                }
-            }
-        }
-
         let installed = self.install_downloaded_file(
             app,
             version,
@@ -125,10 +258,52 @@ impl AppInstaller {
             cfg,
         )?;
 
-        self.db.upsert_installed(&installed)?;
-        refresh_desktop_db(&self.paths.applications_dir);
+        Ok(InstallOutcome::Installed(installed))
+    }
 
-        Ok(installed)
+    /// Downloads any release asset directly into `~/Downloads/<filename>` (for Windows/macOS/Android/non-native files).
+    pub async fn download_asset_to_downloads<F>(
+        &self,
+        ranked: &RankedAsset,
+        cancel: CancellationToken,
+        on_progress: F,
+    ) -> Result<PathBuf>
+    where
+        F: Fn(InstallProgress) + Send + Sync + 'static,
+    {
+        let downloads_dir = dirs::download_dir().unwrap_or_else(|| {
+            dirs::home_dir()
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join("Downloads")
+        });
+        fs::create_dir_all(&downloads_dir)?;
+
+        let clean_name = sanitize_filename(&ranked.asset.name);
+        let part_path = downloads_dir.join(format!("{clean_name}.part"));
+        let final_path = downloads_dir.join(&clean_name);
+
+        on_progress(InstallProgress {
+            downloaded: 0,
+            total: ranked.asset.size,
+            stage: "Скачивание…".into(),
+        });
+
+        self.download_file(
+            &ranked.asset.browser_download_url,
+            &part_path,
+            ranked.asset.size,
+            cancel.clone(),
+            &on_progress,
+        )
+        .await?;
+
+        if cancel.is_cancelled() {
+            let _ = fs::remove_file(&part_path);
+            return Err(anyhow!("Скачивание отменено пользователем"));
+        }
+
+        fs::rename(&part_path, &final_path)?;
+        Ok(final_path)
     }
 
     async fn download_file<F>(
@@ -145,7 +320,7 @@ impl AppInstaller {
         let resp = self
             .http
             .get(url)
-            .header("User-Agent", "omastore/0.1.0")
+            .header("User-Agent", "gitshelf/0.1.0")
             .send()
             .await
             .context("ошибка загрузки файла релиза")?;
@@ -180,7 +355,10 @@ impl AppInstaller {
         Ok(())
     }
 
-    /// Synchronous installation stage separated for deterministic unit testing without HTTP.
+    /// Transactional synchronous installation stage:
+    /// 1. Prepares & validates the new payload inside a staging directory (old version untouched).
+    /// 2. Verifies symlink ownership in `~/.local/bin` before modifying anything.
+    /// 3. Swaps `app_dir` with backup + rollback on any failure, commits to SQLite, then cleans old files.
     pub fn install_downloaded_file(
         &self,
         app: &AppSummary,
@@ -190,118 +368,119 @@ impl AppInstaller {
         app_dir: &Path,
         cfg: &InstallConfig,
     ) -> Result<InstalledApp> {
-        let mut tracked_files: Vec<String> = Vec::new();
-        let exec_path;
-        let mut desktop_path = String::new();
+        fs::create_dir_all(&self.paths.apps_root)?;
+        fs::create_dir_all(&self.paths.bin_dir)?;
+        fs::create_dir_all(&self.paths.applications_dir)?;
+
+        let old = self.db.get_installed(&app.full_name()).ok().flatten();
+        let old_files: Vec<String> = old.as_ref().map(|o| o.files.clone()).unwrap_or_default();
+
+        // Flatpak (.flatpakref) is installed via user flatpak CLI and tracked by exact confirmed app ref.
+        if ranked.kind == AssetKind::Flatpak {
+            return self.install_flatpakref_file(app, version, ranked, downloaded_file);
+        }
+
         let slug = sanitize_slug(&format!("{}-{}", app.owner, app.repo));
+        let tag = unique_temp_tag();
+        let stage_root = self
+            .paths
+            .apps_root
+            .join(format!(".tx-stage-{slug}-{tag}"));
+        fs::create_dir_all(&stage_root)?;
+        let _stage_guard = DirCleanupGuard(stage_root.clone());
+
+        // Phase 1: Prepare & validate new version inside `stage_root` (old installation untouched)
+        let mut tracked_files: Vec<String> = Vec::new();
+        let final_exec_path: PathBuf;
+        let mut symlink_spec: Option<(PathBuf, PathBuf)> = None; // (link_path, final_target)
+        let mut desktop_spec: Option<(PathBuf, String)> = None;
 
         match ranked.kind {
             AssetKind::AppImage => {
-                fs::set_permissions(downloaded_file, fs::Permissions::from_mode(0o755))?;
-                exec_path = downloaded_file.to_string_lossy().to_string();
-                tracked_files.push(exec_path.clone());
+                let clean_name = sanitize_filename(&ranked.asset.name);
+                let staged_file = stage_root.join(&clean_name);
+                fs::copy(downloaded_file, &staged_file)?;
+                fs::set_permissions(&staged_file, fs::Permissions::from_mode(0o755))?;
+                final_exec_path = app_dir.join(&clean_name);
+                tracked_files.push(final_exec_path.to_string_lossy().to_string());
 
                 if cfg.create_desktop_entry {
                     let desk = self
                         .paths
                         .applications_dir
-                        .join(format!("omastore-{slug}.desktop"));
+                        .join(format!("gitshelf-{slug}.desktop"));
                     let content = build_desktop_entry(
                         &app.name,
                         &app.description,
-                        &exec_path,
-                        "omastore",
+                        &final_exec_path.to_string_lossy(),
+                        "gitshelf",
                         &app.category,
                     );
-                    write_file_atomic(&desk, content.as_bytes())?;
-                    desktop_path = desk.to_string_lossy().to_string();
-                    tracked_files.push(desktop_path.clone());
+                    desktop_spec = Some((desk, content));
                 }
             }
             AssetKind::Archive => {
-                let unpack_dir = app_dir.join(format!("unpacked-{}", sanitize_slug(version)));
-                if unpack_dir.exists() {
-                    let _ = fs::remove_dir_all(&unpack_dir);
-                }
-                fs::create_dir_all(&unpack_dir)?;
-                extract_archive_safe(downloaded_file, &unpack_dir)?;
-                let _ = fs::remove_file(downloaded_file);
-                tracked_files.push(unpack_dir.to_string_lossy().to_string());
+                let unpack_rel = format!("unpacked-{}", sanitize_slug(version));
+                let staged_unpack = stage_root.join(&unpack_rel);
+                fs::create_dir_all(&staged_unpack)?;
+                extract_archive_safe(downloaded_file, &staged_unpack)?;
 
-                let bins = find_elf_executables(&unpack_dir);
-                if let Some(primary) = select_primary_binary(&bins, &app.repo) {
-                    let _ = fs::set_permissions(&primary, fs::Permissions::from_mode(0o755));
-                    exec_path = primary.to_string_lossy().to_string();
-
-                    if cfg.symlink_cli_binaries {
-                        let bin_name = primary
-                            .file_name()
-                            .map(|n| n.to_string_lossy().to_string())
-                            .unwrap_or_else(|| app.repo.clone());
-                        let link_path = self.paths.bin_dir.join(sanitize_filename(&bin_name));
-                        if link_path.exists() || link_path.is_symlink() {
-                            let _ = fs::remove_file(&link_path);
-                        }
-                        symlink(&primary, &link_path)?;
-                        tracked_files.push(link_path.to_string_lossy().to_string());
-                    }
-
-                    // If archive ships a .desktop file, register it for GUI launcher
-                    if cfg.create_desktop_entry && has_desktop_in_dir(&unpack_dir) {
-                        let desk = self
-                            .paths
-                            .applications_dir
-                            .join(format!("omastore-{slug}.desktop"));
-                        let content = build_desktop_entry(
-                            &app.name,
-                            &app.description,
-                            &exec_path,
-                            "omastore",
-                            &app.category,
-                        );
-                        write_file_atomic(&desk, content.as_bytes())?;
-                        desktop_path = desk.to_string_lossy().to_string();
-                        tracked_files.push(desktop_path.clone());
-                    }
-                } else {
+                let bins = find_elf_executables(&staged_unpack);
+                let Some(staged_primary) = select_primary_binary(&bins, &app.repo) else {
                     return Err(anyhow!(
                         "В архиве {} не найден исполняемый Linux-бинарник",
                         ranked.asset.name
                     ));
+                };
+                fs::set_permissions(&staged_primary, fs::Permissions::from_mode(0o755))?;
+                let rel_primary = staged_primary
+                    .strip_prefix(&stage_root)
+                    .context("ошибка вычисления относительного пути бинарника")?;
+                final_exec_path = app_dir.join(rel_primary);
+                tracked_files.push(app_dir.join(&unpack_rel).to_string_lossy().to_string());
+
+                if cfg.symlink_cli_binaries {
+                    let bin_name = final_exec_path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| app.repo.clone());
+                    let link_path = self.paths.bin_dir.join(sanitize_filename(&bin_name));
+                    symlink_spec = Some((link_path, final_exec_path.clone()));
+                }
+
+                if cfg.create_desktop_entry && has_desktop_in_dir(&staged_unpack) {
+                    let desk = self
+                        .paths
+                        .applications_dir
+                        .join(format!("gitshelf-{slug}.desktop"));
+                    let content = build_desktop_entry(
+                        &app.name,
+                        &app.description,
+                        &final_exec_path.to_string_lossy(),
+                        "gitshelf",
+                        &app.category,
+                    );
+                    desktop_spec = Some((desk, content));
                 }
             }
             AssetKind::Binary => {
-                fs::set_permissions(downloaded_file, fs::Permissions::from_mode(0o755))?;
-                exec_path = downloaded_file.to_string_lossy().to_string();
-                tracked_files.push(exec_path.clone());
+                let clean_name = sanitize_filename(&ranked.asset.name);
+                let staged_file = stage_root.join(&clean_name);
+                fs::copy(downloaded_file, &staged_file)?;
+                fs::set_permissions(&staged_file, fs::Permissions::from_mode(0o755))?;
+                final_exec_path = app_dir.join(&clean_name);
+                tracked_files.push(final_exec_path.to_string_lossy().to_string());
 
                 if cfg.symlink_cli_binaries {
-                    let clean_name = clean_binary_name(&app.repo);
-                    let link_path = self.paths.bin_dir.join(clean_name);
-                    if link_path.exists() || link_path.is_symlink() {
-                        let _ = fs::remove_file(&link_path);
-                    }
-                    symlink(downloaded_file, &link_path)?;
-                    tracked_files.push(link_path.to_string_lossy().to_string());
+                    let link_name = clean_binary_name(&app.repo);
+                    let link_path = self.paths.bin_dir.join(link_name);
+                    symlink_spec = Some((link_path, final_exec_path.clone()));
                 }
             }
             AssetKind::ArchPackage => {
-                exec_path = downloaded_file.to_string_lossy().to_string();
-                tracked_files.push(exec_path.clone());
-                // Launch terminal helper for interactive `sudo pacman -U`
-                let _ = launch_arch_pkg_terminal(downloaded_file);
-            }
-            AssetKind::Flatpak => {
-                exec_path = downloaded_file.to_string_lossy().to_string();
-                tracked_files.push(exec_path.clone());
-                let status = std::process::Command::new("flatpak")
-                    .args(["install", "--user", "-y", &exec_path])
-                    .status();
-                if let Ok(st) = status
-                    && !st.success()
-                {
-                    return Err(anyhow!("flatpak install завершился с ошибкой"));
-                }
+                return Err(anyhow!(
+                    "Пакеты Arch (.pkg.tar.zst) устанавливаются вручную через sudo pacman -U"
+                ));
             }
             _ => {
                 return Err(anyhow!(
@@ -311,29 +490,225 @@ impl AppInstaller {
             }
         }
 
-        Ok(InstalledApp {
+        // Phase 2: Pre-flight symlink ownership check BEFORE touching anything on disk
+        let prev_symlink_target = if let Some((ref link_path, _)) = symlink_spec {
+            ensure_safe_symlink_slot(link_path, &self.paths.apps_root, &old_files)?
+        } else {
+            None
+        };
+
+        let prev_desktop_bytes = if let Some((ref desk_path, _)) = desktop_spec {
+            fs::read(desk_path).ok()
+        } else {
+            None
+        };
+
+        if let Some((ref link_path, _)) = symlink_spec {
+            tracked_files.push(link_path.to_string_lossy().to_string());
+        }
+        let desktop_path = if let Some((ref desk_path, _)) = desktop_spec {
+            let s = desk_path.to_string_lossy().to_string();
+            tracked_files.push(s.clone());
+            s
+        } else {
+            String::new()
+        };
+
+        // Phase 3: Atomic swap with backup & full rollback on any commit failure
+        let backup_dir = self
+            .paths
+            .apps_root
+            .join(format!(".tx-backup-{slug}-{tag}"));
+        let had_existing_app_dir = app_dir.exists();
+        if had_existing_app_dir {
+            fs::rename(app_dir, &backup_dir).context("не удалось создать бэкап предыдущей версии")?;
+        }
+
+        let commit_res: Result<InstalledApp> = (|| {
+            fs::rename(&stage_root, app_dir)
+                .context("не удалось перенести подготовленные файлы приложения")?;
+
+            if let Some((ref link_path, ref target_path)) = symlink_spec {
+                replace_symlink_atomic(target_path, link_path)?;
+            }
+            if let Some((ref desk_path, ref content)) = desktop_spec {
+                write_file_atomic(desk_path, content.as_bytes())?;
+            }
+
+            let installed = InstalledApp {
+                full_name: app.full_name(),
+                name: app.name.clone(),
+                version: version.to_string(),
+                asset_id: ranked.asset.id,
+                asset_name: ranked.asset.name.clone(),
+                install_kind: ranked.kind.label().to_string(),
+                exec_path: final_exec_path.to_string_lossy().to_string(),
+                desktop_path: desktop_path.clone(),
+                files: tracked_files.clone(),
+                installed_at: chrono::Utc::now().to_rfc3339(),
+                latest_available: version.to_string(),
+            };
+            self.db.upsert_installed(&installed)?;
+            Ok(installed)
+        })();
+
+        match commit_res {
+            Ok(installed) => {
+                // Phase 4: Commit succeeded — clean up backup and any obsolete GitShelf-owned files
+                if backup_dir.exists() {
+                    let _ = fs::remove_dir_all(&backup_dir);
+                }
+                for old_file in &old_files {
+                    if !installed.files.iter().any(|nf| nf == old_file) {
+                        remove_owned_path_safe(
+                            Path::new(old_file),
+                            &self.paths.apps_root,
+                            &self.paths.applications_dir,
+                        );
+                    }
+                }
+                refresh_desktop_db(&self.paths.applications_dir);
+                Ok(installed)
+            }
+            Err(err) => {
+                // Rollback everything so the previously working version stays intact
+                if app_dir.exists() {
+                    let _ = fs::remove_dir_all(app_dir);
+                }
+                if had_existing_app_dir && backup_dir.exists() {
+                    let _ = fs::rename(&backup_dir, app_dir);
+                }
+                if let Some((ref link_path, _)) = symlink_spec {
+                    if let Some(ref prev_target) = prev_symlink_target {
+                        let _ = replace_symlink_atomic(prev_target, link_path);
+                    } else if link_path.is_symlink() {
+                        let _ = fs::remove_file(link_path);
+                    }
+                }
+                if let Some((ref desk_path, _)) = desktop_spec {
+                    if let Some(ref prev_bytes) = prev_desktop_bytes {
+                        let _ = write_file_atomic(desk_path, prev_bytes);
+                    } else if desk_path.exists() {
+                        let _ = fs::remove_file(desk_path);
+                    }
+                }
+                Err(err)
+            }
+        }
+    }
+
+    fn install_flatpakref_file(
+        &self,
+        app: &AppSummary,
+        version: &str,
+        ranked: &RankedAsset,
+        downloaded_file: &Path,
+    ) -> Result<InstalledApp> {
+        if !ranked.asset.name.to_lowercase().ends_with(".flatpakref") {
+            return Err(anyhow!(
+                "Поддерживается прямая установка только .flatpakref; .flatpak скачивается вручную"
+            ));
+        }
+        let content = fs::read_to_string(downloaded_file)
+            .context("не удалось прочитать файл .flatpakref")?;
+        let spec = parse_flatpakref(&content)?;
+
+        let out = std::process::Command::new("flatpak")
+            .args([
+                "install",
+                "--user",
+                "-y",
+                &downloaded_file.to_string_lossy(),
+            ])
+            .output()
+            .context("Flatpak не установлен или недоступен в PATH")?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(anyhow!(
+                "flatpak install завершился с ошибкой{}",
+                if stderr.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {stderr}")
+                }
+            ));
+        }
+
+        let query_ref = match &spec.branch {
+            Some(b) => format!("{}/{b}", spec.name),
+            None => spec.name.clone(),
+        };
+        let info_out = std::process::Command::new("flatpak")
+            .args(["info", "--user", "--show-ref", &query_ref])
+            .output()
+            .context("не удалось подтвердить установку через flatpak info")?;
+        if !info_out.status.success() {
+            let stderr = String::from_utf8_lossy(&info_out.stderr).trim().to_string();
+            return Err(anyhow!(
+                "Flatpak не подтвердил установленное приложение '{query_ref}': {stderr}"
+            ));
+        }
+        let confirmed_ref = String::from_utf8_lossy(&info_out.stdout)
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if !confirmed_ref.starts_with("app/") {
+            return Err(anyhow!(
+                "Неожиданный Flatpak ref (ожидался app/...): '{confirmed_ref}'"
+            ));
+        }
+
+        let installed = InstalledApp {
             full_name: app.full_name(),
             name: app.name.clone(),
             version: version.to_string(),
             asset_id: ranked.asset.id,
             asset_name: ranked.asset.name.clone(),
-            install_kind: ranked.kind.label().to_string(),
-            exec_path,
-            desktop_path,
-            files: tracked_files,
+            install_kind: "Flatpak".into(),
+            exec_path: format!("flatpak:{confirmed_ref}"),
+            desktop_path: String::new(),
+            files: Vec::new(),
             installed_at: chrono::Utc::now().to_rfc3339(),
             latest_available: version.to_string(),
-        })
+        };
+        self.db.upsert_installed(&installed)?;
+        Ok(installed)
     }
 
     pub fn uninstall(&self, full_name: &str) -> Result<()> {
         let Some(app) = self.db.get_installed(full_name)? else {
             return Ok(());
         };
-        for f in &app.files {
-            remove_path_best_effort(Path::new(f));
+
+        if let Some(fp_ref) = app.exec_path.strip_prefix("flatpak:") {
+            let out = std::process::Command::new("flatpak")
+                .args(["uninstall", "--user", "-y", fp_ref])
+                .output()
+                .context("Flatpak не установлен или недоступен для удаления")?;
+            if !out.status.success() {
+                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                return Err(anyhow!(
+                    "flatpak uninstall завершился с ошибкой{}",
+                    if stderr.is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {stderr}")
+                    }
+                ));
+            }
+            self.db.remove_installed(full_name)?;
+            return Ok(());
         }
-        // Clean parent directory if empty
+
+        for f in &app.files {
+            remove_owned_path_safe(
+                Path::new(f),
+                &self.paths.apps_root,
+                &self.paths.applications_dir,
+            );
+        }
         if let Some((owner, repo)) = full_name.split_once('/') {
             let slug = sanitize_slug(&format!("{owner}__{repo}"));
             let dir = self.paths.apps_root.join(slug);
@@ -351,6 +726,13 @@ impl AppInstaller {
             .db
             .get_installed(full_name)?
             .ok_or_else(|| anyhow!("Приложение не установлено"))?;
+        if let Some(fp_ref) = app.exec_path.strip_prefix("flatpak:") {
+            std::process::Command::new("flatpak")
+                .args(["run", fp_ref])
+                .spawn()
+                .with_context(|| format!("не удалось запустить Flatpak {fp_ref}"))?;
+            return Ok(());
+        }
         if app.exec_path.is_empty() || !Path::new(&app.exec_path).exists() {
             return Err(anyhow!("Исполняемый файл не найден: {}", app.exec_path));
         }
@@ -565,11 +947,102 @@ fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn remove_path_best_effort(path: &Path) {
-    if path.is_symlink() || path.is_file() {
+fn ensure_safe_symlink_slot(
+    link_path: &Path,
+    apps_root: &Path,
+    old_files: &[String],
+) -> Result<Option<PathBuf>> {
+    match fs::symlink_metadata(link_path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+        Ok(meta) => {
+            if !meta.file_type().is_symlink() {
+                return Err(anyhow!(
+                    "Конфликт в {}: '{}' уже существует и не принадлежит GitShelf (переименуйте файл или отключите симлинки в настройках)",
+                    link_path
+                        .parent()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default(),
+                    link_path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default(),
+                ));
+            }
+            let target = fs::read_link(link_path)?;
+            let owned_by_apps_root = target.starts_with(apps_root)
+                || fs::canonicalize(apps_root)
+                    .ok()
+                    .map(|canon_root| target.starts_with(&canon_root))
+                    .unwrap_or(false);
+            let tracked_in_old = old_files.iter().any(|f| Path::new(f) == link_path);
+            if owned_by_apps_root || tracked_in_old {
+                Ok(Some(target))
+            } else {
+                Err(anyhow!(
+                    "Конфликт: симлинк '{}' указывает на сторонний файл ({}) и не принадлежит GitShelf",
+                    link_path.display(),
+                    target.display(),
+                ))
+            }
+        }
+    }
+}
+
+fn replace_symlink_atomic(target: &Path, link_path: &Path) -> Result<()> {
+    let parent = link_path
+        .parent()
+        .ok_or_else(|| anyhow!("некорректный путь симлинка"))?;
+    let name = link_path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "link".into());
+    let tmp_link = parent.join(format!(".{name}.gitshelf-{}.tmp", unique_temp_tag()));
+    if tmp_link.is_symlink() || tmp_link.exists() {
+        let _ = fs::remove_file(&tmp_link);
+    }
+    symlink(target, &tmp_link)?;
+    if let Err(e) = fs::rename(&tmp_link, link_path) {
+        let _ = fs::remove_file(&tmp_link);
+        return Err(e.into());
+    }
+    Ok(())
+}
+
+fn remove_owned_path_safe(path: &Path, apps_root: &Path, applications_dir: &Path) {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return;
+    };
+    if meta.file_type().is_symlink() {
+        let owned = fs::read_link(path)
+            .map(|t| {
+                t.starts_with(apps_root)
+                    || fs::canonicalize(apps_root)
+                        .ok()
+                        .map(|cr| t.starts_with(&cr))
+                        .unwrap_or(false)
+            })
+            .unwrap_or(false);
+        if owned {
+            let _ = fs::remove_file(path);
+        }
+        return;
+    }
+    if path.starts_with(apps_root) {
+        if meta.is_dir() {
+            let _ = fs::remove_dir_all(path);
+        } else {
+            let _ = fs::remove_file(path);
+        }
+        return;
+    }
+    if path.starts_with(applications_dir)
+        && path
+            .file_name()
+            .map(|n| n.to_string_lossy().starts_with("gitshelf-"))
+            .unwrap_or(false)
+    {
         let _ = fs::remove_file(path);
-    } else if path.is_dir() {
-        let _ = fs::remove_dir_all(path);
     }
 }
 
@@ -577,27 +1050,6 @@ fn refresh_desktop_db(applications_dir: &Path) {
     let _ = std::process::Command::new("update-desktop-database")
         .arg(applications_dir)
         .output();
-}
-
-fn launch_arch_pkg_terminal(pkg_path: &Path) -> Result<()> {
-    let cmd = format!(
-        "sudo pacman -U '{}'; echo 'Press Enter to close'; read",
-        pkg_path.display()
-    );
-    for term in ["ghostty", "alacritty", "kitty", "foot", "xdg-terminal-exec"] {
-        if std::process::Command::new("which")
-            .arg(term)
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-        {
-            let _ = std::process::Command::new(term)
-                .args(["-e", "bash", "-lc", &cmd])
-                .spawn();
-            return Ok(());
-        }
-    }
-    Ok(())
 }
 
 fn sanitize_slug(s: &str) -> String {
@@ -730,16 +1182,278 @@ mod tests {
                 &InstallConfig::default(),
             )
             .unwrap();
-        db.upsert_installed(&installed).unwrap();
 
         let symlink_path = paths.bin_dir.join("rtk");
         assert!(symlink_path.is_symlink());
         assert!(Path::new(&installed.exec_path).exists());
+        assert_eq!(
+            db.get_installed("rtk-ai/rtk").unwrap().unwrap().version,
+            "v1.3.0"
+        );
 
         // Uninstall must remove symlink, unpacked dir, and DB record cleanly
         installer.uninstall("rtk-ai/rtk").unwrap();
         assert!(!symlink_path.exists());
         assert!(!symlink_path.is_symlink());
         assert!(db.get_installed("rtk-ai/rtk").unwrap().is_none());
+    }
+
+    fn build_tar_gz(path: &Path, entry_path: &str, bytes: &[u8]) {
+        let f = File::create(path).unwrap();
+        let enc = GzEncoder::new(f, Compression::default());
+        let mut builder = tar::Builder::new(enc);
+        let mut header = tar::Header::new_gnu();
+        header.set_size(bytes.len() as u64);
+        header.set_mode(0o755);
+        header.set_cksum();
+        builder.append_data(&mut header, entry_path, bytes).unwrap();
+        builder.finish().unwrap();
+    }
+
+    #[test]
+    fn failed_update_preserves_working_previous_version_and_db_record() {
+        let dir = TempDir::new().unwrap();
+        let db = StoreDb::open(&dir.path().join("inst.db")).unwrap();
+        let paths = InstallPaths {
+            apps_root: dir.path().join("apps"),
+            bin_dir: dir.path().join("bin"),
+            applications_dir: dir.path().join("applications"),
+            icons_dir: dir.path().join("icons"),
+        };
+        let installer = AppInstaller::new(db.clone(), paths.clone()).unwrap();
+        let app_dir = paths.apps_root.join("rtk-ai__rtk");
+
+        let v1_tar = dir.path().join("rtk-v1.tar.gz");
+        build_tar_gz(&v1_tar, "rtk-1.0/rtk", b"\x7fELF\x02\x01\x01\x00v1-binary");
+        let ranked_v1 = RankedAsset {
+            asset: ReleaseAsset {
+                id: 1,
+                name: "rtk-v1.tar.gz".into(),
+                size: 64,
+                download_count: 1,
+                browser_download_url: String::new(),
+                content_type: String::new(),
+            },
+            kind: AssetKind::Archive,
+            score: 140,
+            arch_tag: "x86_64".into(),
+            badge: "TAR.GZ".into(),
+            recommended: true,
+            compatible_linux: true,
+        };
+
+        let v1 = installer
+            .install_downloaded_file(
+                &sample_app(),
+                "v1.0.0",
+                &ranked_v1,
+                &v1_tar,
+                &app_dir,
+                &InstallConfig::default(),
+            )
+            .unwrap();
+        let symlink_path = paths.bin_dir.join("rtk");
+        assert!(Path::new(&v1.exec_path).exists());
+        assert_eq!(fs::read_link(&symlink_path).unwrap(), PathBuf::from(&v1.exec_path));
+
+        // Attempt 1: Corrupt archive update
+        let bad_tar = dir.path().join("rtk-v2-corrupt.tar.gz");
+        fs::write(&bad_tar, b"not-a-valid-gzip").unwrap();
+        let ranked_bad = RankedAsset {
+            asset: ReleaseAsset {
+                id: 2,
+                name: "rtk-v2-corrupt.tar.gz".into(),
+                ..ranked_v1.asset.clone()
+            },
+            ..ranked_v1.clone()
+        };
+        assert!(
+            installer
+                .install_downloaded_file(
+                    &sample_app(),
+                    "v2.0.0",
+                    &ranked_bad,
+                    &bad_tar,
+                    &app_dir,
+                    &InstallConfig::default(),
+                )
+                .is_err()
+        );
+        // Previous working v1.0.0 must remain completely intact!
+        assert!(Path::new(&v1.exec_path).exists());
+        assert_eq!(fs::read_link(&symlink_path).unwrap(), PathBuf::from(&v1.exec_path));
+        assert_eq!(
+            db.get_installed("rtk-ai/rtk").unwrap().unwrap().version,
+            "v1.0.0"
+        );
+
+        // Attempt 2: Valid archive with NO ELF executable
+        let no_elf_tar = dir.path().join("rtk-v2-docs.tar.gz");
+        build_tar_gz(&no_elf_tar, "README.md", b"just docs");
+        let ranked_no_elf = RankedAsset {
+            asset: ReleaseAsset {
+                id: 3,
+                name: "rtk-v2-docs.tar.gz".into(),
+                ..ranked_v1.asset.clone()
+            },
+            ..ranked_v1
+        };
+        assert!(
+            installer
+                .install_downloaded_file(
+                    &sample_app(),
+                    "v2.0.1",
+                    &ranked_no_elf,
+                    &no_elf_tar,
+                    &app_dir,
+                    &InstallConfig::default(),
+                )
+                .is_err()
+        );
+        assert!(Path::new(&v1.exec_path).exists());
+        assert_eq!(
+            db.get_installed("rtk-ai/rtk").unwrap().unwrap().version,
+            "v1.0.0"
+        );
+    }
+
+    #[test]
+    fn refuses_to_overwrite_user_script_or_foreign_symlink_in_bin_dir() {
+        let dir = TempDir::new().unwrap();
+        let db = StoreDb::open(&dir.path().join("inst.db")).unwrap();
+        let paths = InstallPaths {
+            apps_root: dir.path().join("apps"),
+            bin_dir: dir.path().join("bin"),
+            applications_dir: dir.path().join("applications"),
+            icons_dir: dir.path().join("icons"),
+        };
+        fs::create_dir_all(&paths.bin_dir).unwrap();
+
+        // Pre-existing user script in ~/.local/bin/rtk
+        let user_script = paths.bin_dir.join("rtk");
+        fs::write(&user_script, b"#!/bin/sh\necho my custom script\n").unwrap();
+
+        let installer = AppInstaller::new(db.clone(), paths.clone()).unwrap();
+        let app_dir = paths.apps_root.join("rtk-ai__rtk");
+        let v1_tar = dir.path().join("rtk-v1.tar.gz");
+        build_tar_gz(&v1_tar, "rtk-1.0/rtk", b"\x7fELF\x02\x01\x01\x00bin");
+        let ranked = RankedAsset {
+            asset: ReleaseAsset {
+                id: 10,
+                name: "rtk-v1.tar.gz".into(),
+                size: 64,
+                download_count: 1,
+                browser_download_url: String::new(),
+                content_type: String::new(),
+            },
+            kind: AssetKind::Archive,
+            score: 140,
+            arch_tag: "x86_64".into(),
+            badge: "TAR.GZ".into(),
+            recommended: true,
+            compatible_linux: true,
+        };
+
+        let err = installer
+            .install_downloaded_file(
+                &sample_app(),
+                "v1.0.0",
+                &ranked,
+                &v1_tar,
+                &app_dir,
+                &InstallConfig::default(),
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("Конфликт"));
+        assert_eq!(
+            fs::read_to_string(&user_script).unwrap(),
+            "#!/bin/sh\necho my custom script\n"
+        );
+        assert!(db.get_installed("rtk-ai/rtk").unwrap().is_none());
+
+        // Replace user script with foreign symlink pointing outside apps_root
+        fs::remove_file(&user_script).unwrap();
+        let foreign_target = dir.path().join("external-tool");
+        fs::write(&foreign_target, b"external").unwrap();
+        symlink(&foreign_target, &user_script).unwrap();
+
+        let err2 = installer
+            .install_downloaded_file(
+                &sample_app(),
+                "v1.0.0",
+                &ranked,
+                &v1_tar,
+                &app_dir,
+                &InstallConfig::default(),
+            )
+            .unwrap_err();
+        assert!(err2.to_string().contains("Конфликт"));
+        assert_eq!(fs::read_link(&user_script).unwrap(), foreign_target);
+    }
+
+    #[test]
+    fn parses_flatpakref_rejects_runtime_and_quotes_shell_paths() {
+        let valid = r#"
+[Flatpak Ref]
+Title=Demo App
+Name=org.example.DemoApp
+Branch=stable
+Url=https://dl.flathub.org/repo/
+IsRuntime=false
+"#;
+        let spec = parse_flatpakref(valid).unwrap();
+        assert_eq!(spec.name, "org.example.DemoApp");
+        assert_eq!(spec.branch.as_deref(), Some("stable"));
+
+        let runtime = r#"
+[Flatpak Ref]
+Name=org.freedesktop.Platform
+IsRuntime=true
+"#;
+        assert!(parse_flatpakref(runtime).is_err());
+        assert!(parse_flatpakref("[Other]\nName=org.example.App\n").is_err());
+
+        assert_eq!(
+            shell_quote(Path::new("/home/u/Downloads/my'app $(id).pkg.tar.zst")),
+            "'/home/u/Downloads/my'\\''app $(id).pkg.tar.zst'"
+        );
+
+        let arch_pkg = RankedAsset {
+            asset: ReleaseAsset {
+                id: 1,
+                name: "app-1.0-x86_64.pkg.tar.zst".into(),
+                size: 10,
+                download_count: 0,
+                browser_download_url: String::new(),
+                content_type: String::new(),
+            },
+            kind: AssetKind::ArchPackage,
+            score: 120,
+            arch_tag: "x86_64".into(),
+            badge: "PKG".into(),
+            recommended: false,
+            compatible_linux: true,
+        };
+        assert!(!is_direct_managed_install(&arch_pkg));
+
+        let fp_bundle = RankedAsset {
+            asset: ReleaseAsset {
+                name: "app.flatpak".into(),
+                ..arch_pkg.asset.clone()
+            },
+            kind: AssetKind::Flatpak,
+            ..arch_pkg.clone()
+        };
+        assert!(!is_direct_managed_install(&fp_bundle));
+
+        let fp_ref = RankedAsset {
+            asset: ReleaseAsset {
+                name: "app.flatpakref".into(),
+                ..arch_pkg.asset
+            },
+            kind: AssetKind::Flatpak,
+            ..arch_pkg
+        };
+        assert!(is_direct_managed_install(&fp_ref));
     }
 }

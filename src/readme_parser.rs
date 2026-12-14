@@ -245,19 +245,38 @@ impl<'a> ParserState<'a> {
                     let is_header = matches!(row.data.borrow().value, NodeValue::TableRow(true))
                         || row_idx == 0;
                     let mut cells = Vec::new();
+                    let mut row_images = Vec::new();
+                    let mut has_non_image_text = false;
                     for cell in row.children() {
                         // Extract any images inside markdown tables too
                         let mut imgs = Vec::new();
                         collect_inline_images(cell, self.ctx, &mut imgs);
                         for img in imgs {
-                            if !is_badge_image(&img.url, &img.alt, img.width, img.height) {
-                                self.add_screenshot(img.alt, img.light_url, img.dark_url);
+                            if is_badge_image(&img.url, &img.alt, img.width, img.height) {
+                                let label = badge_label(&img.alt, &img.url);
+                                if !label.is_empty() {
+                                    self.pending_badges.push(label);
+                                }
+                            } else {
+                                self.add_screenshot(
+                                    img.alt.clone(),
+                                    img.light_url.clone(),
+                                    img.dark_url.clone(),
+                                );
+                                row_images.push(img);
                             }
+                        }
+                        let plain_txt = collect_inline_text_without_images(cell).trim().to_string();
+                        if !plain_txt.is_empty() {
+                            has_non_image_text = true;
                         }
                         let txt = collect_inline_text(cell, self.ctx).trim().to_string();
                         cells.push(txt);
                     }
-                    if cells.iter().any(|c| !c.is_empty()) {
+                    // Emit non-image table rows (skip pure screenshot-grid rows whose text is only alt captions)
+                    if (has_non_image_text || row_images.is_empty())
+                        && cells.iter().any(|c| !c.is_empty())
+                    {
                         self.push_block(ReadmeBlock {
                             kind: ReadmeBlockKind::TableRow,
                             level: if is_header { 1 } else { 0 },
@@ -267,6 +286,19 @@ impl<'a> ParserState<'a> {
                             dark_url: String::new(),
                             checked: -1,
                             translatable: true,
+                        });
+                    }
+                    // Emit extracted table images inline right where the table appears
+                    for img in row_images {
+                        self.push_block(ReadmeBlock {
+                            kind: ReadmeBlockKind::Image,
+                            level: 0,
+                            text: img.alt.clone(),
+                            secondary: img.alt,
+                            url: img.light_url,
+                            dark_url: img.dark_url,
+                            checked: -1,
+                            translatable: false,
                         });
                     }
                 }
@@ -533,16 +565,31 @@ impl<'a> ParserState<'a> {
             let mut table_imgs = 0usize;
             for img in tbl.select(&img_sel) {
                 let raw_src = img.value().attr("src").unwrap_or("");
-                if handled_picture_imgs.contains(raw_src) {
+                if handled_picture_imgs.contains(raw_src) || raw_src.is_empty() {
                     continue;
                 }
                 let url = self.ctx.resolve_media_url(raw_src);
                 let alt = img.value().attr("alt").unwrap_or("").trim().to_string();
                 let w = parse_px_attr(img.value().attr("width"));
                 let h = parse_px_attr(img.value().attr("height"));
-                if !is_badge_image(&url, &alt, w, h) {
+                if is_badge_image(&url, &alt, w, h) {
+                    let label = badge_label(&alt, &url);
+                    if !label.is_empty() {
+                        self.pending_badges.push(label);
+                    }
+                } else {
                     let (light, dark) = split_theme_urls(&url);
-                    self.add_screenshot(alt, light, dark);
+                    self.add_screenshot(alt.clone(), light.clone(), dark.clone());
+                    self.push_block(ReadmeBlock {
+                        kind: ReadmeBlockKind::Image,
+                        level: 0,
+                        text: alt.clone(),
+                        secondary: alt,
+                        url: light,
+                        dark_url: dark,
+                        checked: -1,
+                        translatable: false,
+                    });
                     table_imgs += 1;
                 }
             }
@@ -662,8 +709,8 @@ impl<'a> ParserState<'a> {
     }
 }
 
-/// Builds the clean Storefront "Обзор" view by stripping badge walls, inline images already
-/// promoted to the gallery carousel, and developer-only sections (Contributing, License, etc.).
+/// Builds the clean Storefront "Обзор" view by stripping badge walls and developer-only
+/// sections (Contributing, License, etc.) while keeping inline README images in place.
 fn build_overview_blocks(full: &[ReadmeBlock]) -> Vec<ReadmeBlock> {
     let mut out = Vec::new();
     let mut skip_until_level: Option<i32> = None;
@@ -685,11 +732,8 @@ fn build_overview_blocks(full: &[ReadmeBlock]) -> Vec<ReadmeBlock> {
             continue;
         }
 
-        // Skip raw badge strips and standalone images in Overview (screenshots live in top carousel)
-        if matches!(
-            block.kind,
-            ReadmeBlockKind::BadgeStrip | ReadmeBlockKind::Image
-        ) {
+        // Skip raw badge strips in Overview, but keep inline README images where they appear
+        if block.kind == ReadmeBlockKind::BadgeStrip {
             continue;
         }
         out.push(block.clone());
@@ -1060,9 +1104,10 @@ MIT
         assert!(doc.full_blocks.iter().any(|b| b.kind == ReadmeBlockKind::TableRow));
         assert!(doc.full_blocks.iter().any(|b| b.kind == ReadmeBlockKind::Details && b.text.contains("FAQ")));
 
-        // Overview strips Contributing / License noise & BadgeStrip
+        // Overview strips Contributing / License noise & BadgeStrip, but keeps inline images in place
         assert!(!doc.overview_blocks.iter().any(|b| b.text.contains("PRs welcome")));
         assert!(!doc.overview_blocks.iter().any(|b| b.kind == ReadmeBlockKind::BadgeStrip));
+        assert!(doc.overview_blocks.iter().any(|b| b.kind == ReadmeBlockKind::Image && b.text == "Main Screen"));
         // Full keeps Contributing
         assert!(doc.full_blocks.iter().any(|b| b.text.contains("PRs welcome")));
     }
@@ -1082,5 +1127,38 @@ MIT
         assert_eq!(doc.screenshots.len(), 2);
         assert!(doc.screenshots[0].light_url.ends_with("/master/assets/s1.png"));
         assert!(doc.screenshots[1].light_url.ends_with("/master/assets/s2.png"));
+        // Inline Image blocks are also emitted in both overview and full README
+        let inline_overview: Vec<_> = doc
+            .overview_blocks
+            .iter()
+            .filter(|b| b.kind == ReadmeBlockKind::Image)
+            .collect();
+        assert_eq!(inline_overview.len(), 2);
+        assert!(inline_overview[0].url.ends_with("/master/assets/s1.png"));
+        assert!(inline_overview[1].url.ends_with("/master/assets/s2.png"));
+    }
+
+    #[test]
+    fn keeps_markdown_table_images_inline_in_place() {
+        let md = r#"
+## Preview
+
+| ![First](docs/one.png) | ![Second](docs/two.png) |
+| --- | --- |
+
+After text.
+"#;
+        let ctx = RepoContext::new("demo", "app", "main");
+        let doc = parse_readme(md, &ctx);
+        let kinds: Vec<_> = doc.overview_blocks.iter().map(|b| &b.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                &ReadmeBlockKind::Heading,
+                &ReadmeBlockKind::Image,
+                &ReadmeBlockKind::Image,
+                &ReadmeBlockKind::Paragraph,
+            ]
+        );
     }
 }

@@ -1,14 +1,24 @@
 use crate::db::StoreDb;
 use crate::models::{AppSummary, AuthProfile, DeviceFlowStart, ReleaseAsset, ReleaseInfo};
 use anyhow::{Context, Result, anyhow};
-use reqwest::header::{ACCEPT, AUTHORIZATION, ETAG, IF_NONE_MATCH, USER_AGENT};
+use reqwest::header::{ACCEPT, AUTHORIZATION, ETAG, IF_NONE_MATCH, LINK, USER_AGENT};
 use reqwest::{Client, StatusCode};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 use tokio::process::Command;
 
 const DEFAULT_API_BASE: &str = "https://api.github.com";
 const DEFAULT_OAUTH_BASE: &str = "https://github.com";
+const SEARCH_CACHE_TTL_SECS: i64 = 900; // 15 minutes
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PagedRepos {
+    pub items: Vec<AppSummary>,
+    pub total_count: Option<u64>,
+    pub raw_count: usize,
+    pub has_next_page: bool,
+    pub min_stars: Option<u64>,
+}
 
 #[derive(Clone)]
 pub struct GitHubClient {
@@ -60,7 +70,7 @@ impl GitHubClient {
 
     fn apply_headers(&self, mut req: reqwest::RequestBuilder, accept: &str) -> reqwest::RequestBuilder {
         req = req
-            .header(USER_AGENT, "omastore/0.1.0")
+            .header(USER_AGENT, "gitshelf/0.1.0")
             .header(ACCEPT, accept);
         if let Some(tok) = self.current_token() {
             req = req.header(AUTHORIZATION, format!("Bearer {tok}"));
@@ -133,7 +143,7 @@ impl GitHubClient {
             .http
             .post(url)
             .header(ACCEPT, "application/json")
-            .header(USER_AGENT, "omastore/0.1.0")
+            .header(USER_AGENT, "gitshelf/0.1.0")
             .form(&[("client_id", client_id), ("scope", "public_repo read:user")])
             .send()
             .await?;
@@ -161,7 +171,7 @@ impl GitHubClient {
             .http
             .post(url)
             .header(ACCEPT, "application/json")
-            .header(USER_AGENT, "omastore/0.1.0")
+            .header(USER_AGENT, "gitshelf/0.1.0")
             .form(&[
                 ("client_id", client_id),
                 ("device_code", device_code),
@@ -258,53 +268,175 @@ impl GitHubClient {
     }
 
     pub async fn fetch_user_starred(&self) -> Result<Vec<AppSummary>> {
-        if self.current_token().is_none() {
-            return Ok(Vec::new());
-        }
-        let url = format!("{}/user/starred?per_page=40&sort=updated", self.api_base);
-        let resp = self
-            .apply_headers(self.http.get(url), "application/vnd.github+json")
-            .send()
-            .await?;
-        self.record_rate_headers(resp.headers());
-        if !resp.status().is_success() {
-            return Err(anyhow!("Ошибка загрузки звёзд (HTTP {})", resp.status()));
-        }
-        let items: Vec<GhRepo> = resp.json().await?;
-        Ok(items.into_iter().map(Into::into).collect())
+        Ok(self.fetch_user_starred_page(1, 30).await?.items)
     }
 
-    pub async fn search_repositories(&self, query: &str, sort: &str) -> Result<Vec<AppSummary>> {
-        if let Some((owner, repo)) = Self::parse_repo_input(query) {
-            let single = self.fetch_repository(&owner, &repo).await?;
-            return Ok(vec![single]);
+    pub async fn fetch_user_starred_page(&self, page: u32, per_page: u32) -> Result<PagedRepos> {
+        if self.current_token().is_none() {
+            return Ok(PagedRepos {
+                items: Vec::new(),
+                total_count: Some(0),
+                raw_count: 0,
+                has_next_page: false,
+                min_stars: None,
+            });
         }
-
-        #[derive(Deserialize)]
-        struct SearchResp {
-            items: Vec<GhRepo>,
-        }
-
-        let gh_sort = match sort {
-            "updated" => "updated",
-            _ => "stars",
-        };
+        let page = page.max(1);
+        let per_page = per_page.clamp(1, 100);
         let url = format!(
-            "{}/search/repositories?q={}&sort={}&order=desc&per_page=24",
-            self.api_base,
-            urlencoding(query),
-            gh_sort
+            "{}/user/starred?per_page={}&sort=updated&page={}",
+            self.api_base, per_page, page
         );
         let resp = self
             .apply_headers(self.http.get(url), "application/vnd.github+json")
             .send()
             .await?;
         self.record_rate_headers(resp.headers());
+        if resp.status() == StatusCode::FORBIDDEN || resp.status() == StatusCode::TOO_MANY_REQUESTS {
+            return Err(anyhow!(
+                "Лимит GitHub API исчерпан (HTTP {}). Подождите немного и нажмите «Повторить».",
+                resp.status().as_u16()
+            ));
+        }
+        if !resp.status().is_success() {
+            return Err(anyhow!("Ошибка загрузки звёзд (HTTP {})", resp.status()));
+        }
+        let link_next = link_header_has_next(resp.headers());
+        let raw_items: Vec<GhRepo> = resp.json().await?;
+        let raw_count = raw_items.len();
+        let min_stars = raw_items.iter().filter_map(|r| r.stargazers_count).min();
+        let has_next_page = match link_next {
+            Some(v) => v,
+            None => raw_count >= per_page as usize,
+        };
+        Ok(PagedRepos {
+            items: raw_items.into_iter().map(Into::into).collect(),
+            total_count: None,
+            raw_count,
+            has_next_page,
+            min_stars,
+        })
+    }
+
+    pub async fn search_repositories(&self, query: &str, sort: &str) -> Result<Vec<AppSummary>> {
+        Ok(self
+            .search_repositories_page(query, sort, 1, 30, false)
+            .await?
+            .items)
+    }
+
+    pub async fn search_repositories_page(
+        &self,
+        query: &str,
+        sort: &str,
+        page: u32,
+        per_page: u32,
+        filter_non_apps: bool,
+    ) -> Result<PagedRepos> {
+        if page <= 1
+            && let Some((owner, repo)) = Self::parse_repo_input(query)
+        {
+            let single = self.fetch_repository(&owner, &repo).await?;
+            let stars = single.stars;
+            return Ok(PagedRepos {
+                items: vec![single],
+                total_count: Some(1),
+                raw_count: 1,
+                has_next_page: false,
+                min_stars: Some(stars),
+            });
+        }
+
+        let page = page.max(1);
+        let per_page = per_page.clamp(1, 100);
+        let gh_sort = match sort {
+            "updated" => "updated",
+            _ => "stars",
+        };
+        let cache_key = format!(
+            "search:v2:{}:{}:{}:{}:{}",
+            gh_sort, per_page, page, filter_non_apps as u8, query
+        );
+        if let Ok(Some(cached_json)) = self.db.get_search_cache(&cache_key, SEARCH_CACHE_TTL_SECS)
+            && let Ok(cached_page) = serde_json::from_str::<PagedRepos>(&cached_json)
+        {
+            return Ok(cached_page);
+        }
+
+        #[derive(Deserialize)]
+        struct SearchResp {
+            total_count: Option<u64>,
+            items: Vec<GhRepo>,
+        }
+
+        let url = format!(
+            "{}/search/repositories?q={}&sort={}&order=desc&per_page={}&page={}",
+            self.api_base,
+            urlencoding(query),
+            gh_sort,
+            per_page,
+            page
+        );
+        let resp = self
+            .apply_headers(self.http.get(url), "application/vnd.github+json")
+            .send()
+            .await?;
+        self.record_rate_headers(resp.headers());
+
+        if resp.status() == StatusCode::UNPROCESSABLE_ENTITY {
+            // GitHub Search API returns 422 once page*per_page crosses 1000 results
+            return Ok(PagedRepos {
+                items: Vec::new(),
+                total_count: None,
+                raw_count: 0,
+                has_next_page: false,
+                min_stars: None,
+            });
+        }
+        if resp.status() == StatusCode::FORBIDDEN || resp.status() == StatusCode::TOO_MANY_REQUESTS {
+            let hint = if self.current_token().is_none() {
+                "Лимит поиска GitHub API (10 req/мин для гостя). Войдите в GitHub в настройках или нажмите «Повторить» через минуту."
+            } else {
+                "Лимит поиска GitHub API (30 req/мин). Подождите немного и нажмите «Повторить»."
+            };
+            return Err(anyhow!("{hint}"));
+        }
         if !resp.status().is_success() {
             return Err(anyhow!("Ошибка поиска GitHub (HTTP {})", resp.status()));
         }
+
+        let link_next = link_header_has_next(resp.headers());
         let data: SearchResp = resp.json().await?;
-        Ok(data.items.into_iter().map(Into::into).collect())
+        let raw_count = data.items.len();
+        let min_stars = data.items.iter().filter_map(|r| r.stargazers_count).min();
+        let fetched_so_far = (page as u64).saturating_mul(per_page as u64);
+        let under_total = data
+            .total_count
+            .map(|t| fetched_so_far < t)
+            .unwrap_or(true);
+        let has_next_page = raw_count >= per_page as usize
+            && under_total
+            && fetched_so_far < 1000
+            && link_next.unwrap_or(true);
+
+        let items: Vec<AppSummary> = data
+            .items
+            .into_iter()
+            .filter(|r| !filter_non_apps || !is_likely_non_app(r))
+            .map(Into::into)
+            .collect();
+
+        let paged = PagedRepos {
+            items,
+            total_count: data.total_count,
+            raw_count,
+            has_next_page,
+            min_stars,
+        };
+        if let Ok(json) = serde_json::to_string(&paged) {
+            let _ = self.db.put_search_cache(&cache_key, &json);
+        }
+        Ok(paged)
     }
 
     pub async fn fetch_repository(&self, owner: &str, repo: &str) -> Result<AppSummary> {
@@ -459,6 +591,36 @@ fn urlencoding(s: &str) -> String {
     url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
 }
 
+fn link_header_has_next(headers: &reqwest::header::HeaderMap) -> Option<bool> {
+    let val = headers.get(LINK)?.to_str().ok()?;
+    Some(val.split(',').any(|part| part.contains("rel=\"next\"")))
+}
+
+fn is_likely_non_app(r: &GhRepo) -> bool {
+    let name_l = r.name.to_lowercase();
+    if name_l.starts_with("awesome-") || name_l == "awesome" {
+        return true;
+    }
+    if let Some(ref topics) = r.topics {
+        for t in topics {
+            let tl = t.to_lowercase();
+            if matches!(
+                tl.as_str(),
+                "awesome"
+                    | "awesome-list"
+                    | "cheatsheet"
+                    | "cheatsheets"
+                    | "interview-questions"
+                    | "roadmap"
+                    | "free-programming-books"
+            ) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 #[derive(Deserialize)]
 struct GhOwner {
     login: String,
@@ -488,7 +650,19 @@ struct GhRepo {
 impl From<GhRepo> for AppSummary {
     fn from(r: GhRepo) -> Self {
         let topics = r.topics.unwrap_or_default();
-        let category = infer_category(&topics, r.description.as_deref().unwrap_or(""));
+        let desc = r.description.as_deref().unwrap_or("");
+        let category = infer_category(&topics, desc);
+        let platforms = infer_platforms(&topics, desc);
+        let best_format = infer_format_tag(&topics);
+        let pushed_at = r.pushed_at.unwrap_or_default();
+        let is_new = chrono::DateTime::parse_from_rfc3339(&pushed_at)
+            .map(|dt| {
+                let days = chrono::Utc::now()
+                    .signed_duration_since(dt.with_timezone(&chrono::Utc))
+                    .num_days();
+                days <= 30
+            })
+            .unwrap_or(false);
         let license = r
             .license
             .and_then(|l| l.spdx_id.or(l.name))
@@ -500,20 +674,60 @@ impl From<GhRepo> for AppSummary {
             name: r.name,
             description: r.description.unwrap_or_else(|| "Репозиторий GitHub".into()),
             category,
-            platforms: vec!["linux".into()],
+            platforms,
             stars: r.stargazers_count.unwrap_or(0),
             forks: r.forks_count.unwrap_or(0),
             open_issues: r.open_issues_count.unwrap_or(0),
             downloads: 0,
             latest_version: String::new(),
-            best_format: "release".into(),
+            best_format,
             license,
-            pushed_at: r.pushed_at.unwrap_or_default(),
+            pushed_at,
             default_branch: r.default_branch.unwrap_or_else(|| "main".into()),
-            is_new: false,
+            is_new,
             avatar_url: r.owner.avatar_url.unwrap_or_default(),
         }
     }
+}
+
+fn infer_platforms(topics: &[String], desc: &str) -> Vec<String> {
+    let hay = format!("{} {}", topics.join(" "), desc).to_lowercase();
+    let mut plats = Vec::new();
+    if hay.contains("linux") || hay.contains("appimage") || hay.contains("flatpak") || hay.contains("arch") {
+        plats.push("linux".into());
+    }
+    if hay.contains("windows") || hay.contains("win32") || hay.contains("win64") {
+        plats.push("windows".into());
+    }
+    if hay.contains("macos") || hay.contains("osx") || hay.contains("darwin") {
+        plats.push("macos".into());
+    }
+    if hay.contains("android") || hay.contains("apk") {
+        plats.push("android".into());
+    }
+    if hay.contains("cross-platform") || hay.contains("crossplatform") {
+        for p in ["linux", "windows", "macos"] {
+            if !plats.iter().any(|x| x == p) {
+                plats.push(p.into());
+            }
+        }
+    }
+    if plats.is_empty() {
+        plats.push("linux".into());
+    }
+    plats
+}
+
+fn infer_format_tag(topics: &[String]) -> String {
+    for t in topics {
+        match t.to_lowercase().as_str() {
+            "appimage" => return "AppImage".into(),
+            "flatpak" => return "Flatpak".into(),
+            "cli" | "tui" | "command-line" => return "CLI".into(),
+            _ => {}
+        }
+    }
+    "release".into()
 }
 
 fn infer_category(topics: &[String], desc: &str) -> String {
@@ -662,5 +876,148 @@ mod tests {
             .mount(&server)
             .await;
         assert!(client.is_starred("rtk-ai", "rtk").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn search_pagination_cache_and_non_app_filtering() {
+        use wiremock::matchers::query_param;
+
+        let server = MockServer::start().await;
+        let dir = TempDir::new().unwrap();
+        let db = StoreDb::open(&dir.path().join("gh_page.db")).unwrap();
+        let client = GitHubClient::with_bases(
+            db,
+            Some("test-token".into()),
+            &server.uri(),
+            &server.uri(),
+        )
+        .unwrap();
+
+        let page1_body = r#"{
+            "total_count": 3,
+            "items": [
+                {"name": "alacritty", "owner": {"login": "alacritty"}, "description": "GPU terminal", "stargazers_count": 55000, "topics": ["linux", "cli"]},
+                {"name": "awesome-linux", "owner": {"login": "curated"}, "description": "List", "stargazers_count": 20000, "topics": ["awesome-list", "linux"]}
+            ]
+        }"#;
+        Mock::given(method("GET"))
+            .and(path("/search/repositories"))
+            .and(query_param("page", "1"))
+            .and(query_param("per_page", "2"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(page1_body))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+
+        let p1 = client
+            .search_repositories_page("topic:linux", "stars", 1, 2, true)
+            .await
+            .unwrap();
+        assert_eq!(p1.raw_count, 2);
+        assert_eq!(p1.items.len(), 1);
+        assert_eq!(p1.items[0].full_name(), "alacritty/alacritty");
+        assert_eq!(p1.items[0].best_format, "CLI");
+        assert_eq!(p1.min_stars, Some(20000));
+        assert!(p1.has_next_page);
+
+        // Second identical call must hit SQLite search_cache (mock was up_to_n_times(1))
+        let p1_cached = client
+            .search_repositories_page("topic:linux", "stars", 1, 2, true)
+            .await
+            .unwrap();
+        assert_eq!(p1_cached.items.len(), 1);
+
+        // Page 2 (last page)
+        let page2_body = r#"{
+            "total_count": 3,
+            "items": [
+                {"name": "ghostty", "owner": {"login": "ghostty-org"}, "description": "Fast terminal", "stargazers_count": 15000, "topics": ["linux", "appimage"]}
+            ]
+        }"#;
+        Mock::given(method("GET"))
+            .and(path("/search/repositories"))
+            .and(query_param("page", "2"))
+            .and(query_param("per_page", "2"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(page2_body))
+            .mount(&server)
+            .await;
+
+        let p2 = client
+            .search_repositories_page("topic:linux", "stars", 2, 2, true)
+            .await
+            .unwrap();
+        assert_eq!(p2.items.len(), 1);
+        assert_eq!(p2.items[0].best_format, "AppImage");
+        assert!(!p2.has_next_page);
+
+        // HTTP 422 past 1000-result cap stops cleanly
+        Mock::given(method("GET"))
+            .and(path("/search/repositories"))
+            .and(query_param("page", "35"))
+            .respond_with(ResponseTemplate::new(422))
+            .mount(&server)
+            .await;
+        let p35 = client
+            .search_repositories_page("topic:linux", "stars", 35, 30, true)
+            .await
+            .unwrap();
+        assert!(p35.items.is_empty());
+        assert!(!p35.has_next_page);
+    }
+
+    #[tokio::test]
+    async fn starred_pagination_respects_link_header() {
+        use wiremock::matchers::query_param;
+
+        let server = MockServer::start().await;
+        let dir = TempDir::new().unwrap();
+        let db = StoreDb::open(&dir.path().join("gh_star.db")).unwrap();
+        let client = GitHubClient::with_bases(
+            db,
+            Some("test-token".into()),
+            &server.uri(),
+            &server.uri(),
+        )
+        .unwrap();
+
+        Mock::given(method("GET"))
+            .and(path("/user/starred"))
+            .and(query_param("page", "1"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header(
+                        "Link",
+                        "<https://api.github.com/user/starred?page=2>; rel=\"next\"",
+                    )
+                    .set_body_string(
+                        r#"[{"name": "ripgrep", "owner": {"login": "BurntSushi"}, "stargazers_count": 50000}]"#,
+                    ),
+            )
+            .mount(&server)
+            .await;
+
+        let p1 = client.fetch_user_starred_page(1, 30).await.unwrap();
+        assert_eq!(p1.items.len(), 1);
+        assert!(p1.has_next_page);
+
+        Mock::given(method("GET"))
+            .and(path("/user/starred"))
+            .and(query_param("page", "2"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header(
+                        "Link",
+                        "<https://api.github.com/user/starred?page=1>; rel=\"prev\"",
+                    )
+                    .set_body_string(
+                        r#"[{"name": "fd", "owner": {"login": "sharkdp"}, "stargazers_count": 30000}]"#,
+                    ),
+            )
+            .mount(&server)
+            .await;
+
+        let p2 = client.fetch_user_starred_page(2, 30).await.unwrap();
+        assert_eq!(p2.items.len(), 1);
+        assert!(!p2.has_next_page);
     }
 }
