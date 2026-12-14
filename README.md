@@ -67,6 +67,18 @@ Render headless UI screenshots without launching a window:
 cargo run -- --screenshot out.png --view detail   # grid | list | detail | settings
 ```
 
+## Roadmap
+
+- [ ] **Multi-Source App Providers (`v0.2`)**: pluggable `SourceProvider` architecture to browse and install releases beyond GitHub:
+  - **Codeberg / Forgejo / Gitea** (including custom self-hosted instances)
+  - **GitLab** (`gitlab.com` and self-hosted GitLab instances)
+  - **Flathub** (AppStream catalog + native `flatpak --user` install/update)
+  - **AUR** (Arch User Repository search & build helper)
+  - **F-Droid / IzzyOnDroid** (for Android APK downloads)
+- [ ] **Cross-Platform Desktop Builds**: Windows and macOS native builds (abstracting Unix-specific installer helpers).
+- [ ] **Modular Architecture**: split `main.rs` into dedicated `app/`, `catalog/`, `sources/`, and `ui/` modules.
+- [ ] **Binary Size Optimization**: trim optional `comrak` syntax-highlighting grammars (`default-features = false`) for an even smaller binary.
+
 ## Inspiration & Credits
 
 GitShelf was inspired by **[GitHub Store](https://github.com/rainxchzed/Github-Store)** and **[Komi-Store](https://github.com/komi-store/komi-store)** as the conceptual foundation for turning GitHub Releases into a clean, discoverable app storefront with smart platform-aware asset selection. GitShelf builds on those ideas as a lightweight, native **Rust + Slint** desktop client for Linux.
