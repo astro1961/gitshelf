@@ -22,6 +22,8 @@ Use the **Источник** buttons above the catalog to switch between GitHub,
 
 Open **Codeberg / Gitea** and press Enter to search public repositories. Enter an exact project such as `forgejo/forgejo` or its full HTTPS URL to bypass repository search when Codeberg limits requests. Open the result to view README content and release attachments.
 
+When search returns HTTP 429, GitShelf respects Retry-After or pauses search for five minutes if the header is missing. Results are cached for 15 minutes. During a pause, GitShelf can show saved results up to seven days old or a small built-in Codeberg selection. Direct project lookups remain available.
+
 Codeberg is the default server. To configure your own Forgejo or Gitea instance manually, set the top-level key below in `~/.config/gitshelf/config.toml` before any table headers and restart GitShelf. Use a lowercase HTTPS hostname with an optional port. The API must be served at `/api/v1`. Remove the key to return to Codeberg.
 
 ```toml

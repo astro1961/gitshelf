@@ -46,6 +46,7 @@ export component MainWindow inherits Window {
     in-out property <[UiAppGridRow]> catalog-grid-rows;
     in-out property <bool> catalog-loading-more: false;
     in-out property <bool> catalog-has-more: true;
+    in-out property <string> catalog-notice: "";
     in-out property <string> catalog-load-error: "";
     in-out property <int> catalog-scroll-reset: 0;
     in-out property <string> selected-full-name: "";
@@ -344,6 +345,18 @@ export component MainWindow inherits Window {
                                 px-height: 28px;
                                 y: (parent.height - self.height) / 2;
                                 clicked => { root.select-nav("settings"); }
+                            }
+                        }
+
+                        if root.active-nav == "forge" && !root.detail-open && root.catalog-notice != "" : HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            padding-bottom: 8px;
+                            Text {
+                                text: root.catalog-notice;
+                                font-size: 11px;
+                                color: Palette.yellow;
+                                wrap: word-wrap;
                             }
                         }
 

@@ -751,7 +751,7 @@ export component CatalogGridPane inherits Rectangle {
     in property <[UiAppGridRow]> grid-rows;
     in property <int> item-count: 0;
     in property <string> selected-full-name: "";
-    in property <string> empty-message: "Ничего не найдено. Нажмите Enter для поиска на GitHub.";
+    in property <string> empty-message: "Ничего не найдено. Нажмите Enter для поиска.";
     in property <bool> loading-more: false;
     in property <bool> has-more: true;
     in property <string> load-error: "";
@@ -768,7 +768,7 @@ export component CatalogGridPane inherits Rectangle {
         padding: 24px;
 
         Text {
-            text: root.loading-more ? "⟳ Загрузка приложений из GitHub…" : root.empty-message;
+            text: root.loading-more ? "⟳ Загрузка приложений…" : root.load-error != "" ? "Не удалось загрузить каталог." : root.empty-message;
             font-family: Palette.font-family;
             font-size: 12.5px;
             color: root.loading-more ? Palette.accent : Palette.dark-fg;
@@ -882,7 +882,7 @@ export component CatalogGridPane inherits Rectangle {
 export component CatalogListPane inherits Rectangle {
     in property <[UiAppItem]> items;
     in property <string> selected-full-name: "";
-    in property <string> empty-message: "Ничего не найдено. Нажмите Enter для поиска на GitHub.";
+    in property <string> empty-message: "Ничего не найдено. Нажмите Enter для поиска.";
     in property <bool> loading-more: false;
     in property <bool> has-more: true;
     in property <string> load-error: "";
@@ -900,7 +900,7 @@ export component CatalogListPane inherits Rectangle {
         padding: 24px;
 
         Text {
-            text: root.loading-more ? "⟳ Загрузка приложений из GitHub…" : root.empty-message;
+            text: root.loading-more ? "⟳ Загрузка приложений…" : root.load-error != "" ? "Не удалось загрузить каталог." : root.empty-message;
             font-family: Palette.font-family;
             font-size: 12.5px;
             color: root.loading-more ? Palette.accent : Palette.dark-fg;

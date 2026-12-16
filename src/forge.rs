@@ -10,6 +10,22 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::{Method, StatusCode};
 use serde::Deserialize;
+mod catalog;
+
+#[derive(Debug, thiserror::Error)]
+#[error("Поиск временно ограничен (HTTP 429)")]
+struct SearchLimited(i64);
+
+fn retry_at(value: Option<&str>, now: i64) -> i64 {
+    let Some(value) = value else { return now + 300 };
+    if let Ok(seconds) = value.trim().parse::<u32>() {
+        return now + i64::from(seconds.max(1));
+    }
+    chrono::DateTime::parse_from_rfc2822(value)
+        .map(|date| date.timestamp().max(now + 1))
+        .unwrap_or(now + 300)
+}
+
 const LIMIT: usize = 30;
 const CODEBERG: &str = "codeberg.org";
 
@@ -79,6 +95,19 @@ impl Forge {
         );
         Ok(format!("{user}/{repo}"))
     }
+    fn direct_path<'a>(&self, q: &'a str) -> Option<&'a str> {
+        let q = q.trim();
+        let path = q.strip_prefix(&format!("https://{}/", self.host)).unwrap_or(q)
+            .trim_end_matches('/').trim_end_matches(".git");
+        let (owner, repo) = path.split_once('/')?;
+        (slug(owner) && slug(repo)).then_some(path)
+    }
+
+    async fn repository(&self, path: &str) -> Result<Repo> {
+        Ok(crate::shared_http()?.get(format!("{}/repos/{path}", self.base))
+            .send().await?.error_for_status()?.json().await?)
+    }
+
     async fn star(&self, path: &str, change: Option<bool>) -> Result<bool> {
         let Some(token) = &self.token else {
             ensure!(
@@ -247,22 +276,9 @@ impl SourceProvider for Forge {
     ) -> Result<(PagedRepos, bool)> {
         let q = filter.query.trim();
         let client = crate::shared_http()?;
-        let direct = q
-            .strip_prefix(&format!("https://{}/", self.host))
-            .unwrap_or(q)
-            .trim_end_matches('/')
-            .trim_end_matches(".git");
-        let (repos, more) = if let Some((user, name)) = direct.split_once('/')
-            && slug(user)
-            && slug(name)
-        {
-            let repo = client
-                .get(format!("{}/repos/{user}/{name}", self.base))
-                .send()
-                .await?
-                .error_for_status()?
-                .json::<Repo>()
-                .await?;
+        let direct = self.direct_path(q);
+        let (repos, more) = if let Some(path) = direct {
+            let repo = self.repository(path).await?;
             (vec![repo], false)
         } else {
             let sort = if filter.sort_by == "updated" {
@@ -281,6 +297,10 @@ impl SourceProvider for Forge {
                 ])
                 .send()
                 .await?;
+            if resp.status() == StatusCode::TOO_MANY_REQUESTS {
+                let value = resp.headers().get(reqwest::header::RETRY_AFTER).and_then(|h| h.to_str().ok());
+                return Err(SearchLimited(retry_at(value, chrono::Utc::now().timestamp())).into());
+            }
             if !resp.status().is_success() {
                 bail!(
                     "{}: поиск недоступен ({}). Введите owner/repo",
@@ -305,7 +325,7 @@ impl SourceProvider for Forge {
         let mut items = Vec::new();
         for repo in repos {
             let app = repo.summary(&self.host)?;
-            if direct.contains('/')
+            if direct.is_some()
                 || ((filter.category == "all" || filter.category == app.category)
                     && (filter.platform == "all" || app.platforms.contains(&filter.platform)))
             {
@@ -325,13 +345,18 @@ impl SourceProvider for Forge {
     }
     async fn fetch_details(&self, app: &AppSummary) -> Result<Details> {
         let path = self.path(&app.owner, &app.repo)?;
+        let summary = if app.best_format == catalog::LOCAL_TAG {
+            self.repository(&path).await?.summary(&self.host)?
+        } else {
+            app.clone()
+        };
         let (releases, readme, starred) = tokio::join!(
             self.releases(&app.owner, &app.repo),
             self.readme(&path),
             self.star(&path, None)
         );
         Ok(Details {
-            app: app.clone(),
+            app: summary,
             releases: releases?,
             readme: readme.unwrap_or_default(),
             starred: starred.unwrap_or(false),

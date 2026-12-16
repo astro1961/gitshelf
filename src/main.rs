@@ -452,6 +452,7 @@ struct FeedState {
     live_search: bool,
     loading_more: bool,
     load_error: Option<String>,
+    notice: String,
     remote_apps: Vec<AppSummary>,
     seen_keys: HashSet<String>,
     scroll_reset_seq: i32,
@@ -465,6 +466,7 @@ impl Default for FeedState {
             live_search: false,
             loading_more: false,
             load_error: None,
+            notice: String::new(),
             remote_apps: Vec::new(),
             seen_keys: HashSet::new(),
             scroll_reset_seq: 0,
@@ -608,6 +610,7 @@ impl AppState {
         self.feed.live_search = live_search;
         self.feed.loading_more = false;
         self.feed.load_error = None;
+        self.feed.notice.clear();
         self.feed.remote_apps.clear();
         self.feed.seen_keys.clear();
         self.feed.scroll_reset_seq = self.feed.scroll_reset_seq.wrapping_add(1);
@@ -787,7 +790,7 @@ fn to_ui_app_item(
         initials: app.initials().into(),
         description: app.description.clone().into(),
         category: app.category.clone().into(),
-        stars_text: format_compact_count(app.stars).into(),
+        stars_text: if app.best_format == "Codeberg" { "—".into() } else { format_compact_count(app.stars).into() },
         downloads_text: if app.downloads > 0 {
             format_compact_count(app.downloads).into()
         } else {
@@ -917,6 +920,7 @@ struct FeedFlagsSnapshot {
     loading_more: bool,
     has_more: bool,
     load_error: String,
+    notice: String,
 }
 
 struct CatalogUiSnapshot {
@@ -960,6 +964,7 @@ fn snapshot_feed_flags(state: &AppState) -> FeedFlagsSnapshot {
         loading_more: state.feed.loading_more,
         has_more: state.feed.cursor.has_more,
         load_error: state.feed.load_error.clone().unwrap_or_default(),
+        notice: state.feed.notice.clone(),
     }
 }
 
@@ -1015,6 +1020,7 @@ fn apply_feed_flags_ui(win: &MainWindow, flags: &FeedFlagsSnapshot) {
     win.set_catalog_loading_more(flags.loading_more);
     win.set_catalog_has_more(flags.has_more);
     win.set_catalog_load_error(flags.load_error.clone().into());
+    win.set_catalog_notice(flags.notice.clone().into());
 }
 
 fn apply_catalog_snapshot_ui(
@@ -2206,6 +2212,7 @@ fn main() -> Result<()> {
                         )
                     };
 
+                    let mut notice = String::new();
                     let (res, supports_star_cursor) = if nav == "starred" {
                         (
                             gh_c.fetch_user_starred_page(page, SEARCH_PER_PAGE).await,
@@ -2218,7 +2225,10 @@ fn main() -> Result<()> {
                             Flathub.search(&filter, &cursor, live_search).await
                         } else if nav == "forge" {
                             match Forge::configured() {
-                                Ok(forge) => forge.search(&filter, &cursor, live_search).await,
+                                Ok(forge) => forge.catalog_page(&db, &filter, &cursor).await.map(|(page, info)| {
+                                    notice = info;
+                                    (page, false)
+                                }),
                                 Err(err) => Err(err),
                             }
                         } else {
@@ -2240,6 +2250,9 @@ fn main() -> Result<()> {
                                     return;
                                 }
 
+                                if !notice.is_empty() {
+                                    s.feed.notice = notice;
+                                }
                                 if nav == "new" && filter.query.is_empty()
                                     && let Err(err) = db.record_news(&paged.items, NewsBatch::ViewedPage)
                                 {
