@@ -79,6 +79,8 @@ This builds the release binary and installs:
 - `~/.local/share/applications/gitshelf.desktop`
 - `~/.local/share/icons/hicolor/scalable/apps/gitshelf.svg`
 
+For development, run `./scripts/install-local.sh --link` once. The launcher then uses the binary in this checkout after each successful `cargo build --release`. Close any running instance and reopen GitShelf from the menu. The installer backs up an existing regular binary before linking. Run the installer without `--link` to return to an independent copy before moving or cleaning the checkout.
+
 ### From GitHub Releases
 
 Download `gitshelf-linux-x86_64.tar.gz` from the [Releases](https://github.com/astro1961/gitshelf/releases) page, extract it, and copy `gitshelf` to `~/.local/bin/`.
