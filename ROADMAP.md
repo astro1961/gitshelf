@@ -16,7 +16,8 @@ This document tracks planned features, architectural improvements, and technical
 - **Codeberg / Forgejo / Gitea**
   - [x] Shared REST API client for public projects on Codeberg or a configured HTTPS Forgejo/Gitea server.
   - [x] Search, direct lookup, releases, assets, updates, per-project stars and README.
-  - [ ] Add a starred-project feed and an in-app server selector.
+  - [x] Switch sources above the catalog and configure a custom server in Settings.
+  - [ ] Add a starred-project feed.
 - **GitLab (`gitlab.com` + Self-Hosted)**
   - GitLab REST API v4 (`/api/v4/projects`, releases, Package Registry, raw README).
   - Flexible asset extraction from both release `assets.links` and release notes / Generic Package Registry.

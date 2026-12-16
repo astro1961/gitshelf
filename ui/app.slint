@@ -109,6 +109,8 @@ export component MainWindow inherits Window {
     in-out property <bool> set-tr-auto: false;
     in-out property <bool> set-tr-protect-code: true;
     in-out property <string> set-tr-test-result: "";
+    in-out property <string> forge-host: "";
+    callback apply-forge-host(string);
     in-out property <string> set-gh-token: "";
     in-out property <string> set-gh-client-id: "";
     in-out property <string> set-device-code: "";
@@ -276,6 +278,40 @@ export component MainWindow inherits Window {
                             }
                         }
 
+                        if !root.detail-open && root.active-nav != "settings" : HorizontalLayout {
+                            height: 44px;
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            spacing: 8px;
+                            alignment: start;
+                            Text {
+                                text: "ИСТОЧНИК";
+                                font-size: 10px;
+                                font-weight: 800;
+                                color: Palette.dark-fg;
+                                vertical-alignment: center;
+                            }
+                            for source in [
+                                { id: "discover", label: "GitHub" },
+                                { id: "forge", label: root.forge-host == "" ? "Codeberg" : "Forgejo / Gitea" },
+                                { id: "flathub", label: "Flathub" },
+                                { id: "aur", label: "AUR" },
+                            ] : PxButton {
+                                label: source.label;
+                                px-height: 28px;
+                                y: (parent.height - self.height) / 2;
+                                primary: root.active-nav == source.id || (source.id == "discover" &&
+                                    (root.active-nav == "new" || root.active-nav == "popular" || root.active-nav == "starred"));
+                                clicked => { root.select-nav(source.id); }
+                            }
+                            PxButton {
+                                label: "+ Свой сервер";
+                                px-height: 28px;
+                                y: (parent.height - self.height) / 2;
+                                clicked => { root.select-nav("settings"); }
+                            }
+                        }
+
                         // Workspace body: Settings OR Discovery (Grid/List) OR Master-Detail Split
                         if root.active-nav == "settings" : Rectangle {
                             vertical-stretch: 1;
@@ -293,6 +329,8 @@ export component MainWindow inherits Window {
                                 tr-protect-code <=> root.set-tr-protect-code;
                                 tr-test-result: root.set-tr-test-result;
 
+                                forge-host: root.forge-host;
+                                apply-forge-host(host) => { root.apply-forge-host(host); }
                                 gh-token <=> root.set-gh-token;
                                 gh-client-id <=> root.set-gh-client-id;
                                 gh-authenticated: root.authenticated;

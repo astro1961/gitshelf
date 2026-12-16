@@ -18,9 +18,11 @@ Run `cargo test --lib live_aur -- --ignored --nocapture` to check the public API
 
 ## Codeberg, Forgejo and Gitea
 
+Use the **Источник** buttons above the catalog to switch between GitHub, Codeberg, Flathub and AUR even with the sidebar collapsed. Choose **+ Свой сервер** to enter a Forgejo or Gitea hostname and click **Открыть**. Clear the field to return to Codeberg.
+
 Open **Codeberg / Gitea** and press Enter to search public repositories. Enter an exact project such as `forgejo/forgejo` or its full HTTPS URL to bypass repository search when Codeberg limits requests. Open the result to view README content and release attachments.
 
-Codeberg is the default server. To use your own Forgejo or Gitea instance, set the top-level key below in `~/.config/gitshelf/config.toml` before any table headers and restart GitShelf. Use a lowercase HTTPS hostname with an optional port. The API must be served at `/api/v1`. Remove the key to return to Codeberg.
+Codeberg is the default server. To configure your own Forgejo or Gitea instance manually, set the top-level key below in `~/.config/gitshelf/config.toml` before any table headers and restart GitShelf. Use a lowercase HTTPS hostname with an optional port. The API must be served at `/api/v1`. Remove the key to return to Codeberg.
 
 ```toml
 forge_host = "git.example.org"

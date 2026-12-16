@@ -63,6 +63,8 @@ export component SettingsView inherits Rectangle {
     in property <string> tr-test-result: "";
 
     // GitHub auth & cache
+    in property <string> forge-host;
+    callback apply-forge-host(string);
     in-out property <string> gh-token: "";
     in-out property <string> gh-client-id: "";
     in property <bool> gh-authenticated: false;
@@ -294,6 +296,42 @@ export component SettingsView inherits Rectangle {
             VerticalLayout {
                 horizontal-stretch: 0.85;
                 spacing: 14px;
+
+                Rectangle {
+                    background: Palette.dark-bg;
+                    border-width: 2px;
+                    border-color: Palette.muted;
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 8px;
+                        Text {
+                            text: "ИСТОЧНИКИ  /  FORGEJO И GITEA";
+                            font-size: 12px;
+                            font-weight: 800;
+                            color: Palette.bright-fg;
+                        }
+                        Text {
+                            text: "Укажите HTTPS-сервер или оставьте поле пустым для Codeberg.";
+                            font-size: 11px;
+                            color: Palette.fg;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            host-input := PxInput {
+                                horizontal-stretch: 1;
+                                text: root.forge-host;
+                                placeholder: "codeberg.org";
+                                accepted(host) => { root.apply-forge-host(host); }
+                            }
+                            PxButton {
+                                label: "Открыть";
+                                primary: true;
+                                clicked => { root.apply-forge-host(host-input.text); }
+                            }
+                        }
+                    }
+                }
 
                 Rectangle {
                     background: Palette.dark-bg;

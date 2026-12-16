@@ -1353,6 +1353,7 @@ fn sync_settings_to_ui(win: &MainWindow, cfg: &AppConfig, db: &StoreDb) {
     win.set_set_tr_protect_code(cfg.translation.protect_code_blocks);
 
     win.set_set_gh_token(cfg.github_token.clone().into());
+    win.set_forge_host(cfg.forge_host.clone().into());
     win.set_set_gh_client_id(cfg.github_client_id.clone().into());
     win.set_set_cache_size(format_bytes(db.cache_size_bytes()).into());
 
@@ -2433,6 +2434,12 @@ fn main() -> Result<()> {
                 }
                 let (snap, should_fetch) = {
                     let mut s = st.lock().unwrap();
+                    if matches!(nav_str.as_str(), "aur" | "flathub")
+                        && !matches!(s.filter.platform.as_str(), "all" | "linux")
+                    {
+                        s.filter.platform = "linux".into();
+                        w.set_selected_platform("linux".into());
+                    }
                     s.filter.nav_section = nav_str.clone();
                     if nav_str == "starred" {
                         s.reset_starred_feed();
@@ -3419,6 +3426,28 @@ fn main() -> Result<()> {
     }
 
     // --- Settings Callbacks ---
+    {
+        let state = state.clone();
+        let weak = win.as_weak();
+        win.on_apply_forge_host(move |input| {
+            let Some(w) = weak.upgrade() else { return };
+            let result = Forge::normalize_host(&input).and_then(|host| {
+                let mut s = state.lock().unwrap();
+                let mut cfg = s.config.clone();
+                cfg.forge_host = host.clone();
+                cfg.save()?;
+                s.config = cfg;
+                Ok(host)
+            });
+            match result {
+                Ok(host) => {
+                    w.set_forge_host(host.into());
+                    w.invoke_select_nav("forge".into());
+                }
+                Err(err) => w.set_toast_message(format!("Ошибка сервера: {err}").into()),
+            }
+        });
+    }
     {
         let st = state.clone();
         let db_c = db.clone();

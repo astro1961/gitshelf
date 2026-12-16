@@ -24,6 +24,16 @@ fn slug(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 impl Forge {
+    pub fn normalize_host(input: &str) -> Result<String> {
+        let input = input.trim().trim_end_matches('/');
+        if input.is_empty() {
+            return Ok(String::new());
+        }
+        let host = input.strip_prefix("https://").unwrap_or(input).to_ascii_lowercase();
+        Self::new(&host, &AppConfig::default())?;
+        Ok(if host == CODEBERG { String::new() } else { host })
+    }
+
     pub fn configured() -> Result<Self> {
         let cfg = AppConfig::load();
         let host = if cfg.forge_host.is_empty() {
@@ -339,6 +349,10 @@ mod tests {
     };
     #[test]
     fn server_and_token_scope() {
+        assert_eq!(Forge::normalize_host(" https://Git.Example.org:8443/ ").unwrap(), "git.example.org:8443");
+        assert_eq!(Forge::normalize_host("codeberg.org").unwrap(), "");
+        assert!(Forge::normalize_host("http://example.org").is_err());
+        assert!(Forge::normalize_host("git.example.org/path").is_err());
         let mut cfg = AppConfig::default();
         cfg.forge_tokens
             .insert("git.example.org".into(), "test".into());
