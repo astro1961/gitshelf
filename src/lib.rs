@@ -1,4 +1,5 @@
 pub mod asset_ranker;
+pub mod aur;
 pub mod catalog;
 pub mod config;
 pub mod db;

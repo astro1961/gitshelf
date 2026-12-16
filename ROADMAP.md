@@ -21,8 +21,9 @@ This document tracks planned features, architectural improvements, and technical
   - GitLab REST API v4 (`/api/v4/projects`, releases, Package Registry, raw README).
   - Flexible asset extraction from both release `assets.links` and release notes / Generic Package Registry.
 - **AUR (`aur.archlinux.org/rpc/v5`)**
-  - Fast RPC search & package metadata for Arch / Omarchy users.
-  - Safe handoff to installed AUR helpers (`paru` / `yay`) or `makepkg` workflow without risking broken system state.
+  - [x] RPC search, package metadata and local version comparison for Arch / Omarchy users.
+  - [x] Interactive terminal handoff to `paru` or `yay` for installs and updates.
+  - [ ] Verify a complete interactive package transaction on a test system.
 - **F-Droid & IzzyOnDroid**
   - Local SQLite-cached `index-v2.json` for fast, offline-capable verified Android APK browsing and downloads.
 - **Curated AppImage Catalogs (Optional)**

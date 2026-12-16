@@ -7,6 +7,9 @@ export component DetailView inherits Rectangle {
     in property <string> full-name;
     in property <string> name;
     in property <string> owner;
+    property <bool> aur: root.owner == "aur.archlinux.org";
+    in property <bool> aur-enabled: false;
+    callback refresh-aur();
     in property <bool> forge: false;
     in property <string> initials;
     in property <int> accent-index: 0;
@@ -125,7 +128,7 @@ export component DetailView inherits Rectangle {
                             Rectangle { horizontal-stretch: 1; }
 
                             // Interactive GitHub Star Button
-                            if root.owner != "flathub.org": PxChip {
+                            if !root.aur && root.owner != "flathub.org": PxChip {
                                 label: root.star-busy
                                     ? "★ …"
                                     : (root.starred ? ("★ STARRED · " + root.stars-text) : ("☆ STAR · " + root.stars-text));
@@ -137,7 +140,7 @@ export component DetailView inherits Rectangle {
                             }
 
                             PxChip {
-                                label: root.owner == "flathub.org" ? "↗ FLATHUB" : root.forge ? "↗ ПРОЕКТ" : "↗ GITHUB";
+                                label: root.aur ? "↗ AUR" : root.owner == "flathub.org" ? "↗ FLATHUB" : root.forge ? "↗ ПРОЕКТ" : "↗ GITHUB";
                                 clickable: true;
                                 y: (parent.height - self.height) / 2;
                                 clicked => { root.open-github(); }
@@ -145,7 +148,7 @@ export component DetailView inherits Rectangle {
                         }
 
                         Text {
-                            text: "@" + root.owner + " · " + root.license + (root.pushed-text != "" ? (" · PUSH: " + root.pushed-text) : "");
+                            text: (root.aur ? "AUR" : "@" + root.owner) + " · " + root.license + (root.pushed-text != "" ? ((root.aur ? " · Обновлено: " : " · PUSH: ") + root.pushed-text) : "");
                             font-family: Palette.font-family;
                             font-size: 11px;
                             color: Palette.dark-fg;
@@ -182,8 +185,40 @@ export component DetailView inherits Rectangle {
                 }
             }
 
+            if root.aur: VerticalLayout {
+                spacing: 10px;
+                Text {
+                    text: root.install-target-text;
+                    font-family: Palette.font-family;
+                    font-size: 13px;
+                    color: Palette.green;
+                    overflow: elide;
+                }
+                Text {
+                    text: "Пакеты AUR создаёт сообщество. Проверьте PKGBUILD и подтвердите сборку в терминале.";
+                    font-family: Palette.font-family;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                    color: Palette.yellow;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    PxButton {
+                        primary: true;
+                        enabled: root.aur-enabled;
+                        label: root.install-btn-label;
+                        clicked => { root.install-clicked(); }
+                    }
+                    PxButton {
+                        label: "Проверить версию";
+                        enabled: !root.readme-loading;
+                        clicked => { root.refresh-aur(); }
+                    }
+                }
+            }
+
             // 2. Channel + Asset + Version + Primary CTA
-            VerticalLayout {
+            if !root.aur: VerticalLayout {
                 spacing: 8px;
 
                 HorizontalLayout {
@@ -376,7 +411,7 @@ export component DetailView inherits Rectangle {
                 color: Palette.green;
                 overflow: elide;
             }
-            if root.owner != "flathub.org": HorizontalLayout {
+            if !root.aur && root.owner != "flathub.org": HorizontalLayout {
                 spacing: 10px;
                 alignment: stretch;
 
@@ -415,8 +450,15 @@ export component DetailView inherits Rectangle {
                         alignment: space-between;
                         spacing: 10px;
 
+                        if root.aur: Text {
+                            text: "СВЕДЕНИЯ О ПАКЕТЕ";
+                            color: Palette.bright-fg;
+                            font-family: Palette.font-family;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
                         // README Tabs
-                        Rectangle {
+                        if !root.aur: Rectangle {
                             height: 30px;
                             background: Palette.darker-bg;
                             border-width: 2px;
@@ -468,6 +510,7 @@ export component DetailView inherits Rectangle {
                     Rectangle { height: 2px; background: Palette.lighter-bg; }
 
                     ReadmeBlockList {
+                        vertical-stretch: root.aur ? 0 : 1;
                         blocks: root.readme-blocks;
                         loading: root.readme-loading;
                         hidden-blocks-count: root.readme-hidden-count;
@@ -476,6 +519,7 @@ export component DetailView inherits Rectangle {
                         open-image(img, cap) => { root.open-image(img, cap); }
                         expand-all-readme => { root.expand-all-readme(); }
                     }
+                    if root.aur : Rectangle { vertical-stretch: 1; min-height: 40px; }
                 }
             }
         }

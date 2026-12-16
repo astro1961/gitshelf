@@ -1,10 +1,20 @@
 # GitShelf
 
-A fast, native **GitHub, Codeberg and Flathub app store** for **Linux**, built with **Rust + Slint**.
+A fast, native **GitHub, Codeberg, Flathub and AUR app store** for **Linux**, built with **Rust + Slint**.
 
 Browse GitHub releases with infinite scroll, inspect rich native-rendered READMEs with inline images and Lightbox preview, pick the right release asset for your system (or download binaries for Windows, macOS, and Android), translate READMEs on the fly, and install/update/uninstall Linux apps cleanly in one click — with built-in Catppuccin Mocha styling and optional live Omarchy theme sync.
 
 ![GitShelf Discovery Grid](docs/screenshots/grid.png)
+
+## Arch User Repository
+
+Select **AUR** with Linux or all platforms enabled. An empty search shows a small selection of packages. Enter a name or description and press Enter to search the AUR. Exact names come first. GitShelf caches the last result for five minutes and pages through it locally.
+
+The package view shows versions, votes, licenses, dependencies and maintainer information. GitShelf checks the installed version with `pacman -Q` and compares it with `vercmp`. Use **Проверить версию** to refresh the package after a transaction.
+
+Installation and updates open `paru` or `yay` in a terminal with `-S --aur --needed`. GitShelf prefers `paru` and looks for `xdg-terminal-exec`, Alacritty or Kitty. Review the community-maintained PKGBUILD and any install scripts before confirming. The system package manager owns these packages. They are excluded from GitShelf’s managed installation list.
+
+Run `cargo test --lib live_aur -- --ignored --nocapture` to check the public API and local version lookup without installing packages.
 
 ## Codeberg, Forgejo and Gitea
 
@@ -91,14 +101,14 @@ cargo test
 Render headless UI screenshots without launching a window:
 
 ```bash
-cargo run --features screenshots -- --screenshot out.png --view detail   # grid | list | detail | settings
+cargo run --features screenshots -- --screenshot out.png --view detail   # grid | list | detail | aur | settings
 ```
 
 ## Roadmap
 
 See the full technical roadmap in [ROADMAP.md](ROADMAP.md). Key upcoming milestones:
 
-- [ ] **Multi-Source App Providers (`v0.2`)**: pluggable `SourceProvider` architecture for **GitLab**, **AUR**, and **F-Droid / IzzyOnDroid**.
+- [ ] **Multi-Source App Providers (`v0.2`)**: pluggable `SourceProvider` architecture for **GitLab** and **F-Droid / IzzyOnDroid**.
 - [ ] **Modular Architecture & Expanded Tests (`v0.2`)**: split `main.rs` into dedicated `app/`, `catalog/`, `sources/`, `installer/`, and `ui/` modules.
 - [ ] **Cross-Platform Desktop & Packaging (`v0.3`)**: native Windows & macOS builds, AUR `PKGBUILD`, and `.AppImage` releases.
 - [x] Removed unused `comrak` features, made screenshots optional and shared HTTP connections across GitHub, images and translation.

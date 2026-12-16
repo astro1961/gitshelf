@@ -1,3 +1,4 @@
+use gitshelf::aur::{self, AUR, Aur};
 use gitshelf::forge::Forge;
 use gitshelf::sources::{FLATHUB, Flathub, SourceProvider};
 use anyhow::Result;
@@ -610,7 +611,7 @@ impl AppState {
 
         match self.filter.nav_section.as_str() {
             "forge" => self.feed.cursor.reset(true),
-            "flathub" => self.feed.cursor.reset(matches!(self.filter.platform.as_str(), "all" | "linux")),
+            "aur" | "flathub" => self.feed.cursor.reset(matches!(self.filter.platform.as_str(), "all" | "linux")),
             "installed" | "settings" => {
                 self.feed.cursor.reset(false);
             }
@@ -640,7 +641,7 @@ impl AppState {
 
     fn visible_apps(&self) -> Vec<AppSummary> {
         match self.filter.nav_section.as_str() {
-            "forge" | "flathub" => self.feed.remote_apps.clone(),
+            "aur" | "forge" | "flathub" => self.feed.remote_apps.clone(),
             "starred" => filter_catalog(&self.starred_apps, &self.filter),
             "installed" => {
                 let mut list: Vec<AppSummary> = self
@@ -969,6 +970,7 @@ fn snapshot_catalog_ui(state: &AppState, icons: Option<&IconLoader>) -> CatalogU
         .count() as i32;
     let page_title = match state.filter.nav_section.as_str() {
         "forge" => if state.config.forge_host.is_empty() { "CODEBERG" } else { "FORGEJO / GITEA" },
+        "aur" => "AUR",
         "flathub" => "FLATHUB",
         "new" => "НОВЫЕ РЕЛИЗЫ",
         "popular" => "ПОПУЛЯРНОЕ",
@@ -1535,6 +1537,37 @@ fn run_headless_screenshot(out_path: &str, view: &str) -> Result<()> {
             main_win.set_view_mode("list".into());
             main_win.set_status_text("LIST VIEW".into());
         }
+        "aur" => {
+            let rows = [("paru", "2.1.0-1"), ("yay", "13.1.0-1")].into_iter()
+                .map(|(name, version)| UiAppItem {
+                    full_name: format!("{AUR}/{name}").into(),
+                    owner: AUR.into(),
+                    name: name.into(),
+                    version: version.into(),
+                    initials: name[..2].to_uppercase().into(),
+                    format_tag: "AUR".into(),
+                    stars_text: "—".into(),
+                    ..Default::default()
+                }).collect::<Vec<_>>();
+            main_win.set_catalog_items(ModelRc::from(Rc::new(VecModel::from(rows))));
+            main_win.set_active_nav("aur".into());
+            main_win.set_page_title("AUR".into());
+            main_win.set_sidebar_collapsed(true);
+            main_win.set_detail_open(true);
+            main_win.set_selected_full_name(format!("{AUR}/paru").into());
+            main_win.set_detail_name("paru".into());
+            main_win.set_detail_owner(AUR.into());
+            main_win.set_detail_initials("PA".into());
+            main_win.set_detail_description("Feature packed AUR helper".into());
+            main_win.set_detail_license("GPL-3.0-or-later".into());
+            main_win.set_detail_asset_badge("AUR".into());
+            main_win.set_detail_install_target("AUR  2.1.0-1    ·    Не установлен".into());
+            main_win.set_detail_install_label("УСТАНОВИТЬ · yay".into());
+            main_win.set_aur_enabled(true);
+            let doc = parse_readme("## Пакет AUR\n\n- База пакета: `paru`\n- Лицензия: GPL-3.0-or-later\n\n## Зависимости\n\n`pacman`, `git`", &RepoContext::new(AUR, "paru", ""));
+            let (model, _) = to_ui_readme_blocks(&doc.overview_blocks, theme.is_light, None);
+            main_win.set_detail_readme_blocks(model);
+        }
         "detail" => {
             main_win.set_sidebar_collapsed(true);
             main_win.set_detail_open(true);
@@ -1655,7 +1688,7 @@ fn main() -> Result<()> {
         )
         .init();
 
-    // Check CLI headless screenshot mode: `gitshelf --screenshot out.png [--view grid|list|detail|settings]`
+    // Check CLI headless screenshot mode: `gitshelf --screenshot out.png [--view grid|list|detail|aur|settings]`
     let args: Vec<String> = std::env::args().collect();
     #[cfg(not(feature = "screenshots"))]
     if args.iter().any(|a| a == "--screenshot") {
@@ -1861,6 +1894,7 @@ fn main() -> Result<()> {
                 w.set_selected_full_name(app.full_name().into());
                 w.set_detail_name(app.name.clone().into());
                 w.set_detail_owner(app.owner.clone().into());
+                w.set_aur_enabled(false);
                 w.set_detail_forge(app.owner.contains('/'));
                 w.set_detail_initials(app.initials().into());
                 w.set_detail_icon(cached_icon.unwrap_or_default());
@@ -1925,7 +1959,9 @@ fn main() -> Result<()> {
             let target_full = app.full_name();
 
             rt.spawn(async move {
-                let result = if owner == FLATHUB {
+                let result = if owner == AUR {
+                    Aur::default().fetch_details(&app).await
+                } else if owner == FLATHUB {
                     Flathub.fetch_details(&app).await
                 } else if owner.contains('/') {
                     match Forge::for_owner(&owner) {
@@ -1944,6 +1980,11 @@ fn main() -> Result<()> {
                             {
                                 w.set_detail_readme_loading(false);
                                 w.set_status_text("ERROR".into());
+                                if owner == AUR {
+                                    w.set_detail_asset_badge("AUR".into());
+                                    w.set_detail_install_label("НЕТ ДАННЫХ".into());
+                                    w.set_detail_install_target("Не удалось загрузить сведения о пакете".into());
+                                }
                                 w.set_toast_message(format!("{owner}: {err}").into());
                             }
                         });
@@ -1951,6 +1992,11 @@ fn main() -> Result<()> {
                     }
                 };
                 let (rem, lim) = gh_c.rate_limit();
+                let aur_status = if owner == AUR {
+                    Some(aur::status(&details.app).await)
+                } else {
+                    None
+                };
                 let parsed_doc = parse_readme(&details.readme, &RepoContext::new(&owner, &repo, &details.app.default_branch));
                 let releases = details.releases;
                 let starred = details.starred;
@@ -1988,7 +2034,14 @@ fn main() -> Result<()> {
                             }
                             w.set_detail_starred(starred);
                             w.set_rate_limit_text(format!("GH API {rem}/{lim}").into());
-                            refresh_releases_ui(&w, &mut st, &imgs1);
+                            if let Some(status) = aur_status {
+                                w.set_detail_asset_badge("AUR".into());
+                                w.set_detail_install_target(status.versions.into());
+                                w.set_detail_install_label(status.action.into());
+                                w.set_aur_enabled(status.enabled);
+                            } else {
+                                refresh_releases_ui(&w, &mut st, &imgs1);
+                            }
                             let active_blocks = st.active_raw_blocks().to_vec();
                             let cur_light = st.is_light_theme;
                             let expanded = st.readme_expanded_all;
@@ -2036,6 +2089,7 @@ fn main() -> Result<()> {
 
     // Helper: load next page for infinite scroll (Discovery / New / Popular / Search / Starred)
     let load_next_page = {
+        let aur = Aur::default();
         let rt = rt.clone();
         let gh = gh.clone();
         let icons = icon_loader.clone();
@@ -2060,6 +2114,7 @@ fn main() -> Result<()> {
             }
 
             let gh_c = gh.clone();
+            let aur = aur.clone();
             let ic_c = icons.clone();
             let rt_c = rt.clone();
             let st_c = state.clone();
@@ -2088,7 +2143,9 @@ fn main() -> Result<()> {
                             false,
                         )
                     } else {
-                        let result = if nav == "flathub" {
+                        let result = if nav == "aur" {
+                            aur.search(&filter, &cursor, live_search).await
+                        } else if nav == "flathub" {
                             Flathub.search(&filter, &cursor, live_search).await
                         } else if nav == "forge" {
                             match Forge::configured() {
@@ -2142,7 +2199,7 @@ fn main() -> Result<()> {
 
                                     let filter_snap = s.filter.clone();
                                     let is_live = s.feed.live_search;
-                                    if matches!(nav.as_str(), "flathub" | "forge") {
+                                    if matches!(nav.as_str(), "aur" | "flathub" | "forge") {
                                         s.feed.cursor.has_more = has_next;
                                         s.feed.cursor.next_page += 1;
                                     } else {
@@ -2503,7 +2560,7 @@ fn main() -> Result<()> {
                         snapshot_catalog_ui(&s, Some(&ic_in))
                     };
                     apply_catalog_snapshot_ui(&w, snap, Some((&ic_in, &rt_in)));
-                    if w.get_active_nav() == "flathub" {
+                    if w.get_active_nav() == "flathub" || (w.get_active_nav() == "aur" && w.get_search_query().trim().is_empty()) {
                         w.invoke_load_more();
                     }
                 });
@@ -2548,7 +2605,7 @@ fn main() -> Result<()> {
                 return;
             }
 
-            if !matches!(st.lock().unwrap().filter.nav_section.as_str(), "flathub" | "forge")
+            if !matches!(st.lock().unwrap().filter.nav_section.as_str(), "aur" | "flathub" | "forge")
                 && let Some((owner, repo)) = GitHubClient::parse_repo_input(&query) {
                 let feed_gen = {
                     let mut s = st.lock().unwrap();
@@ -2681,7 +2738,7 @@ fn main() -> Result<()> {
                 let Some(ref app) = s.current_app else {
                     return;
                 };
-                if app.owner == FLATHUB { return; }
+                if matches!(app.owner.as_str(), FLATHUB | AUR) { return; }
                 let cur_starred = w_weak
                     .upgrade()
                     .map(|w| w.get_detail_starred())
@@ -2743,7 +2800,9 @@ fn main() -> Result<()> {
         let st = state.clone();
         win.on_open_github(move || {
             if let Some(ref app) = st.lock().unwrap().current_app {
-                if app.owner == FLATHUB {
+                if app.owner == AUR {
+                    open_external_url(&format!("https://aur.archlinux.org/packages/{}", app.repo));
+                } else if app.owner == FLATHUB {
                     open_external_url(&format!("https://flathub.org/apps/{}", app.repo));
                 } else if app.owner.contains('/') {
                     open_external_url(&format!("https://{}/{}", app.owner, app.repo));
@@ -2815,6 +2874,21 @@ fn main() -> Result<()> {
         let w_weak = win.as_weak();
 
         win.on_install_clicked(move || {
+            let package = st.lock().unwrap().current_app.as_ref()
+                .filter(|app| app.owner == AUR).map(|app| app.repo.clone());
+            if let Some(name) = package {
+                if let Some(w) = w_weak.upgrade() && w.get_aur_enabled() {
+                    match aur::handoff(&name) {
+                        Ok(()) => {
+                            w.set_aur_enabled(false);
+                            w.set_detail_install_label("В ТЕРМИНАЛЕ".into());
+                            w.set_toast_message("После завершения нажмите «Проверить версию»".into());
+                        }
+                        Err(err) => w.set_toast_message(err.to_string().into()),
+                    }
+                }
+                return;
+            }
             let (app, version, ranked, cfg, op_id, cancel) = {
                 let mut s = st.lock().unwrap();
                 let Some(app) = s.current_app.clone() else {

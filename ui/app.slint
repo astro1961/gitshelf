@@ -54,6 +54,7 @@ export component MainWindow inherits Window {
     // Detail pane properties
     in-out property <string> detail-name: "";
     in-out property <string> detail-owner: "";
+    in-out property <bool> aur-enabled: false;
     in-out property <bool> detail-forge: false;
     in-out property <string> detail-initials: "AP";
     in-out property <int> detail-accent-index: 0;
@@ -233,6 +234,7 @@ export component MainWindow inherits Window {
                         spacing: 0px;
 
                         if root.active-nav != "settings" : TopBar {
+                            aur: root.active-nav == "aur";
                             page-title: root.detail-open ? (root.page-title + " :: " + root.detail-name) : root.page-title;
                             search-query <=> root.search-query;
                             platform-chip: root.selected-platform == "all"
@@ -370,6 +372,8 @@ export component MainWindow inherits Window {
                                 name: root.detail-name;
                                 owner: root.detail-owner;
                                 forge: root.detail-forge;
+                                aur-enabled: root.aur-enabled;
+                                refresh-aur => { root.app-selected(root.selected-full-name); }
                                 initials: root.detail-initials;
                                 accent-index: root.detail-accent-index;
                                 icon: root.detail-icon;
