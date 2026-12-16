@@ -1287,6 +1287,11 @@ fn update_selected_asset_cta(win: &MainWindow, state: &AppState) {
                 _ => format!("~/Downloads/{}", r.asset.name),
             }
         };
+        let target = if r.badge.contains("32-BIT") {
+            format!("{target} · Могут понадобиться 32-битные библиотеки")
+        } else {
+            target
+        };
         win.set_detail_install_target(target.into());
     } else {
         let has_other_os = state

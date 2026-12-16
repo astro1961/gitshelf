@@ -508,6 +508,12 @@ fn classify_asset(
     };
 
     let mut badge_parts: Vec<&str> = Vec::new();
+    if matches!((host_arch, match_architecture(&asset.name)),
+        (SystemArch::X86_64, ArchMatch::Known(SystemArch::X86))
+        | (SystemArch::Aarch64, ArchMatch::Known(SystemArch::Arm)))
+    {
+        badge_parts.push("32-BIT");
+    }
     if !os_display.is_empty() {
         badge_parts.push(os_display);
     }
@@ -807,5 +813,17 @@ mod tests {
         assert_eq!(linux.len(), 1);
         assert_eq!(linux[0].kind, AssetKind::ArchPackage);
         assert!(linux[0].compatible_linux);
+    }
+
+    #[test]
+    fn legacy_width_badge() {
+        for (arch, legacy) in [("x86_64", "i686"), ("aarch64", "armv7")] {
+            let host = HostEnv { distro: LinuxDistro::Arch, arch: arch.into() };
+            for suffix in [legacy, arch] {
+                let file = mk(1, &format!("tool-linux-{suffix}.AppImage"), 10000000);
+                let ranked = select_release_assets(&[file], &host, false, false);
+                assert_eq!(ranked[0].badge.contains("32-BIT"), suffix == legacy);
+            }
+        }
     }
 }
