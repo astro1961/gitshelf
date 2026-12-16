@@ -130,9 +130,6 @@ pub fn build_github_search_plan(
         let supports_star_cursor = sort == "stars";
         let mut q = trimmed.to_string();
         if supports_star_cursor && let Some(max_stars) = star_cursor {
-            if max_stars == 0 {
-                return None;
-            }
             q.push_str(&format!(" stars:0..{max_stars}"));
         }
         return Some(CatalogSearchPlan {
@@ -230,6 +227,7 @@ pub const SEARCH_WINDOW_CAP: u32 = 1000;
 pub struct SearchWindowCursor {
     pub next_page: u32,
     pub star_cursor: Option<u64>,
+    pub created_ranges: Vec<(i64, i64)>,
     pub window_min_stars: Option<u64>,
     pub has_more: bool,
 }
@@ -239,6 +237,7 @@ impl Default for SearchWindowCursor {
         Self {
             next_page: 1,
             star_cursor: None,
+            created_ranges: Vec::new(),
             window_min_stars: None,
             has_more: true,
         }
@@ -248,9 +247,27 @@ impl Default for SearchWindowCursor {
 impl SearchWindowCursor {
     pub fn reset(&mut self, has_more: bool) {
         self.next_page = 1;
+        self.created_ranges.clear();
         self.star_cursor = None;
         self.window_min_stars = None;
         self.has_more = has_more;
+    }
+
+    pub fn search_plan(&self, filter: &CatalogFilter, live: bool) -> Option<CatalogSearchPlan> {
+        let mut plan = build_github_search_plan(filter, live, self.star_cursor)?;
+        if let Some(&(start, end)) = self.created_ranges.last() {
+            let date = |t| chrono::DateTime::from_timestamp(t, 0).unwrap()
+                .format("%Y-%m-%dT%H:%M:%SZ").to_string();
+            let (base, _) = plan.query.rsplit_once(" stars:")?;
+            plan.query = format!("{base} stars:{} created:{}..{}", self.star_cursor?, date(start), date(end));
+        }
+        Some(plan)
+    }
+
+    fn split_dates(&mut self, start: i64, end: i64) {
+        let mid = start + (end - start) / 2;
+        self.created_ranges.push((start, mid));
+        self.created_ranges.push((mid + 1, end));
     }
 
     /// Advances pagination after fetching `self.next_page` of `per_page` items.
@@ -260,7 +277,7 @@ impl SearchWindowCursor {
     /// - At the 1000-result cap (for star-sorted feeds): opens the next window inclusively at
     ///   `<= window_min_stars` (deduplication by `owner/repo` removes boundary overlap).
     /// - If a full 1000-result window did not decrease the upper star bound (`min >= prev`),
-    ///   steps down to `prev - 1` (or stops at `0`) to guarantee progress.
+    ///   exhaust disjoint creation-time ranges before lowering the star bound.
     pub fn advance_search_page(
         &mut self,
         filter: &CatalogFilter,
@@ -287,29 +304,37 @@ impl SearchWindowCursor {
 
         let reached_window_cap =
             fetched_in_window >= SEARCH_WINDOW_CAP && (raw_count > 0 || self.next_page > 1);
-        if supports_star_cursor
-            && reached_window_cap
-            && let Some(min_s) = self.window_min_stars
-        {
-            let next_max = match self.star_cursor {
-                None => min_s,
-                Some(prev) if min_s < prev => min_s,
-                Some(0) => {
-                    self.has_more = false;
-                    return;
-                }
-                Some(prev) => prev.saturating_sub(1),
-            };
-
-            if build_github_search_plan(filter, live_search, Some(next_max)).is_some() {
-                self.star_cursor = Some(next_max);
-                self.next_page = 1;
-                self.window_min_stars = None;
-                self.has_more = true;
-                return;
+        let next = if let Some((start, end)) = self.created_ranges.pop() {
+            if reached_window_cap && start < end {
+                self.split_dates(start, end);
             }
+            if self.created_ranges.is_empty() {
+                self.star_cursor.and_then(|n| n.checked_sub(1))
+            } else {
+                self.star_cursor
+            }
+        } else if supports_star_cursor && reached_window_cap {
+            self.window_min_stars.and_then(|min| {
+                if self.star_cursor == Some(min) {
+                    if filter.query.split_whitespace().any(|q| q.starts_with("created:")) {
+                        return min.checked_sub(1);
+                    }
+                    self.split_dates(0, chrono::Utc::now().timestamp());
+                }
+                Some(min)
+            })
+        } else {
+            None
+        };
+        if let Some(bound) = next
+            && build_github_search_plan(filter, live_search, Some(bound)).is_some()
+        {
+            self.star_cursor = Some(bound);
+            self.next_page = 1;
+            self.window_min_stars = None;
+            self.has_more = true;
+            return;
         }
-
         self.has_more = false;
     }
 }
@@ -434,7 +459,13 @@ mod tests {
             cur.advance_search_page(&f, false, true, SEARCH_PER_PAGE, 100, Some(4000), true);
         }
         cur.advance_search_page(&f, false, true, SEARCH_PER_PAGE, 100, Some(4000), false);
-        // Must step down to 3999 to guarantee progress
+        let query = cur.search_plan(&f, false).unwrap().query;
+        assert!(query.contains("stars:4000 created:"));
+        assert_eq!(cur.created_ranges.len(), 2);
+        assert_eq!(cur.created_ranges[0].1 + 1, cur.created_ranges[1].0);
+        for _ in 0..2 {
+            cur.advance_search_page(&f, false, true, 100, 0, None, false);
+        }
         assert!(cur.has_more);
         assert_eq!(cur.next_page, 1);
         assert_eq!(cur.star_cursor, Some(3999));
@@ -449,6 +480,7 @@ mod tests {
         let mut tail_cap = SearchWindowCursor {
             next_page: 34,
             star_cursor: None,
+            created_ranges: Vec::new(),
             window_min_stars: Some(250),
             has_more: true,
         };
@@ -467,10 +499,15 @@ mod tests {
         let mut cur = SearchWindowCursor {
             next_page: 10,
             star_cursor: Some(0),
+            created_ranges: Vec::new(),
             window_min_stars: Some(0),
             has_more: true,
         };
         cur.advance_search_page(&f, true, true, SEARCH_PER_PAGE, 100, Some(0), false);
+        assert_eq!(cur.created_ranges.len(), 2);
+        for _ in 0..2 {
+            cur.advance_search_page(&f, true, true, SEARCH_PER_PAGE, 1, Some(0), false);
+        }
         assert!(!cur.has_more);
 
         // Discovery feed reaching < 10 stars -> plan returns None -> stops cleanly
@@ -478,10 +515,15 @@ mod tests {
         let mut dcur = SearchWindowCursor {
             next_page: 10,
             star_cursor: Some(10),
+            created_ranges: Vec::new(),
             window_min_stars: Some(10),
             has_more: true,
         };
         dcur.advance_search_page(&disc, false, true, SEARCH_PER_PAGE, 100, Some(10), false);
+        assert_eq!(dcur.created_ranges.len(), 2);
+        for _ in 0..2 {
+            dcur.advance_search_page(&disc, false, true, SEARCH_PER_PAGE, 1, Some(10), false);
+        }
         assert!(!dcur.has_more);
     }
 }

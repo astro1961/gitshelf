@@ -2050,7 +2050,7 @@ fn main() -> Result<()> {
             rt.spawn(async move {
                 const MAX_EMPTY_HOPS: u8 = 3;
                 for hop in 0..MAX_EMPTY_HOPS {
-                    let (nav, filter, page, star_cursor, live_search) = {
+                    let (nav, filter, page, cursor, live_search) = {
                         let s = st_c.lock().unwrap();
                         if s.feed.generation != feed_gen {
                             return;
@@ -2059,7 +2059,7 @@ fn main() -> Result<()> {
                             s.filter.nav_section.clone(),
                             s.filter.clone(),
                             s.feed.cursor.next_page,
-                            s.feed.cursor.star_cursor,
+                            s.feed.cursor.clone(),
                             s.feed.live_search,
                         )
                     };
@@ -2070,7 +2070,7 @@ fn main() -> Result<()> {
                             false,
                         )
                     } else {
-                        let Some(plan) = build_github_search_plan(&filter, live_search, star_cursor)
+                        let Some(plan) = cursor.search_plan(&filter, live_search)
                         else {
                             let mut s = st_c.lock().unwrap();
                             if s.feed.generation == feed_gen {
