@@ -1,3 +1,4 @@
+use gitshelf::forge::Forge;
 use gitshelf::sources::{FLATHUB, Flathub, SourceProvider};
 use anyhow::Result;
 use gitshelf::asset_ranker::{HostEnv, detect_supported_platforms, select_release_assets};
@@ -608,6 +609,7 @@ impl AppState {
         self.feed.scroll_reset_seq = self.feed.scroll_reset_seq.wrapping_add(1);
 
         match self.filter.nav_section.as_str() {
+            "forge" => self.feed.cursor.reset(true),
             "flathub" => self.feed.cursor.reset(matches!(self.filter.platform.as_str(), "all" | "linux")),
             "installed" | "settings" => {
                 self.feed.cursor.reset(false);
@@ -638,7 +640,7 @@ impl AppState {
 
     fn visible_apps(&self) -> Vec<AppSummary> {
         match self.filter.nav_section.as_str() {
-            "flathub" => self.feed.remote_apps.clone(),
+            "forge" | "flathub" => self.feed.remote_apps.clone(),
             "starred" => filter_catalog(&self.starred_apps, &self.filter),
             "installed" => {
                 let mut list: Vec<AppSummary> = self
@@ -654,7 +656,7 @@ impl AppState {
                         } else {
                             let (owner, repo) = inst
                                 .full_name
-                                .split_once('/')
+                                .rsplit_once('/')
                                 .unwrap_or(("local", &inst.name));
                             AppSummary {
                                 owner: owner.into(),
@@ -966,6 +968,7 @@ fn snapshot_catalog_ui(state: &AppState, icons: Option<&IconLoader>) -> CatalogU
         .filter(|i| i.has_update())
         .count() as i32;
     let page_title = match state.filter.nav_section.as_str() {
+        "forge" => if state.config.forge_host.is_empty() { "CODEBERG" } else { "FORGEJO / GITEA" },
         "flathub" => "FLATHUB",
         "new" => "НОВЫЕ РЕЛИЗЫ",
         "popular" => "ПОПУЛЯРНОЕ",
@@ -1858,6 +1861,7 @@ fn main() -> Result<()> {
                 w.set_selected_full_name(app.full_name().into());
                 w.set_detail_name(app.name.clone().into());
                 w.set_detail_owner(app.owner.clone().into());
+                w.set_detail_forge(app.owner.contains('/'));
                 w.set_detail_initials(app.initials().into());
                 w.set_detail_icon(cached_icon.unwrap_or_default());
                 w.set_detail_has_icon(has_icon);
@@ -1923,6 +1927,11 @@ fn main() -> Result<()> {
             rt.spawn(async move {
                 let result = if owner == FLATHUB {
                     Flathub.fetch_details(&app).await
+                } else if owner.contains('/') {
+                    match Forge::for_owner(&owner) {
+                        Ok(forge) => forge.fetch_details(&app).await,
+                        Err(err) => Err(err),
+                    }
                 } else {
                     gh_c.fetch_details(&app).await
                 };
@@ -1935,7 +1944,7 @@ fn main() -> Result<()> {
                             {
                                 w.set_detail_readme_loading(false);
                                 w.set_status_text("ERROR".into());
-                                w.set_toast_message(format!("Flathub: {err}").into());
+                                w.set_toast_message(format!("{owner}: {err}").into());
                             }
                         });
                         return;
@@ -2081,6 +2090,11 @@ fn main() -> Result<()> {
                     } else {
                         let result = if nav == "flathub" {
                             Flathub.search(&filter, &cursor, live_search).await
+                        } else if nav == "forge" {
+                            match Forge::configured() {
+                                Ok(forge) => forge.search(&filter, &cursor, live_search).await,
+                                Err(err) => Err(err),
+                            }
                         } else {
                             gh_c.search(&filter, &cursor, live_search).await
                         };
@@ -2128,7 +2142,7 @@ fn main() -> Result<()> {
 
                                     let filter_snap = s.filter.clone();
                                     let is_live = s.feed.live_search;
-                                    if nav == "flathub" {
+                                    if matches!(nav.as_str(), "flathub" | "forge") {
                                         s.feed.cursor.has_more = has_next;
                                         s.feed.cursor.next_page += 1;
                                     } else {
@@ -2534,7 +2548,7 @@ fn main() -> Result<()> {
                 return;
             }
 
-            if st.lock().unwrap().filter.nav_section != "flathub"
+            if !matches!(st.lock().unwrap().filter.nav_section.as_str(), "flathub" | "forge")
                 && let Some((owner, repo)) = GitHubClient::parse_repo_input(&query) {
                 let feed_gen = {
                     let mut s = st.lock().unwrap();
@@ -2681,7 +2695,14 @@ fn main() -> Result<()> {
             let gh_inner = gh_c.clone();
             let w_inner = w_weak.clone();
             rt_c.spawn(async move {
-                let res = gh_inner.set_starred(&owner, &repo, target_star).await;
+                let res = if owner.contains('/') {
+                    match Forge::for_owner(&owner) {
+                        Ok(forge) => forge.set_starred(&owner, &repo, target_star).await,
+                        Err(err) => Err(err),
+                    }
+                } else {
+                    gh_inner.set_starred(&owner, &repo, target_star).await
+                };
                 let (rem, lim) = gh_inner.rate_limit();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(w) = w_inner.upgrade() {
@@ -2724,6 +2745,8 @@ fn main() -> Result<()> {
             if let Some(ref app) = st.lock().unwrap().current_app {
                 if app.owner == FLATHUB {
                     open_external_url(&format!("https://flathub.org/apps/{}", app.repo));
+                } else if app.owner.contains('/') {
+                    open_external_url(&format!("https://{}/{}", app.owner, app.repo));
                 } else {
                     open_external_url(&format!("https://github.com/{}/{}", app.owner, app.repo));
                 }

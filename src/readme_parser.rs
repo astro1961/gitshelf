@@ -52,6 +52,9 @@ impl RepoContext {
         let rel = trimmed
             .trim_start_matches("./")
             .trim_start_matches('/');
+        if self.owner.contains('/') {
+            return format!("https://{}/{}/raw/branch/{}/{}", self.owner, self.repo, self.branch, rel);
+        }
         format!(
             "https://raw.githubusercontent.com/{}/{}/{}/{}",
             self.owner, self.repo, self.branch, rel

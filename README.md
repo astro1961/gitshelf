@@ -1,10 +1,27 @@
 # GitShelf
 
-A fast, native **GitHub and Flathub app store** for **Linux**, built with **Rust + Slint**.
+A fast, native **GitHub, Codeberg and Flathub app store** for **Linux**, built with **Rust + Slint**.
 
 Browse GitHub releases with infinite scroll, inspect rich native-rendered READMEs with inline images and Lightbox preview, pick the right release asset for your system (or download binaries for Windows, macOS, and Android), translate READMEs on the fly, and install/update/uninstall Linux apps cleanly in one click — with built-in Catppuccin Mocha styling and optional live Omarchy theme sync.
 
 ![GitShelf Discovery Grid](docs/screenshots/grid.png)
+
+## Codeberg, Forgejo and Gitea
+
+Open **Codeberg / Gitea** and press Enter to search public repositories. Enter an exact project such as `forgejo/forgejo` or its full HTTPS URL to bypass repository search when Codeberg limits requests. Open the result to view README content and release attachments.
+
+Codeberg is the default server. To use your own Forgejo or Gitea instance, set the top-level key below in `~/.config/gitshelf/config.toml` before any table headers and restart GitShelf. Use a lowercase HTTPS hostname with an optional port. The API must be served at `/api/v1`. Remove the key to return to Codeberg.
+
+```toml
+forge_host = "git.example.org"
+```
+
+To toggle stars, add a token for the selected hostname to the optional `[forge_tokens]` table. Use a separate token with user star permissions and keep the config file private. Public catalog and download requests do not use the token. The sidebar's starred list remains GitHub-only.
+
+```toml
+[forge_tokens]
+"git.example.org" = "YOUR_TOKEN"
+```
 
 ## Flathub
 
@@ -81,7 +98,7 @@ cargo run --features screenshots -- --screenshot out.png --view detail   # grid 
 
 See the full technical roadmap in [ROADMAP.md](ROADMAP.md). Key upcoming milestones:
 
-- [ ] **Multi-Source App Providers (`v0.2`)**: pluggable `SourceProvider` architecture for **Codeberg / Forgejo / Gitea** (including self-hosted), **GitLab**, **AUR**, and **F-Droid / IzzyOnDroid**.
+- [ ] **Multi-Source App Providers (`v0.2`)**: pluggable `SourceProvider` architecture for **GitLab**, **AUR**, and **F-Droid / IzzyOnDroid**.
 - [ ] **Modular Architecture & Expanded Tests (`v0.2`)**: split `main.rs` into dedicated `app/`, `catalog/`, `sources/`, `installer/`, and `ui/` modules.
 - [ ] **Cross-Platform Desktop & Packaging (`v0.3`)**: native Windows & macOS builds, AUR `PKGBUILD`, and `.AppImage` releases.
 - [x] Removed unused `comrak` features, made screenshots optional and shared HTTP connections across GitHub, images and translation.

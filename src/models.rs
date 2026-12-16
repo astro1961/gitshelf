@@ -46,7 +46,7 @@ impl AppSummary {
             }
             return self.avatar_url.clone();
         }
-        if self.owner != crate::sources::FLATHUB && !self.owner.is_empty() && self.owner != "local" {
+        if !self.owner.contains('/') && self.owner != crate::sources::FLATHUB && !self.owner.is_empty() && self.owner != "local" {
             return format!("https://github.com/{}.png?size=96", self.owner);
         }
         String::new()

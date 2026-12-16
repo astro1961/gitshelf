@@ -572,8 +572,14 @@ impl GitHubClient {
                 }
                 continue;
             }
-            if let Some((owner, repo)) = app.full_name.split_once('/')
-                && let Ok(releases) = self.fetch_releases(owner, repo).await
+            let Some((owner, repo)) = app.full_name.rsplit_once('/') else { continue };
+            let releases = if owner.contains('/') {
+                let Ok(forge) = crate::forge::Forge::for_owner(owner) else { continue };
+                forge.releases(owner, repo).await
+            } else {
+                self.fetch_releases(owner, repo).await
+            };
+            if let Ok(releases) = releases
                 && let Some(latest) = releases.iter().find(|r| !r.prerelease).or_else(|| releases.first())
             {
                 let _ = self.db.set_latest_available(&app.full_name, &latest.tag_name);
@@ -695,7 +701,7 @@ impl From<GhRepo> for AppSummary {
     }
 }
 
-fn infer_platforms(topics: &[String], desc: &str) -> Vec<String> {
+pub(crate) fn infer_platforms(topics: &[String], desc: &str) -> Vec<String> {
     let hay = format!("{} {}", topics.join(" "), desc).to_lowercase();
     let mut plats = Vec::new();
     if hay.contains("linux") || hay.contains("appimage") || hay.contains("flatpak") || hay.contains("arch") {
@@ -723,7 +729,7 @@ fn infer_platforms(topics: &[String], desc: &str) -> Vec<String> {
     plats
 }
 
-fn infer_format_tag(topics: &[String]) -> String {
+pub(crate) fn infer_format_tag(topics: &[String]) -> String {
     for t in topics {
         match t.to_lowercase().as_str() {
             "appimage" => return "AppImage".into(),
@@ -735,7 +741,7 @@ fn infer_format_tag(topics: &[String]) -> String {
     "release".into()
 }
 
-fn infer_category(topics: &[String], desc: &str) -> String {
+pub(crate) fn infer_category(topics: &[String], desc: &str) -> String {
     let hay = format!("{} {}", topics.join(" "), desc).to_lowercase();
     if hay.contains("llm") || hay.contains(" ai ") || hay.contains("openai") || hay.contains("agent") {
         "ai".into()

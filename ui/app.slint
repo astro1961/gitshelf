@@ -54,6 +54,7 @@ export component MainWindow inherits Window {
     // Detail pane properties
     in-out property <string> detail-name: "";
     in-out property <string> detail-owner: "";
+    in-out property <bool> detail-forge: false;
     in-out property <string> detail-initials: "AP";
     in-out property <int> detail-accent-index: 0;
     in-out property <image> detail-icon;
@@ -368,6 +369,7 @@ export component MainWindow inherits Window {
                                 full-name: root.selected-full-name;
                                 name: root.detail-name;
                                 owner: root.detail-owner;
+                                forge: root.detail-forge;
                                 initials: root.detail-initials;
                                 accent-index: root.detail-accent-index;
                                 icon: root.detail-icon;

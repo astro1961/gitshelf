@@ -14,8 +14,9 @@ This document tracks planned features, architectural improvements, and technical
 - [ ] Add a shared Sources filter for combined catalogs.
 
 - **Codeberg / Forgejo / Gitea**
-  - Single Gitea/Forgejo REST API (`/api/v1`) client supporting **Codeberg** and **user-configured self-hosted Forgejo/Gitea servers**.
-  - Full parity with GitHub flow (releases, assets, stars, README).
+  - [x] Shared REST API client for public projects on Codeberg or a configured HTTPS Forgejo/Gitea server.
+  - [x] Search, direct lookup, releases, assets, updates, per-project stars and README.
+  - [ ] Add a starred-project feed and an in-app server selector.
 - **GitLab (`gitlab.com` + Self-Hosted)**
   - GitLab REST API v4 (`/api/v4/projects`, releases, Package Registry, raw README).
   - Flexible asset extraction from both release `assets.links` and release notes / Generic Package Registry.

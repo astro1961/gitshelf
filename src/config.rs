@@ -128,6 +128,10 @@ impl Default for UiConfig {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AppConfig {
     #[serde(default)]
+    pub forge_host: String,
+    #[serde(default)]
+    pub forge_tokens: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
     pub github_token: String,
     #[serde(default)]
     pub github_client_id: String,

@@ -228,7 +228,7 @@ impl AppInstaller {
         fs::create_dir_all(&self.paths.applications_dir)?;
         fs::create_dir_all(&self.paths.icons_dir)?;
 
-        let slug = sanitize_slug(&format!("{}__{}", app.owner, app.repo));
+        let slug = app_slug(&app.owner, &app.repo, "__");
         let app_dir = self.paths.apps_root.join(&slug);
         let staging_dir = self
             .paths
@@ -411,7 +411,7 @@ impl AppInstaller {
             return self.install_flatpak_file(app, version, ranked, downloaded_file);
         }
 
-        let slug = sanitize_slug(&format!("{}-{}", app.owner, app.repo));
+        let slug = app_slug(&app.owner, &app.repo, "-");
         let tag = unique_temp_tag();
         let stage_root = self
             .paths
@@ -733,8 +733,8 @@ impl AppInstaller {
                 &self.paths.applications_dir,
             );
         }
-        if let Some((owner, repo)) = full_name.split_once('/') {
-            let slug = sanitize_slug(&format!("{owner}__{repo}"));
+        if let Some((owner, repo)) = full_name.rsplit_once('/') {
+            let slug = app_slug(owner, repo, "__");
             let dir = self.paths.apps_root.join(slug);
             if dir.exists() {
                 let _ = fs::remove_dir_all(&dir);
@@ -1074,6 +1074,19 @@ fn refresh_desktop_db(applications_dir: &Path) {
     let _ = std::process::Command::new("update-desktop-database")
         .arg(applications_dir)
         .output();
+}
+
+fn app_slug(owner: &str, repo: &str, separator: &str) -> String {
+    if owner.contains('/') {
+        // A dot cannot occur in legacy sanitized names. Keep separate forges distinct.
+        let key = format!("{owner}/{repo}").to_ascii_lowercase();
+        let mut hash = 0xcbf29ce484222325_u64;
+        for byte in key.bytes() {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+        }
+        return format!("forge.{hash:016x}-{}", sanitize_slug(repo));
+    }
+    sanitize_slug(&format!("{owner}{separator}{repo}"))
 }
 
 fn sanitize_slug(s: &str) -> String {
