@@ -43,6 +43,10 @@ Install the Flatpak CLI to install, update, launch or remove apps for the curren
 
 Run `cargo test live_flathub -- --ignored` to check search, metadata and the GIMP installation reference without installing anything.
 
+## Trackpad scrolling
+
+Use **Настройки → Прокрутка трекпада** to adjust scrolling between 40% and 300%. Changes take effect immediately and persist in the UI settings. The default is 160% on Linux systems reporting an Apple `bcm5974` trackpad and 100% elsewhere. At 100% GitShelf passes events through unchanged. Scaling applies to continuous pixel deltas, including devices that report this type of scrolling. Discrete wheel steps retain their normal speed.
+
 ## New releases
 
 Opening **Новые релизы** clears the unread badge. GitShelf remembers viewed projects in SQLite across restarts and cache cleanup. The first successful check establishes a baseline for the first page of the Linux GitHub feed. Startup and manual update checks then count newly encountered projects once per repository. A new push to a known project does not count again.
