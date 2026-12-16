@@ -9,13 +9,15 @@ Browse GitHub releases with infinite scroll, inspect rich native-rendered README
 ## Features
 
 - **Native Rust + Slint UI**: crisp 2px pixel-bordered desktop aesthetic, Catppuccin Mocha default theme with optional live Omarchy `colors.toml` hot-reload, Grid / Compact List / Split Master-Detail views, keyboard navigation (`Esc`, floating `←` button).
-- **Infinite Scroll Catalog & Live Search**: virtualized `ListView`, `100` repos per page, background prefetch at 75% scroll depth, automatic star-window pagination past GitHub Search API's 1,000-result cap, platform & category filters, and direct `owner/repo` lookup.
+- **Infinite Scroll Catalog & Live Search**: virtualized `ListView`, `100` repos per page, background prefetch at 75% scroll depth, automatic star and creation date pagination past GitHub Search API's 1,000-result cap, platform & category filters, and direct `owner/repo` lookup.
 - **Smart Release Picker**: displays all supported OS chips (`LINUX`, `WINDOWS`, `MACOS`, `ANDROID`) in the app header; defaults to compatible assets for your current Linux architecture with a `[ ] ВСЕ ПЛАТФОРМЫ` toggle to download assets for any OS straight into `~/Downloads`.
 - **Transactional Safe Installer**:
   - Supports `AppImage`, `.tar.gz`/`.tar.xz`/`.tar.zst`/`.zip` ELF archives, standalone Linux binaries, and `.flatpakref` (`flatpak --user`).
   - Stages and validates updates before swapping with automatic rollback on failure.
   - Protects `~/.local/bin` from overwriting non-GitShelf user scripts or foreign symlinks.
-  - Downloads `.pkg.tar.zst` and `.flatpak` bundles cleanly into `~/Downloads` with a POSIX-escaped install command copied to clipboard.
+  - Tracks single-file `.flatpak` applications when the Flatpak CLI and Python 3 with PyGObject and the Flatpak 1.0 typelib are installed. Runtime bundles are rejected.
+  - Labels x86 builds on x86_64 and ARM32 builds on aarch64 with `32-BIT`. These may require additional libraries.
+  - Downloads `.pkg.tar.zst` and, when bundle tools are missing, `.flatpak` files into `~/Downloads` with a POSIX-escaped install command copied to clipboard.
   - Zip-Slip path traversal protection and cancellable streaming downloads.
 - **Native Storefront README Renderer**: parses GFM + HTML5 (`comrak` + `scraper`) into native Slint blocks — headings, alerts (`[!NOTE]`, `[!TIP]`, `[!WARNING]`), copyable code blocks, checklists, tables, `<details>` accordions, progressive rendering for huge READMEs, and **inline images** (dark/light `<picture>` aware) with fullscreen Lightbox.
 - **Built-in README Translation**: DeepL, Google Translate, LibreTranslate, OpenAI-compatible LLMs, Yandex, Microsoft — protects fenced code blocks and caches translations in SQLite.
@@ -64,7 +66,7 @@ cargo test
 Render headless UI screenshots without launching a window:
 
 ```bash
-cargo run -- --screenshot out.png --view detail   # grid | list | detail | settings
+cargo run --features screenshots -- --screenshot out.png --view detail   # grid | list | detail | settings
 ```
 
 ## Roadmap
@@ -74,7 +76,7 @@ See the full technical roadmap in [ROADMAP.md](ROADMAP.md). Key upcoming milesto
 - [ ] **Multi-Source App Providers (`v0.2`)**: pluggable `SourceProvider` architecture for **Flathub**, **Codeberg / Forgejo / Gitea** (including self-hosted), **GitLab**, **AUR**, and **F-Droid / IzzyOnDroid**.
 - [ ] **Modular Architecture & Expanded Tests (`v0.2`)**: split `main.rs` into dedicated `app/`, `catalog/`, `sources/`, `installer/`, and `ui/` modules.
 - [ ] **Cross-Platform Desktop & Packaging (`v0.3`)**: native Windows & macOS builds, AUR `PKGBUILD`, and `.AppImage` releases.
-- [ ] **Further Footprint Reduction**: drop unused `comrak` syntax-highlighting grammars (`default-features = false`) and share a single HTTP/2 connection pool.
+- [x] Removed unused `comrak` features, made screenshots optional and shared HTTP connections across GitHub, images and translation.
 
 ## Inspiration & Credits
 

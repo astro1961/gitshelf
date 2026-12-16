@@ -35,8 +35,8 @@ Split the monolithic `src/main.rs` into focused, independently testable modules:
 - `ui/{catalog, details, settings}`
 
 ### 3. Expanded Automated Test Coverage
-- Download cancellation & partial-file cleanup tests.
-- Package manager failure & missing-binary tests (`flatpak` / `pacman`).
+- [x] Download cancellation and partial-file cleanup tests.
+- [x] Flatpak command failure and missing executable tests. Arch packages remain manual downloads.
 - Multi-source pagination & deduplication tests.
 - UI controller state transition tests (rapid tab/card switching during background operations).
 
@@ -44,11 +44,9 @@ Split the monolithic `src/main.rs` into focused, independently testable modules:
 
 ## v0.2.x — Installer & Asset Polish
 
-- **32-bit Compatibility Badge (`32-BIT`)**: keep Komi-Store's ranking order while clearly flagging `x86` assets on `x86_64` (and `arm` on `aarch64`) with a compatibility warning (e.g., `multilib` requirement on Arch).
-- **Opaque `.flatpak` Single-File Bundles**: inspect bundle metadata (`ostree` / `libflatpak`) to support tracked one-click install instead of falling back to `~/Downloads`.
-- **Deep Star-Cluster Continuation**: fall back to `created:` date-range sharding when a query hits >1,000 repositories with identical star counts.
-
----
+- [x] Label 32-bit files on compatible 64-bit hosts without changing ranking.
+- [x] Inspect single-file Flatpak bundles through libflatpak and track the confirmed app ref. Live installation verification pending.
+- [x] Split dense star groups by creation date down to one-second intervals. Queries with an explicit `created:` qualifier retain the previous pagination behavior.
 
 ## v0.3.0 — Cross-Platform Desktop & Distribution Packaging
 
@@ -60,8 +58,8 @@ Split the monolithic `src/main.rs` into focused, independently testable modules:
 
 ---
 
-## Performance & Binary Footprint Backlog
+## Performance improvements (implemented)
 
-- **Trim `comrak` default features (`default-features = false`)**: removes bundled `syntect` / `onig_sys` HTML syntax-highlighting grammars (unused by GitShelf's AST renderer) — expected **~10–12 MB binary reduction** and noticeably faster builds.
-- **Optional `renderer-software` feature gate**: keep `--screenshot` headless rendering opt-in via a Cargo feature to shrink the standard GUI binary further.
-- **Unified HTTP Connection Pool**: share a single `reqwest::Client` (HTTP/2 + `gzip`) across `GitHubClient`, `ImageCache`, and `TranslateEngine`.
+- [x] Disabled unused comrak default features.
+- [x] Moved software rendering behind the `screenshots` Cargo feature.
+- [x] Shared the HTTP connection pool across GitHub, images and translation.
