@@ -331,6 +331,26 @@ impl GitHubClient {
         per_page: u32,
         filter_non_apps: bool,
     ) -> Result<PagedRepos> {
+        self.search_page(query, sort, page, per_page, filter_non_apps, true).await
+    }
+
+    pub async fn refresh_news(&self) -> Result<()> {
+        use crate::catalog::{CatalogFilter, SEARCH_PER_PAGE, build_github_search_plan};
+        let filter = CatalogFilter { nav_section: "new".into(), ..Default::default() };
+        let plan = build_github_search_plan(&filter, false, None).context("Нет запроса новинок")?;
+        let page = self.search_page(&plan.query, plan.sort, 1, SEARCH_PER_PAGE, plan.filter_non_apps, false).await?;
+        self.db.record_news(&page.items, crate::db::NewsBatch::Refresh)
+    }
+
+    async fn search_page(
+        &self,
+        query: &str,
+        sort: &str,
+        page: u32,
+        per_page: u32,
+        filter_non_apps: bool,
+        use_cache: bool,
+    ) -> Result<PagedRepos> {
         if page <= 1
             && let Some((owner, repo)) = Self::parse_repo_input(query)
         {
@@ -355,7 +375,8 @@ impl GitHubClient {
             "search:v2:{}:{}:{}:{}:{}",
             gh_sort, per_page, page, filter_non_apps as u8, query
         );
-        if let Ok(Some(cached_json)) = self.db.get_search_cache(&cache_key, SEARCH_CACHE_TTL_SECS)
+        if use_cache
+            && let Ok(Some(cached_json)) = self.db.get_search_cache(&cache_key, SEARCH_CACHE_TTL_SECS)
             && let Ok(cached_page) = serde_json::from_str::<PagedRepos>(&cached_json)
         {
             return Ok(cached_page);
@@ -381,7 +402,7 @@ impl GitHubClient {
             .await?;
         self.record_rate_headers(resp.headers());
 
-        if resp.status() == StatusCode::UNPROCESSABLE_ENTITY {
+        if page > 1 && resp.status() == StatusCode::UNPROCESSABLE_ENTITY {
             // GitHub Search API returns 422 once page*per_page crosses 1000 results
             return Ok(PagedRepos {
                 items: Vec::new(),
@@ -1030,5 +1051,29 @@ mod tests {
         let p2 = client.fetch_user_starred_page(2, 30).await.unwrap();
         assert_eq!(p2.items.len(), 1);
         assert!(!p2.has_next_page);
+    }
+
+    #[tokio::test]
+    async fn news_refresh_bypasses_search_cache_and_preserves_unread_on_failure() {
+        let server = MockServer::start().await;
+        let dir = TempDir::new().unwrap();
+        let db = StoreDb::open(&dir.path().join("news.db")).unwrap();
+        let gh = GitHubClient::with_bases(db.clone(), None, &server.uri(), &server.uri()).unwrap();
+        for name in ["first", "second", "third"] {
+            Mock::given(method("GET"))
+                .and(path("/search/repositories"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "total_count": 1,
+                    "items": [{"owner":{"login":"user"}, "name":name, "pushed_at":chrono::Utc::now().to_rfc3339()}]
+                })))
+                .up_to_n_times(1)
+                .mount(&server)
+                .await;
+            gh.refresh_news().await.unwrap();
+        }
+        assert_eq!(db.unread_news(false).unwrap().len(), 2);
+        assert!(gh.refresh_news().await.is_err());
+        assert_eq!(db.unread_news(true).unwrap().len(), 2);
+        assert!(db.unread_news(false).unwrap().is_empty());
     }
 }

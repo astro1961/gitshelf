@@ -5,6 +5,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+pub enum NewsBatch {
+    Seed,
+    Refresh,
+    ViewedPage,
+}
+
 #[derive(Clone)]
 pub struct StoreDb {
     path: PathBuf,
@@ -43,6 +49,11 @@ impl StoreDb {
             PRAGMA temp_store = MEMORY;
             PRAGMA cache_size = -16000;
             PRAGMA foreign_keys = ON;
+
+            CREATE TABLE IF NOT EXISTS new_apps (
+                full_name TEXT PRIMARY KEY COLLATE NOCASE,
+                unread_json TEXT
+            );
 
             CREATE TABLE IF NOT EXISTS repo_cache (
                 full_name TEXT PRIMARY KEY,
@@ -363,6 +374,52 @@ impl StoreDb {
             params![full_name],
         )?;
         Ok(())
+    }
+
+    /// Keep the identity after reading, so a later push cannot notify twice.
+    /// Only unread rows need a payload for opening the list while offline.
+    pub fn record_news(&self, apps: &[AppSummary], batch: NewsBatch) -> Result<()> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let notify = match batch {
+            NewsBatch::Seed => true,
+            NewsBatch::ViewedPage => false,
+            NewsBatch::Refresh => {
+                // The empty key cannot be a repository. The first successful
+                // request establishes a baseline even if it returned no apps.
+                tx.execute("INSERT OR IGNORE INTO new_apps VALUES ('', NULL)", [])? == 0
+            }
+        };
+        {
+            let mut insert = tx.prepare(
+                "INSERT OR IGNORE INTO new_apps (full_name, unread_json) VALUES (?1, ?2)",
+            )?;
+            for app in apps {
+                let payload = (notify && app.is_new).then(|| serde_json::to_string(app)).transpose()?;
+                insert.execute(params![app.full_name(), payload])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn unread_news(&self, mark_read: bool) -> Result<Vec<AppSummary>> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let mut apps = Vec::new();
+        {
+            let mut stmt = tx.prepare(
+                "SELECT unread_json FROM new_apps WHERE unread_json IS NOT NULL ORDER BY rowid DESC",
+            )?;
+            for json in stmt.query_map([], |r| r.get::<_, String>(0))? {
+                apps.push(serde_json::from_str(&json?)?);
+            }
+        }
+        if mark_read && !apps.is_empty() {
+            tx.execute("UPDATE new_apps SET unread_json = NULL WHERE unread_json IS NOT NULL", [])?;
+        }
+        tx.commit()?;
+        Ok(apps)
     }
 
     pub fn clear_caches(&self) -> Result<()> {

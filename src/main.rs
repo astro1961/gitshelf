@@ -8,7 +8,7 @@ use gitshelf::catalog::{
     load_seed_catalog, merge_unique_apps,
 };
 use gitshelf::config::{AppConfig, TranslateProviderKind};
-use gitshelf::db::StoreDb;
+use gitshelf::db::{NewsBatch, StoreDb};
 use gitshelf::github::GitHubClient;
 use gitshelf::image_cache::{DecodedRgba, ImageCache};
 use gitshelf::installer::{
@@ -484,6 +484,7 @@ struct AppState {
     config: AppConfig,
     host: HostEnv,
     seed_apps: Vec<AppSummary>,
+    unread_new: i32,
     feed: FeedState,
     starred_apps: Vec<AppSummary>,
     installed_map: HashMap<String, InstalledApp>,
@@ -523,6 +524,7 @@ impl AppState {
             config,
             host: HostEnv::detect(),
             seed_apps,
+            unread_new: 0,
             feed: FeedState::default(),
             starred_apps: Vec::new(),
             installed_map,
@@ -632,6 +634,24 @@ impl AppState {
                 self.feed.cursor.reset(has_more);
             }
         }
+    }
+
+    fn sync_news(&mut self, db: &StoreDb, viewing: bool) -> Result<()> {
+        let pending = db.unread_news(viewing)?;
+        if !viewing {
+            self.unread_new = pending.len() as i32;
+            return Ok(());
+        }
+        self.unread_new = 0;
+        // Newly discovered repositories may no longer be on page one.
+        // Show them even offline, without duplicating seed or fetched cards.
+        if !self.feed.live_search && self.filter.query.is_empty() {
+            let candidates = filter_catalog(&pending, &self.filter);
+            let mut added = Vec::new();
+            merge_unique_apps(&mut self.feed.seen_keys, &mut added, candidates);
+            self.feed.remote_apps.splice(..0, added);
+        }
+        Ok(())
     }
 
     fn reset_starred_feed(&mut self) {
@@ -962,7 +982,7 @@ fn snapshot_catalog_ui(state: &AppState, icons: Option<&IconLoader>) -> CatalogU
         })
         .collect();
     let grid_rows = build_grid_rows(&items);
-    let new_count = state.seed_apps.iter().filter(|a| a.is_new).count() as i32;
+    let new_count = state.unread_new;
     let updates_count = state
         .installed_map
         .values()
@@ -1722,11 +1742,10 @@ fn main() -> Result<()> {
     let icon_loader = IconLoader::new(image_cache.clone());
     let readme_images = ReadmeImageLoader::new(image_cache.clone(), rt.handle().clone());
 
-    let state = Arc::new(Mutex::new(AppState::new(
-        config.clone(),
-        installed,
-        theme.is_light,
-    )));
+    let mut initial = AppState::new(config.clone(), installed, theme.is_light);
+    db.record_news(&initial.seed_apps, NewsBatch::Seed)?;
+    initial.sync_news(&db, false)?;
+    let state = Arc::new(Mutex::new(initial));
 
     let win = MainWindow::new()?;
     apply_theme_to_window(&win, &theme);
@@ -1782,6 +1801,47 @@ fn main() -> Result<()> {
         sync_settings_to_ui(&win, &cfg_snap, &db);
         apply_catalog_snapshot_ui(&win, cat_snap, Some((&icon_loader, &rt)));
     }
+
+    // One independent refresh at startup and on each manual check. Read the
+    // count on the UI thread so an earlier request cannot undo a later visit.
+    let refresh_news = {
+        let gh = gh.clone();
+        let db = db.clone();
+        let state = state.clone();
+        let icons = icon_loader.clone();
+        let weak = win.as_weak();
+        let runtime = rt.clone();
+        move || {
+            let (gh, db, state) = (gh.clone(), db.clone(), state.clone());
+            let (icons, weak, rt) = (icons.clone(), weak.clone(), runtime.clone());
+            runtime.spawn(async move {
+                if let Err(err) = gh.refresh_news().await {
+                    tracing::warn!("Не удалось проверить новинки: {err}");
+                    return;
+                }
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(w) = weak.upgrade() else { return };
+                    let viewing = w.get_active_nav() == "new";
+                    let mut s = state.lock().unwrap();
+                    let before = s.feed.remote_apps.len();
+                    if let Err(err) = s.sync_news(&db, viewing) {
+                        tracing::warn!("Не удалось прочитать новинки: {err}");
+                        return;
+                    }
+                    let count = s.unread_new;
+                    let snapshot = (viewing && s.feed.remote_apps.len() != before)
+                        .then(|| snapshot_catalog_ui(&s, Some(&icons)));
+                    drop(s);
+                    if let Some(snapshot) = snapshot {
+                        apply_catalog_snapshot_ui(&w, snapshot, Some((&icons, &rt)));
+                    } else {
+                        w.set_new_count(count);
+                    }
+                });
+            });
+        }
+    };
+    refresh_news();
 
     // Background startup: verify GitHub profile (if token present) & check updates
     {
@@ -2089,6 +2149,7 @@ fn main() -> Result<()> {
 
     // Helper: load next page for infinite scroll (Discovery / New / Popular / Search / Starred)
     let load_next_page = {
+        let db = db.clone();
         let aur = Aur::default();
         let rt = rt.clone();
         let gh = gh.clone();
@@ -2114,6 +2175,7 @@ fn main() -> Result<()> {
             }
 
             let gh_c = gh.clone();
+            let db = db.clone();
             let aur = aur.clone();
             let ic_c = icons.clone();
             let rt_c = rt.clone();
@@ -2171,6 +2233,11 @@ fn main() -> Result<()> {
                                     return;
                                 }
 
+                                if nav == "new" && filter.query.is_empty()
+                                    && let Err(err) = db.record_news(&paged.items, NewsBatch::ViewedPage)
+                                {
+                                    tracing::warn!("Не удалось сохранить страницу новинок: {err}");
+                                }
                                 let raw_count = paged.raw_count;
                                 let min_stars = paged.min_stars;
                                 let has_next = paged.has_next_page;
@@ -2245,6 +2312,15 @@ fn main() -> Result<()> {
                                         if s.feed.generation != feed_gen {
                                             return;
                                         }
+                                        // A news refresh can rebuild the list between merging
+                                        // this page and running its queued UI callback.
+                                        let visible_added = if s.filter.nav_section == "new"
+                                            && start_idx >= s.visible_apps().len()
+                                        {
+                                            &[][..]
+                                        } else {
+                                            visible_added.as_slice()
+                                        };
                                         let batch: Vec<UiAppItem> = visible_added
                                             .iter()
                                             .enumerate()
@@ -2341,6 +2417,7 @@ fn main() -> Result<()> {
 
     // Navigation section switch
     {
+        let db = db.clone();
         let st = state.clone();
         let ic = icon_loader.clone();
         let rt_c = rt.clone();
@@ -2362,8 +2439,11 @@ fn main() -> Result<()> {
                     } else {
                         s.reset_feed(false);
                     }
+                    if nav_str == "new" && let Err(err) = s.sync_news(&db, true) {
+                        w.set_toast_message(format!("Не удалось сохранить просмотр: {err}").into());
+                    }
                     let snap = snapshot_catalog_ui(&s, Some(&ic));
-                    let fetch = nav_str == "starred"
+                    let fetch = matches!(nav_str.as_str(), "starred" | "new")
                         || (s.feed.cursor.has_more && snap.items.len() < SHORT_FEED_PREFETCH_THRESHOLD);
                     (snap, fetch)
                 };
@@ -3302,6 +3382,7 @@ fn main() -> Result<()> {
         let rt_c = rt.clone();
         let w_weak = win.as_weak();
         win.on_check_updates(move || {
+            refresh_news();
             if let Some(w) = w_weak.upgrade() {
                 w.set_status_text("CHECKING UPDATES…".into());
             }
@@ -3741,5 +3822,66 @@ mod engine_tests {
         assert_ne!(generation,state.feed.generation);
         assert_eq!(state.feed.cursor.next_page, 1);
         assert!(!state.visible_apps().is_empty());
+    }
+
+    #[test]
+    fn news_badge_survives_restart_and_only_counts_unseen_apps() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("news.db");
+        let start = |db: &StoreDb| {
+            let mut s = AppState::new(AppConfig::default(), vec![], false);
+            db.record_news(&s.seed_apps, NewsBatch::Seed).unwrap();
+            s.sync_news(db, false).unwrap();
+            s
+        };
+        let visit = |s: &mut AppState, db: &StoreDb| {
+            s.filter.nav_section = "new".into();
+            s.reset_feed(false);
+            s.sync_news(db, true).unwrap();
+            assert_eq!(snapshot_catalog_ui(s, None).new_count, 0);
+        };
+        let db = StoreDb::open(&path).unwrap();
+        let mut state = start(&db);
+        let initial_count = state.seed_apps.iter().filter(|a| a.is_new).count() as i32;
+        assert!(initial_count > 0);
+        assert_eq!(snapshot_catalog_ui(&state, None).new_count, initial_count);
+        visit(&mut state, &db);
+        assert!(!state.visible_apps().is_empty());
+        db.clear_caches().unwrap();
+        drop(db);
+
+        let db = StoreDb::open(&path).unwrap();
+        let mut state = start(&db);
+        assert_eq!(state.unread_new, 0);
+        let mut app = state.seed_apps[0].clone();
+        app.owner = "example".into();
+        app.repo = "baseline".into();
+        app.platforms = vec!["linux".into()];
+        app.is_new = true;
+        db.record_news(&[app.clone()], NewsBatch::Refresh).unwrap();
+        state.sync_news(&db, false).unwrap();
+        assert_eq!(state.unread_new, 0);
+
+        app.repo = "fresh".into();
+        db.record_news(&[app.clone(), app.clone()], NewsBatch::Refresh).unwrap();
+        app.owner = "EXAMPLE".into();
+        db.record_news(&[app.clone()], NewsBatch::Refresh).unwrap();
+        let mut state = start(&db);
+        assert_eq!(snapshot_catalog_ui(&state, None).new_count, 1);
+        visit(&mut state, &db);
+        assert!(state.find_app("example/fresh").is_some());
+        app.pushed_at = chrono::Utc::now().to_rfc3339();
+        db.record_news(&[app.clone()], NewsBatch::Refresh).unwrap();
+        assert_eq!(start(&db).unread_new, 0);
+
+        app.repo = "viewed-on-page-two".into();
+        db.record_news(&[app.clone()], NewsBatch::ViewedPage).unwrap();
+        db.record_news(&[app.clone()], NewsBatch::Refresh).unwrap();
+        assert_eq!(start(&db).unread_new, 0);
+        app.repo = "arrived-while-open".into();
+        db.record_news(&[app], NewsBatch::Refresh).unwrap();
+        state.sync_news(&db, true).unwrap();
+        assert!(state.find_app("example/arrived-while-open").is_some());
+        assert_eq!(start(&db).unread_new, 0);
     }
 }
