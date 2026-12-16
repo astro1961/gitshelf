@@ -459,7 +459,7 @@ impl AppInstaller {
                 let bins = find_elf_executables(&staged_unpack);
                 let Some(staged_primary) = select_primary_binary(&bins, &app.repo) else {
                     return Err(anyhow!(
-                        "В архиве {} не найден исполняемый Linux-бинарник",
+                        "В архиве {} нет однозначно определяемой программы Linux для этой архитектуры. Выберите готовую Linux-сборку",
                         ranked.asset.name
                     ));
                 };
@@ -760,6 +760,9 @@ impl AppInstaller {
         if app.exec_path.is_empty() || !Path::new(&app.exec_path).exists() {
             return Err(anyhow!("Исполняемый файл не найден: {}", app.exec_path));
         }
+        if app.install_kind == AssetKind::Archive.label() && !is_elf_executable(Path::new(&app.exec_path)) {
+            return Err(anyhow!("Несовместимый файл. Переустановите приложение из Linux-сборки для {}", std::env::consts::ARCH));
+        }
         std::process::Command::new(&app.exec_path)
             .spawn()
             .with_context(|| format!("не удалось запустить {}", app.exec_path))?;
@@ -870,60 +873,58 @@ fn walk_dir_elf(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_dir() {
-            walk_dir_elf(&path, out, depth + 1);
-        } else if path.is_file() && is_elf_executable(&path) {
+        let Ok(kind) = entry.file_type() else { continue };
+        if kind.is_dir() {
+            if !matches!(entry.file_name().to_str(), Some("node_modules" | "prebuilds" | ".git")) {
+                walk_dir_elf(&path, out, depth + 1);
+            }
+        } else if kind.is_file() && is_elf_executable(&path) {
             out.push(path);
         }
     }
 }
 
 fn is_elf_executable(path: &Path) -> bool {
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    if name.contains(".so.") || name.ends_with(".so") || name.ends_with(".a") || name.ends_with(".o") {
+    let name = path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+    if name.contains(".so.") || [".node", ".so", ".a", ".o", ".dll", ".exe"].iter().any(|ext| name.ends_with(ext)) {
         return false;
     }
-    let Ok(mut f) = File::open(path) else {
+    let Ok(mut file) = File::open(path) else { return false };
+    let mut header = [0u8; 32];
+    if file.read_exact(&mut header).is_err() || !header.starts_with(b"\x7fELF") {
         return false;
-    };
-    let mut magic = [0u8; 4];
-    if f.read_exact(&mut magic).is_ok() && magic == [0x7f, b'E', b'L', b'F'] {
-        return true;
     }
-    // Also detect executable shell scripts (`#!/`)
-    if magic[0] == b'#'
-        && magic[1] == b'!'
-        && let Ok(meta) = fs::metadata(path)
-    {
-        return meta.permissions().mode() & 0o111 != 0;
-    }
-    false
+    // Compare class, byte order and e_machine with the running Linux binary.
+    static HOST: std::sync::OnceLock<Option<[u8; 20]>> = std::sync::OnceLock::new();
+    let Some(host) = HOST.get_or_init(|| {
+        let mut bytes = [0; 20];
+        File::open("/proc/self/exe").ok()?.read_exact(&mut bytes).ok()?;
+        Some(bytes)
+    }) else { return false };
+    let entry_end = if header[4] == 2 { 32 } else { 28 };
+    header[4..7] == host[4..7] && header[18..20] == host[18..20]
+        && matches!(header[7], 0 | 3)
+        && matches!(u16::from_ne_bytes([header[16], header[17]]), 2 | 3)
+        && header[24..entry_end].iter().any(|b| *b != 0)
 }
 
 fn select_primary_binary(bins: &[PathBuf], repo_name: &str) -> Option<PathBuf> {
-    if bins.is_empty() {
-        return None;
+    let target = match repo_name {
+        "ripgrep" => "rg",
+        "neovim" => "nvim",
+        name => name,
+    };
+    let mut matching = bins.iter().filter(|path| {
+        path.file_name().is_some_and(|name| name.eq_ignore_ascii_case(target))
+    });
+    if let Some(first) = matching.next() {
+        return matching.next().is_none().then(|| first.clone());
     }
-    let target = repo_name.to_lowercase();
-    if let Some(exact) = bins.iter().find(|b| {
-        b.file_name()
-            .map(|n| n.to_string_lossy().to_lowercase() == target)
-            .unwrap_or(false)
-    }) {
-        return Some(exact.clone());
+    // Never pick a random helper or a build script from a source tree.
+    match bins {
+        [only] => Some(only.clone()),
+        _ => None,
     }
-    // Common alias: ripgrep -> rg
-    if target == "ripgrep"
-        && let Some(rg) = bins
-            .iter()
-            .find(|b| b.file_name().map(|n| n == "rg").unwrap_or(false))
-    {
-        return Some(rg.clone());
-    }
-    bins.first().cloned()
 }
 
 fn has_desktop_in_dir(dir: &Path) -> bool {
@@ -1125,6 +1126,25 @@ mod tests {
     use flate2::write::GzEncoder;
     use tempfile::TempDir;
 
+    #[test]
+    fn reject_foreign_modules_helpers_and_source_scripts() {
+        let dir = TempDir::new().unwrap();
+        let mut bytes = fs::read("/bin/true").unwrap();
+        let write = |name: &str, data: &[u8]| fs::write(dir.path().join(name), data).unwrap();
+        write("linux-arm64.node", &bytes);
+        write("build.sh", b"#!/bin/sh\n");
+        fs::set_permissions(dir.path().join("build.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+        bytes[18] ^= 1;
+        write("foreign", &bytes);
+        bytes[18] ^= 1;
+        bytes[24..32].fill(0);
+        write("library", &bytes);
+        assert!(find_elf_executables(dir.path()).is_empty());
+        let bins = vec![PathBuf::from("helper"), PathBuf::from("bin/nvim")];
+        assert_eq!(select_primary_binary(&bins, "neovim"), Some(bins[1].clone()));
+        assert!(select_primary_binary(&bins, "other").is_none());
+    }
+
     fn sample_app() -> AppSummary {
         AppSummary {
             owner: "rtk-ai".into(),
@@ -1172,13 +1192,13 @@ mod tests {
         fs::create_dir_all(&paths.applications_dir).unwrap();
         fs::create_dir_all(&paths.icons_dir).unwrap();
 
-        // Build a real .tar.gz containing a fake ELF executable `rtk`
+        // Build a real .tar.gz containing a native ELF executable `rtk`
         let tar_path = dir.path().join("rtk-linux-x86_64.tar.gz");
         {
             let f = File::create(&tar_path).unwrap();
             let enc = GzEncoder::new(f, Compression::default());
             let mut builder = tar::Builder::new(enc);
-            let elf_bytes = b"\x7fELF\x02\x01\x01\x00fake-binary-body";
+            let elf_bytes = &fs::read("/bin/true").unwrap();
             let mut header = tar::Header::new_gnu();
             header.set_size(elf_bytes.len() as u64);
             header.set_mode(0o755);
@@ -1261,7 +1281,7 @@ mod tests {
         let app_dir = paths.apps_root.join("rtk-ai__rtk");
 
         let v1_tar = dir.path().join("rtk-v1.tar.gz");
-        build_tar_gz(&v1_tar, "rtk-1.0/rtk", b"\x7fELF\x02\x01\x01\x00v1-binary");
+        build_tar_gz(&v1_tar, "rtk-1.0/rtk", &fs::read("/bin/true").unwrap());
         let ranked_v1 = RankedAsset {
             asset: ReleaseAsset {
                 id: 1,
@@ -1373,7 +1393,7 @@ mod tests {
         let installer = AppInstaller::new(db.clone(), paths.clone()).unwrap();
         let app_dir = paths.apps_root.join("rtk-ai__rtk");
         let v1_tar = dir.path().join("rtk-v1.tar.gz");
-        build_tar_gz(&v1_tar, "rtk-1.0/rtk", b"\x7fELF\x02\x01\x01\x00bin");
+        build_tar_gz(&v1_tar, "rtk-1.0/rtk", &fs::read("/bin/true").unwrap());
         let ranked = RankedAsset {
             asset: ReleaseAsset {
                 id: 10,

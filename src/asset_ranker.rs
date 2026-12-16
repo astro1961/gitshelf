@@ -577,7 +577,9 @@ pub fn asset_platform_of(lower: &str) -> &'static str {
     {
         return "linux";
     }
-    if lower.ends_with(".exe")
+    // Fluent Reader labels its portable Windows ZIP only as "Unpacked".
+    if (lower.starts_with("fluent.reader.unpacked.") && lower.ends_with(".zip"))
+        || lower.ends_with(".exe")
         || lower.ends_with(".msi")
         || lower.ends_with(".msix")
         || lower.ends_with(".appx")
@@ -709,6 +711,13 @@ mod tests {
             browser_download_url: format!("https://example.com/{name}"),
             content_type: "application/octet-stream".into(),
         }
+    }
+
+    #[test]
+    fn fluent_reader_windows_bundle_is_hidden_on_linux() {
+        let host = HostEnv { distro: LinuxDistro::Arch, arch: "x86_64".into() };
+        let zip = mk(1, "Fluent.Reader.Unpacked.1.3.2.x64.zip", 157000000);
+        assert!(select_release_assets(&[zip], &host, true, false).is_empty());
     }
 
     #[test]
