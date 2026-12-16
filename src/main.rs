@@ -1356,6 +1356,7 @@ fn copy_to_clipboard(text: &str) {
 }
 
 /// Headless software-renderer screenshot mode for automated visual verification of the real Slint UI.
+#[cfg(feature = "screenshots")]
 fn make_sample_readme_banner() -> DecodedRgba {
     let w = 720u32;
     let h = 210u32;
@@ -1400,6 +1401,7 @@ fn make_sample_readme_banner() -> DecodedRgba {
     }
 }
 
+#[cfg(feature = "screenshots")]
 fn run_headless_screenshot(out_path: &str, view: &str) -> Result<()> {
     use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
     use slint::platform::{Platform, WindowAdapter};
@@ -1640,6 +1642,11 @@ fn main() -> Result<()> {
 
     // Check CLI headless screenshot mode: `gitshelf --screenshot out.png [--view grid|list|detail|settings]`
     let args: Vec<String> = std::env::args().collect();
+    #[cfg(not(feature = "screenshots"))]
+    if args.iter().any(|a| a == "--screenshot") {
+        anyhow::bail!("Для --screenshot соберите GitShelf с --features screenshots");
+    }
+    #[cfg(feature = "screenshots")]
     if let Some(pos) = args.iter().position(|a| a == "--screenshot") {
         let out_path = args
             .get(pos + 1)
