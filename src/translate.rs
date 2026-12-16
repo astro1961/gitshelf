@@ -15,9 +15,7 @@ pub struct TranslateEngine {
 
 impl TranslateEngine {
     pub fn new(db: StoreDb) -> Result<Self> {
-        let http = Client::builder()
-            .timeout(std::time::Duration::from_secs(25))
-            .build()?;
+        let http = crate::shared_http()?;
         Ok(Self { http, db })
     }
 
@@ -149,7 +147,7 @@ impl TranslateEngine {
 
         let resp = self
             .http
-            .post(endpoint)
+            .post(endpoint).timeout(std::time::Duration::from_secs(25))
             .header("Authorization", format!("DeepL-Auth-Key {}", cfg.api_key.trim()))
             .json(&body)
             .send()
@@ -188,7 +186,7 @@ impl TranslateEngine {
                 "target": cfg.target_lang.to_lowercase(),
                 "format": "text"
             });
-            let resp = self.http.post(url).json(&body).send().await?;
+            let resp = self.http.post(url).timeout(std::time::Duration::from_secs(25)).json(&body).send().await?;
             if !resp.status().is_success() {
                 return Err(anyhow!("Google Cloud Translate HTTP {}", resp.status()));
             }
@@ -213,7 +211,7 @@ impl TranslateEngine {
         for text in texts {
             let resp = self
                 .http
-                .get(endpoint)
+                .get(endpoint).timeout(std::time::Duration::from_secs(25))
                 .query(&[
                     ("client", "gtx"),
                     ("sl", "auto"),
@@ -266,7 +264,7 @@ impl TranslateEngine {
             if !cfg.api_key.trim().is_empty() {
                 body["api_key"] = json!(cfg.api_key.trim());
             }
-            let resp = self.http.post(endpoint).json(&body).send().await?;
+            let resp = self.http.post(endpoint).timeout(std::time::Duration::from_secs(25)).json(&body).send().await?;
             if !resp.status().is_success() {
                 return Err(anyhow!("LibreTranslate вернул HTTP {}", resp.status()));
             }
@@ -310,7 +308,7 @@ impl TranslateEngine {
             ]
         });
 
-        let mut req = self.http.post(endpoint).json(&body);
+        let mut req = self.http.post(endpoint).timeout(std::time::Duration::from_secs(25)).json(&body);
         if !cfg.api_key.trim().is_empty() {
             req = req.header("Authorization", format!("Bearer {}", cfg.api_key.trim()));
         }
@@ -362,7 +360,7 @@ impl TranslateEngine {
         }
         let resp = self
             .http
-            .post(endpoint)
+            .post(endpoint).timeout(std::time::Duration::from_secs(25))
             .header("Authorization", format!("Api-Key {}", cfg.api_key.trim()))
             .json(&body)
             .send()
@@ -398,7 +396,7 @@ impl TranslateEngine {
         let body: Vec<Value> = texts.iter().map(|t| json!({ "Text": t })).collect();
         let mut req = self
             .http
-            .post(url)
+            .post(url).timeout(std::time::Duration::from_secs(25))
             .header("Ocp-Apim-Subscription-Key", cfg.api_key.trim())
             .json(&body);
         if !cfg.folder_id.trim().is_empty() {

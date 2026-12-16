@@ -41,9 +41,7 @@ impl GitHubClient {
         api_base: &str,
         oauth_base: &str,
     ) -> Result<Self> {
-        let http = Client::builder()
-            .timeout(std::time::Duration::from_secs(20))
-            .build()?;
+        let http = crate::shared_http()?;
         let initial_limit = if token.is_some() { 5000 } else { 60 };
         Ok(Self {
             http,

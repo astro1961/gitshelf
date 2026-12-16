@@ -44,9 +44,7 @@ impl ImageCache {
             .join("gitshelf")
             .join("images");
         fs::create_dir_all(&dir)?;
-        let http = Client::builder()
-            .timeout(std::time::Duration::from_secs(15))
-            .build()?;
+        let http = crate::shared_http()?;
         let dir_bg = dir.clone();
         std::thread::spawn(move || {
             let _ = prune_disk_cache(&dir_bg, MAX_DISK_CACHE_BYTES, TARGET_DISK_CACHE_BYTES);
@@ -74,7 +72,7 @@ impl ImageCache {
         } else {
             let mut resp = self
                 .http
-                .get(url)
+                .get(url).timeout(std::time::Duration::from_secs(15))
                 .header("User-Agent", "gitshelf/0.1.0")
                 .send()
                 .await?;
