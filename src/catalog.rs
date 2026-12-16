@@ -64,21 +64,21 @@ pub fn filter_catalog(apps: &[AppSummary], filter: &CatalogFilter) -> Vec<AppSum
         .cloned()
         .collect();
 
-    match filter.nav_section.as_str() {
-        "popular" => out.sort_by_key(|a| std::cmp::Reverse(a.stars)),
-        "new" => out.sort_by(|a, b| b.pushed_at.cmp(&a.pushed_at)),
-        _ => match filter.sort_by.as_str() {
-            "stars" => out.sort_by_key(|a| std::cmp::Reverse(a.stars)),
-            "updated" => out.sort_by(|a, b| b.pushed_at.cmp(&a.pushed_at)),
-            _ => out.sort_by(|a, b| {
-                let score_a = a.stars.saturating_mul(2) + (a.downloads / 1000);
-                let score_b = b.stars.saturating_mul(2) + (b.downloads / 1000);
-                score_b.cmp(&score_a)
-            }),
-        },
-    }
-
+    sort_catalog(&mut out, &filter.sort_by);
     out
+}
+
+pub fn sort_catalog(apps: &mut [AppSummary], mode: &str) {
+    use std::cmp::Reverse;
+    match mode {
+        "stars" => apps.sort_by_key(|a| Reverse(a.stars)),
+        "updated" => apps.sort_by_cached_key(|a| {
+            Reverse(chrono::DateTime::parse_from_rfc3339(&a.pushed_at).ok())
+        }),
+        _ => apps.sort_by_key(|a| {
+            Reverse(u128::from(a.stars) + 10 * u128::from(a.forks) + u128::from(a.downloads / 1000))
+        }),
+    }
 }
 
 pub fn category_label(id: &str) -> &'static str {
@@ -180,6 +180,19 @@ pub fn build_github_search_plan(
                 .to_string();
             parts.push(format!("pushed:>{cutoff}"));
             parts.push("stars:>20".into());
+            if filter.sort_by == "stars" {
+                if let Some(max) = star_cursor {
+                    if max <= 20 { return None; }
+                    parts.pop();
+                    parts.push(format!("stars:21..{max}"));
+                }
+                ("stars", true)
+            } else {
+                ("updated", false)
+            }
+        }
+        "popular" if filter.sort_by == "updated" => {
+            parts.push("stars:>100".into());
             ("updated", false)
         }
         "popular" => {

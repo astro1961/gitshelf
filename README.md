@@ -16,6 +16,8 @@ Installation and updates open `paru` or `yay` in a terminal with `-S --aur --nee
 
 Run `cargo test --lib live_aur -- --ignored --nocapture` to check the public API and local version lookup without installing packages.
 
+For repository catalogs, **TOP** ranks loaded projects by stars + 10 × forks + one point per thousand downloads. **STARS** sorts by stars and **UPDATED** by last update, newest first. Offline Codeberg picks use a snapshot from 2026-12-17.
+
 ## Codeberg, Forgejo and Gitea
 
 Use the **Источник** buttons above the catalog to switch between GitHub, Codeberg, Flathub and AUR even with the sidebar collapsed. Choose **+ Свой сервер** to enter a Forgejo or Gitea hostname and click **Открыть**. Clear the field to return to Codeberg.

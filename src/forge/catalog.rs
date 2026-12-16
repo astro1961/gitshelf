@@ -14,42 +14,96 @@ const FRESH: i64 = 15 * 60;
 const STALE: i64 = 7 * 24 * 60 * 60;
 
 // No requests are made for these entries until a user opens a card.
-const PICKS: &[(&str, &str, &str)] = &[
+// Public API snapshot, 2026-12-17.
+const PICKS: &[(&str, u64, u64, &str, &str, &str)] = &[
     (
         "forgejo/forgejo",
+        5946,
+        1067,
+        "2026-12-16T21:15:57Z",
         "dev",
         "Сервер для совместной работы над Git-проектами",
     ),
-    ("dnkl/foot", "dev", "Терминал для Wayland"),
+    (
+        "dnkl/foot",
+        2399,
+        268,
+        "2026-12-14T14:18:08Z",
+        "dev",
+        "Терминал для Wayland",
+    ),
     (
         "dnkl/fuzzel",
+        1013,
+        89,
+        "2026-12-14T13:49:30Z",
         "utils",
         "Запуск приложений и поиск в Wayland",
     ),
     (
         "kramo/cartridges",
+        73,
+        15,
+        "2026-09-03T11:03:02Z",
         "media",
         "Библиотека игр и лаунчер для Linux",
     ),
     (
         "mikf/gallery-dl",
+        621,
+        117,
+        "2026-12-16T16:46:35Z",
         "network",
         "Загрузка галерей и подборок изображений из терминала",
     ),
     (
         "ravachol/kew",
+        301,
+        44,
+        "2026-12-11T20:56:30Z",
         "media",
         "Музыкальный проигрыватель для терминала",
     ),
-    ("LGFae/awww", "utils", "Управление обоями в Wayland"),
-    ("dnkl/fnott", "utils", "Уведомления рабочего стола Wayland"),
+    (
+        "LGFae/awww",
+        490,
+        29,
+        "2026-12-01T00:26:01Z",
+        "utils",
+        "Управление обоями в Wayland",
+    ),
+    (
+        "dnkl/fnott",
+        195,
+        31,
+        "2026-12-14T13:53:04Z",
+        "utils",
+        "Уведомления рабочего стола Wayland",
+    ),
     (
         "forgejo-contrib/forgejo-cli",
+        592,
+        96,
+        "2026-12-15T16:31:08Z",
         "dev",
         "Клиент командной строки для Forgejo",
     ),
-    ("fairyglade/ly", "utils", "Текстовый экран входа в систему"),
-    ("naev/naev", "media", "Космическая ролевая игра"),
+    (
+        "fairyglade/ly",
+        782,
+        85,
+        "2026-12-16T00:05:32Z",
+        "utils",
+        "Текстовый экран входа в систему",
+    ),
+    (
+        "naev/naev",
+        82,
+        27,
+        "2026-12-16T02:32:50Z",
+        "media",
+        "Космическая ролевая игра",
+    ),
 ];
 
 pub(super) const LOCAL_TAG: &str = "Codeberg";
@@ -58,8 +112,8 @@ fn picks(query: &str) -> PagedRepos {
     let query = query.to_lowercase();
     let items: Vec<_> = PICKS
         .iter()
-        .filter(|(key, _, desc)| format!("{key} {desc}").to_lowercase().contains(&query))
-        .map(|(key, category, description)| {
+        .filter(|(key, .., desc)| format!("{key} {desc}").to_lowercase().contains(&query))
+        .map(|(key, stars, forks, updated, category, description)| {
             let (owner, repo) = key.split_once('/').unwrap();
             AppSummary {
                 owner: format!("{CODEBERG}/{owner}"),
@@ -68,14 +122,14 @@ fn picks(query: &str) -> PagedRepos {
                 description: (*description).into(),
                 category: (*category).into(),
                 platforms: vec!["linux".into()],
-                stars: 0,
-                forks: 0,
+                stars: *stars,
+                forks: *forks,
                 open_issues: 0,
                 downloads: 0,
                 latest_version: String::new(),
                 best_format: LOCAL_TAG.into(),
                 license: "—".into(),
-                pushed_at: String::new(),
+                pushed_at: (*updated).into(),
                 default_branch: String::new(),
                 is_new: false,
                 avatar_url: String::new(),
@@ -189,6 +243,18 @@ mod tests {
     use crate::forge::retry_at;
     use serde_json::json;
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+
+    #[test]
+    fn local_picks_have_three_distinct_orders() {
+        let orders = ["popular", "stars", "updated"].map(|mode| {
+            let mut apps = picks("").items;
+            crate::catalog::sort_catalog(&mut apps, mode);
+            apps.into_iter().map(|a| a.repo).collect::<Vec<_>>()
+        });
+        assert_ne!(orders[0], orders[1]);
+        assert_ne!(orders[1], orders[2]);
+        assert_ne!(orders[0], orders[2]);
+    }
 
     #[test]
     fn retry_after_formats() {

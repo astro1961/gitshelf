@@ -6,7 +6,7 @@ use anyhow::Result;
 use gitshelf::asset_ranker::{HostEnv, detect_supported_platforms, select_release_assets};
 use gitshelf::catalog::{
     CatalogFilter, SEARCH_PER_PAGE, SearchWindowCursor, build_github_search_plan, filter_catalog,
-    load_seed_catalog, merge_unique_apps,
+    load_seed_catalog, merge_unique_apps, sort_catalog,
 };
 use gitshelf::config::{AppConfig, TranslateProviderKind};
 use gitshelf::db::{NewsBatch, StoreDb};
@@ -664,8 +664,9 @@ impl AppState {
     }
 
     fn visible_apps(&self) -> Vec<AppSummary> {
-        match self.filter.nav_section.as_str() {
-            "aur" | "forge" | "flathub" => self.feed.remote_apps.clone(),
+        let mut apps = match self.filter.nav_section.as_str() {
+            "aur" | "flathub" => return self.feed.remote_apps.clone(),
+            "forge" => self.feed.remote_apps.clone(),
             "starred" => filter_catalog(&self.starred_apps, &self.filter),
             "installed" => {
                 let mut list: Vec<AppSummary> = self
@@ -717,7 +718,9 @@ impl AppState {
                     list
                 }
             }
-        }
+        };
+        sort_catalog(&mut apps, &self.filter.sort_by);
+        apps
     }
 
     fn active_raw_blocks(&self) -> &[ReadmeBlock] {
@@ -790,7 +793,7 @@ fn to_ui_app_item(
         initials: app.initials().into(),
         description: app.description.clone().into(),
         category: app.category.clone().into(),
-        stars_text: if app.best_format == "Codeberg" { "—".into() } else { format_compact_count(app.stars).into() },
+        stars_text: format_compact_count(app.stars).into(),
         downloads_text: if app.downloads > 0 {
             format_compact_count(app.downloads).into()
         } else {
@@ -2325,42 +2328,35 @@ fn main() -> Result<()> {
                             let w_ui = w_weak.clone();
                             let _ = slint::invoke_from_event_loop(move || {
                                 if let Some(w) = w_ui.upgrade() {
-                                    let start_idx = w.get_catalog_items().row_count();
-                                    let mut missing_icons = Vec::new();
-                                    let (ui_batch, flags) = {
-                                        let s = st_ui.lock().unwrap();
-                                        if s.feed.generation != feed_gen {
-                                            return;
-                                        }
-                                        // A news refresh can rebuild the list between merging
-                                        // this page and running its queued UI callback.
-                                        let visible_added = if s.filter.nav_section == "new"
-                                            && start_idx >= s.visible_apps().len()
-                                        {
-                                            &[][..]
-                                        } else {
-                                            visible_added.as_slice()
-                                        };
-                                        let batch: Vec<UiAppItem> = visible_added
-                                            .iter()
-                                            .enumerate()
-                                            .map(|(i, app)| {
-                                                let key = app.full_name().to_lowercase();
-                                                let inst = s.installed_map.get(&key);
-                                                let img = ic_ui.get_image(&key);
-                                                if img.is_none() {
-                                                    let url = app.effective_avatar_url();
-                                                    if !url.is_empty() {
-                                                        missing_icons.push((key, url));
-                                                    }
+                                    let s = st_ui.lock().unwrap();
+                                    if s.feed.generation != feed_gen {
+                                        return;
+                                    }
+                                    if matches!(s.filter.nav_section.as_str(), "aur" | "flathub") {
+                                        // These providers rank results before pagination.
+                                        let start = w.get_catalog_items().row_count();
+                                        let mut missing = Vec::new();
+                                        let batch = visible_added.iter().enumerate().map(|(i, app)| {
+                                            let key = app.full_name().to_lowercase();
+                                            let img = ic_ui.get_image(&key);
+                                            if img.is_none() {
+                                                let url = app.effective_avatar_url();
+                                                if !url.is_empty() {
+                                                    missing.push((key.clone(), url));
                                                 }
-                                                to_ui_app_item(app, start_idx + i, inst, img)
-                                            })
-                                            .collect();
-                                        (batch, snapshot_feed_flags(&s))
-                                    };
-                                    append_catalog_batch_ui(&w, ui_batch, &flags, &ic_ui);
-                                    ic_ui.prefetch(&rt_ui, w.as_weak(), missing_icons);
+                                            }
+                                            to_ui_app_item(app, start + i, s.installed_map.get(&key), img)
+                                        }).collect();
+                                        let flags = snapshot_feed_flags(&s);
+                                        drop(s);
+                                        append_catalog_batch_ui(&w, batch, &flags, &ic_ui);
+                                        ic_ui.prefetch(&rt_ui, w.as_weak(), missing);
+                                    } else {
+                                        // A new page may outrank cards already on screen.
+                                        let snap = snapshot_catalog_ui(&s, Some(&ic_ui));
+                                        drop(s);
+                                        apply_catalog_snapshot_ui(&w, snap, Some((&ic_ui, &rt_ui)));
+                                    }
                                     w.set_searching(false);
                                     w.set_rate_limit_text(format!("GH API {rem}/{lim}").into());
                                     w.set_status_text("READY".into());
