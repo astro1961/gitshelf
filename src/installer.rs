@@ -172,7 +172,7 @@ fn run_flatpak_install(command: &mut std::process::Command) -> Result<()> {
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
         return Err(anyhow!(
-            "flatpak install завершился с ошибкой{}",
+            "Flatpak завершился с ошибкой{}",
             if stderr.is_empty() {
                 String::new()
             } else {
@@ -640,17 +640,27 @@ impl AppInstaller {
             crate::flatpak::bundle_ref(downloaded_file)?
         } else {
             let spec = parse_flatpakref(&fs::read_to_string(downloaded_file)?)?;
+            if app.owner == crate::sources::FLATHUB && (spec.name != app.repo || spec.branch.as_deref() != Some("stable")) {
+                return Err(anyhow!("Идентификатор или ветка Flatpak не совпадает с карточкой Flathub"));
+            }
             match spec.branch {
                 Some(b) => format!("{}//{b}", spec.name),
                 None => spec.name,
             }
         };
 
-        run_flatpak_install(
-            std::process::Command::new("flatpak")
-                .args(["install", "--user", "-y"])
-                .arg(downloaded_file),
-        )?;
+        if app.owner == crate::sources::FLATHUB && self.db.get_installed(&app.full_name())?.is_some() {
+            run_flatpak_install(
+                std::process::Command::new("flatpak")
+                    .args(["update", "--user", "-y", &query_ref]),
+            )?;
+        } else {
+            run_flatpak_install(
+                std::process::Command::new("flatpak")
+                    .args(["install", "--user", "-y"])
+                    .arg(downloaded_file),
+            )?;
+        }
 
         let info_out = std::process::Command::new("flatpak")
             .args(["info", "--user", "--show-ref", &query_ref])

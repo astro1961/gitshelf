@@ -565,6 +565,13 @@ impl GitHubClient {
         let installed = self.db.list_installed()?;
         let mut updates = 0usize;
         for app in installed {
+            if let Some(id) = app.full_name.strip_prefix("flathub.org/") {
+                if let Ok(version) = crate::sources::latest(id).await {
+                    self.db.set_latest_available(&app.full_name, &version)?;
+                    updates += usize::from(version != app.version);
+                }
+                continue;
+            }
             if let Some((owner, repo)) = app.full_name.split_once('/')
                 && let Ok(releases) = self.fetch_releases(owner, repo).await
                 && let Some(latest) = releases.iter().find(|r| !r.prerelease).or_else(|| releases.first())

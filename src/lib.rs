@@ -8,6 +8,7 @@ pub mod image_cache;
 pub mod installer;
 pub mod models;
 pub mod readme_parser;
+pub mod sources;
 pub mod theme;
 pub mod translate;
 

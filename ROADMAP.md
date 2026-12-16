@@ -7,11 +7,12 @@ This document tracks planned features, architectural improvements, and technical
 ## v0.2.0 — Multi-Source App Store & Modular Core
 
 ### 1. Pluggable App Sources (`SourceProvider` Trait)
-Decouple catalog discovery and app details from GitHub behind a unified `SourceProvider` interface (`search`, `fetch_details`, `fetch_releases`, `fetch_readme`) and add a **Sources** filter section to the sidebar alongside Platforms and Categories.
+- [x] Route GitHub and Flathub through `SourceProvider`. Search returns a page and cursor support. Details combine metadata, releases, README and star state.
+- [x] Add a dedicated Flathub sidebar entry, paginated search, AppStream screenshots and developer verification.
+- [x] Add user installation from stable Flathub references and update commands. Live search and metadata tests pass.
+- [ ] Verify install, update, launch and uninstall on a Flatpak host. Detect packaging-only updates.
+- [ ] Add a shared Sources filter for combined catalogs.
 
-- **Flathub (`flathub.org/api/v2`)**
-  - Fast JSON search & AppStream metadata (icons, screenshots, categories, verified developer badges — no strict GitHub rate limits).
-  - Direct user-space installation, updates, launch (`flatpak run`), and removal (`flatpak uninstall --user -y`).
 - **Codeberg / Forgejo / Gitea**
   - Single Gitea/Forgejo REST API (`/api/v1`) client supporting **Codeberg** and **user-configured self-hosted Forgejo/Gitea servers**.
   - Full parity with GitHub flow (releases, assets, stars, README).

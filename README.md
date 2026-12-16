@@ -1,10 +1,18 @@
 # GitShelf
 
-A fast, native **GitHub Apps Store** for **Linux**, built with **Rust + Slint**.
+A fast, native **GitHub and Flathub app store** for **Linux**, built with **Rust + Slint**.
 
 Browse GitHub releases with infinite scroll, inspect rich native-rendered READMEs with inline images and Lightbox preview, pick the right release asset for your system (or download binaries for Windows, macOS, and Android), translate READMEs on the fly, and install/update/uninstall Linux apps cleanly in one click — with built-in Catppuccin Mocha styling and optional live Omarchy theme sync.
 
 ![GitShelf Discovery Grid](docs/screenshots/grid.png)
+
+## Flathub
+
+Select **Flathub** in the sidebar with Linux or all platforms selected. Search results use Flathub ordering. Download counts show installations over the last month. A checkmark indicates developer verification by Flathub. Open an app to view AppStream details and screenshots.
+
+Install the Flatpak CLI to install, update, launch or remove apps for the current user. GitShelf downloads the stable `.flatpakref` directly from Flathub. Update checks compare AppStream release versions, so packaging-only revisions may be missed.
+
+Run `cargo test live_flathub -- --ignored` to check search, metadata and the GIMP installation reference without installing anything.
 
 ## Features
 
@@ -73,7 +81,7 @@ cargo run --features screenshots -- --screenshot out.png --view detail   # grid 
 
 See the full technical roadmap in [ROADMAP.md](ROADMAP.md). Key upcoming milestones:
 
-- [ ] **Multi-Source App Providers (`v0.2`)**: pluggable `SourceProvider` architecture for **Flathub**, **Codeberg / Forgejo / Gitea** (including self-hosted), **GitLab**, **AUR**, and **F-Droid / IzzyOnDroid**.
+- [ ] **Multi-Source App Providers (`v0.2`)**: pluggable `SourceProvider` architecture for **Codeberg / Forgejo / Gitea** (including self-hosted), **GitLab**, **AUR**, and **F-Droid / IzzyOnDroid**.
 - [ ] **Modular Architecture & Expanded Tests (`v0.2`)**: split `main.rs` into dedicated `app/`, `catalog/`, `sources/`, `installer/`, and `ui/` modules.
 - [ ] **Cross-Platform Desktop & Packaging (`v0.3`)**: native Windows & macOS builds, AUR `PKGBUILD`, and `.AppImage` releases.
 - [x] Removed unused `comrak` features, made screenshots optional and shared HTTP connections across GitHub, images and translation.

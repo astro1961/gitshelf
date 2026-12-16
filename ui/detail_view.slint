@@ -124,7 +124,7 @@ export component DetailView inherits Rectangle {
                             Rectangle { horizontal-stretch: 1; }
 
                             // Interactive GitHub Star Button
-                            PxChip {
+                            if root.owner != "flathub.org": PxChip {
                                 label: root.star-busy
                                     ? "★ …"
                                     : (root.starred ? ("★ STARRED · " + root.stars-text) : ("☆ STAR · " + root.stars-text));
@@ -136,7 +136,7 @@ export component DetailView inherits Rectangle {
                             }
 
                             PxChip {
-                                label: "↗ GITHUB";
+                                label: root.owner == "flathub.org" ? "↗ FLATHUB" : "↗ GITHUB";
                                 clickable: true;
                                 y: (parent.height - self.height) / 2;
                                 clicked => { root.open-github(); }
@@ -368,7 +368,14 @@ export component DetailView inherits Rectangle {
             }
 
             // 3. Stats Strip
-            HorizontalLayout {
+            if root.owner == "flathub.org": Text {
+                text: "FLATHUB  ·  " + root.full-name + "  ·  " + root.install-target-text;
+                font-family: Palette.font-family;
+                font-size: 12px;
+                color: Palette.green;
+                overflow: elide;
+            }
+            if root.owner != "flathub.org": HorizontalLayout {
                 spacing: 10px;
                 alignment: stretch;
 

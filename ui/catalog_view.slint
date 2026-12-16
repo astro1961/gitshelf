@@ -112,7 +112,7 @@ component AppGridCard inherits Rectangle {
 
                 HorizontalLayout {
                     spacing: 10px;
-                    HorizontalLayout {
+                    if root.item.owner != "flathub.org": HorizontalLayout {
                         spacing: 4px;
                         PxIcon {
                             source: @image-url("../assets/icons/star.svg");
@@ -290,7 +290,7 @@ component AppListRow inherits Rectangle {
             // Rating
             Text {
                 width: 116px;
-                text: "★ " + root.item.stars_text + " · ↓ " + root.item.downloads_text;
+                text: (root.item.owner == "flathub.org" ? "" : "★ " + root.item.stars_text + " · ") + "↓ " + root.item.downloads_text;
                 font-family: Palette.font-family;
                 font-size: 10.5px;
                 color: Palette.dark-fg;
@@ -384,7 +384,7 @@ component AppRailCard inherits Rectangle {
                         overflow: elide;
                     }
                     Text {
-                        text: "★ " + root.item.stars_text;
+                        text: root.item.owner == "flathub.org" ? "↓ " + root.item.downloads_text : "★ " + root.item.stars_text;
                         font-family: Palette.font-family;
                         font-size: 10px;
                         font-weight: 700;
@@ -475,7 +475,7 @@ export component TopBar inherits Rectangle {
                     clip: true;
 
                     if root.search-query == "" : Text {
-                        text: "Поиск репозитория или owner/repo (Enter)…";
+                        text: root.page-title == "FLATHUB" ? "Поиск приложений Flathub…" : "Поиск репозитория или owner/repo (Enter)…";
                         font-family: Palette.font-family;
                         font-size: 11.5px;
                         color: Palette.dark-fg;
@@ -528,7 +528,7 @@ export component TopBar inherits Rectangle {
             y: (parent.height - self.height) / 2;
         }
 
-        if !root.detail-open : PxChip {
+        if !root.detail-open && root.page-title != "FLATHUB" : PxChip {
             label: "SORT: " + root.sort-label + " ▾";
             clickable: true;
             y: (parent.height - self.height) / 2;

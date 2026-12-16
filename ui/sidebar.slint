@@ -259,6 +259,12 @@ export component Sidebar inherits Rectangle {
                     clicked => { root.select-nav("popular"); }
                 }
                 NavRow {
+                    label: "Flathub";
+                    icon: @image-url("../assets/icons/box.svg");
+                    active: root.active-nav == "flathub";
+                    clicked => { root.select-nav("flathub"); }
+                }
+                NavRow {
                     label: "Мои звёзды";
                     icon: @image-url("../assets/icons/star.svg");
                     active: root.active-nav == "starred";
@@ -459,6 +465,7 @@ export component Sidebar inherits Rectangle {
         PxIconButton { icon: @image-url("../assets/icons/compass.svg"); active: root.active-nav == "discover"; clicked => { root.select-nav("discover"); } }
         PxIconButton { icon: @image-url("../assets/icons/sparkle.svg"); active: root.active-nav == "new"; clicked => { root.select-nav("new"); } }
         PxIconButton { icon: @image-url("../assets/icons/flame.svg"); active: root.active-nav == "popular"; clicked => { root.select-nav("popular"); } }
+        PxIconButton { icon: @image-url("../assets/icons/box.svg"); active: root.active-nav == "flathub"; clicked => { root.select-nav("flathub"); } }
         PxIconButton { icon: @image-url("../assets/icons/star.svg"); active: root.active-nav == "starred"; clicked => { root.select-nav("starred"); } }
 
         Rectangle { height: 2px; background: Palette.lighter-bg; }

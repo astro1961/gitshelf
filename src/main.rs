@@ -1,3 +1,4 @@
+use gitshelf::sources::{FLATHUB, Flathub, SourceProvider};
 use anyhow::Result;
 use gitshelf::asset_ranker::{HostEnv, detect_supported_platforms, select_release_assets};
 use gitshelf::catalog::{
@@ -607,6 +608,7 @@ impl AppState {
         self.feed.scroll_reset_seq = self.feed.scroll_reset_seq.wrapping_add(1);
 
         match self.filter.nav_section.as_str() {
+            "flathub" => self.feed.cursor.reset(matches!(self.filter.platform.as_str(), "all" | "linux")),
             "installed" | "settings" => {
                 self.feed.cursor.reset(false);
             }
@@ -636,6 +638,7 @@ impl AppState {
 
     fn visible_apps(&self) -> Vec<AppSummary> {
         match self.filter.nav_section.as_str() {
+            "flathub" => self.feed.remote_apps.clone(),
             "starred" => filter_catalog(&self.starred_apps, &self.filter),
             "installed" => {
                 let mut list: Vec<AppSummary> = self
@@ -713,6 +716,9 @@ impl AppState {
             .find(|x| x.full_name().eq_ignore_ascii_case(full_name))
         {
             return Some(a.clone());
+        }
+        if self.filter.nav_section == "installed" {
+            return self.visible_apps().into_iter().find(|a| a.full_name().eq_ignore_ascii_case(full_name));
         }
         self.seed_apps
             .iter()
@@ -960,6 +966,7 @@ fn snapshot_catalog_ui(state: &AppState, icons: Option<&IconLoader>) -> CatalogU
         .filter(|i| i.has_update())
         .count() as i32;
     let page_title = match state.filter.nav_section.as_str() {
+        "flathub" => "FLATHUB",
         "new" => "НОВЫЕ РЕЛИЗЫ",
         "popular" => "ПОПУЛЯРНОЕ",
         "starred" => "МОИ ЗВЁЗДЫ",
@@ -1228,7 +1235,7 @@ fn refresh_selected_release_assets(
                 "{}  [{}] · {}",
                 r.asset.name,
                 r.badge,
-                format_bytes(r.asset.size)
+                if r.asset.size == 0 { "—".to_string() } else { format_bytes(r.asset.size) }
             )
             .into()
         })
@@ -1266,7 +1273,7 @@ fn update_selected_asset_cta(win: &MainWindow, state: &AppState) {
         let managed = is_direct_managed_install(r);
         let action_verb = if managed { "УСТАНОВИТЬ" } else { "СКАЧАТЬ" };
         win.set_detail_install_label(
-            format!("{action_verb} {version} · {}", format_bytes(r.asset.size)).into(),
+            format!("{action_verb} {version} · {}", if r.asset.size == 0 { "—".to_string() } else { format_bytes(r.asset.size) }).into(),
         );
         win.set_detail_asset_badge(format!("{version} · {}", r.badge).into());
 
@@ -1911,38 +1918,40 @@ fn main() -> Result<()> {
             let w_weak = weak.clone();
             let owner = app.owner.clone();
             let repo = app.repo.clone();
-            let branch = app.default_branch.clone();
             let target_full = app.full_name();
 
             rt.spawn(async move {
-                let (repo_res, rel_res, readme_res, star_res) = tokio::join!(
-                    gh_c.fetch_repository(&owner, &repo),
-                    gh_c.fetch_releases(&owner, &repo),
-                    gh_c.fetch_readme(&owner, &repo, &branch),
-                    gh_c.is_starred(&owner, &repo),
-                );
-
-                let (rem, lim) = gh_c.rate_limit();
-                let effective_branch = repo_res
-                    .as_ref()
-                    .map(|r| r.default_branch.clone())
-                    .unwrap_or_else(|_| branch.clone());
-
-                let parsed_doc = match readme_res {
-                    Ok(raw) => parse_readme(&raw, &RepoContext::new(&owner, &repo, &effective_branch)),
-                    Err(_) => ReadmeDocument::default(),
+                let result = if owner == FLATHUB {
+                    Flathub.fetch_details(&app).await
+                } else {
+                    gh_c.fetch_details(&app).await
                 };
-                let releases = rel_res.unwrap_or_default();
-                let starred = star_res.unwrap_or(false);
+                let details = match result {
+                    Ok(data) => data,
+                    Err(err) => {
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = w_weak.upgrade()
+                                && st_c.lock().unwrap().detail_generation == detail_gen
+                            {
+                                w.set_detail_readme_loading(false);
+                                w.set_status_text("ERROR".into());
+                                w.set_toast_message(format!("Flathub: {err}").into());
+                            }
+                        });
+                        return;
+                    }
+                };
+                let (rem, lim) = gh_c.rate_limit();
+                let parsed_doc = parse_readme(&details.readme, &RepoContext::new(&owner, &repo, &details.app.default_branch));
+                let releases = details.releases;
+                let starred = details.starred;
 
                 let (auto_tr, tr_cfg) = {
                     let mut st = st_c.lock().unwrap();
                     if st.detail_generation != detail_gen {
                         return;
                     }
-                    if let Ok(fresh_repo) = repo_res {
-                        st.current_app = Some(fresh_repo);
-                    }
+                    st.current_app = Some(details.app);
                     st.releases = releases;
                     st.readme_doc = parsed_doc.clone();
                     (
@@ -2070,42 +2079,15 @@ fn main() -> Result<()> {
                             false,
                         )
                     } else {
-                        let Some(plan) = cursor.search_plan(&filter, live_search)
-                        else {
-                            let mut s = st_c.lock().unwrap();
-                            if s.feed.generation == feed_gen {
-                                s.feed.loading_more = false;
-                                s.feed.cursor.has_more = false;
-                            }
-                            let st_ui = st_c.clone();
-                            let w_ui = w_weak.clone();
-                            let _ = slint::invoke_from_event_loop(move || {
-                                if let Some(w) = w_ui.upgrade() {
-                                    let flags = {
-                                        let s = st_ui.lock().unwrap();
-                                        if s.feed.generation != feed_gen {
-                                            return;
-                                        }
-                                        snapshot_feed_flags(&s)
-                                    };
-                                    apply_feed_flags_ui(&w, &flags);
-                                    w.set_searching(false);
-                                    w.set_status_text("READY".into());
-                                }
-                            });
-                            return;
+                        let result = if nav == "flathub" {
+                            Flathub.search(&filter, &cursor, live_search).await
+                        } else {
+                            gh_c.search(&filter, &cursor, live_search).await
                         };
-                        (
-                            gh_c.search_repositories_page(
-                                &plan.query,
-                                plan.sort,
-                                page,
-                                SEARCH_PER_PAGE,
-                                plan.filter_non_apps,
-                            )
-                            .await,
-                            plan.supports_star_cursor,
-                        )
+                        match result {
+                            Ok((page, supports)) => (Ok(page), supports),
+                            Err(err) => (Err(err), false),
+                        }
                     };
 
                     let (rem, lim) = gh_c.rate_limit();
@@ -2146,15 +2128,20 @@ fn main() -> Result<()> {
 
                                     let filter_snap = s.filter.clone();
                                     let is_live = s.feed.live_search;
-                                    s.feed.cursor.advance_search_page(
-                                        &filter_snap,
-                                        is_live,
-                                        supports_star_cursor,
-                                        SEARCH_PER_PAGE,
-                                        raw_count,
-                                        min_stars,
-                                        has_next,
-                                    );
+                                    if nav == "flathub" {
+                                        s.feed.cursor.has_more = has_next;
+                                        s.feed.cursor.next_page += 1;
+                                    } else {
+                                        s.feed.cursor.advance_search_page(
+                                            &filter_snap,
+                                            is_live,
+                                            supports_star_cursor,
+                                            SEARCH_PER_PAGE,
+                                            raw_count,
+                                            min_stars,
+                                            has_next,
+                                        );
+                                    }
                                     newly
                                 };
 
@@ -2502,6 +2489,9 @@ fn main() -> Result<()> {
                         snapshot_catalog_ui(&s, Some(&ic_in))
                     };
                     apply_catalog_snapshot_ui(&w, snap, Some((&ic_in, &rt_in)));
+                    if w.get_active_nav() == "flathub" {
+                        w.invoke_load_more();
+                    }
                 });
             });
         });
@@ -2544,7 +2534,8 @@ fn main() -> Result<()> {
                 return;
             }
 
-            if let Some((owner, repo)) = GitHubClient::parse_repo_input(&query) {
+            if st.lock().unwrap().filter.nav_section != "flathub"
+                && let Some((owner, repo)) = GitHubClient::parse_repo_input(&query) {
                 let feed_gen = {
                     let mut s = st.lock().unwrap();
                     s.filter.query = query.clone();
@@ -2676,6 +2667,7 @@ fn main() -> Result<()> {
                 let Some(ref app) = s.current_app else {
                     return;
                 };
+                if app.owner == FLATHUB { return; }
                 let cur_starred = w_weak
                     .upgrade()
                     .map(|w| w.get_detail_starred())
@@ -2730,7 +2722,11 @@ fn main() -> Result<()> {
         let st = state.clone();
         win.on_open_github(move || {
             if let Some(ref app) = st.lock().unwrap().current_app {
-                open_external_url(&format!("https://github.com/{}/{}", app.owner, app.repo));
+                if app.owner == FLATHUB {
+                    open_external_url(&format!("https://flathub.org/apps/{}", app.repo));
+                } else {
+                    open_external_url(&format!("https://github.com/{}/{}", app.owner, app.repo));
+                }
             }
         });
     }
@@ -3632,5 +3628,21 @@ mod engine_tests {
         assert_eq!(cache.map.len(), MAX_MEM_ICONS);
         assert!(!cache.map.contains_key("owner/app-0"));
         assert!(cache.map.contains_key(&format!("owner/app-{}", MAX_MEM_ICONS + 24)));
+    }
+
+    #[test]
+    fn switching_sources_resets_results_and_cursor() {
+        let mut state = AppState::new(AppConfig::default(), vec![], false);
+        state.filter.nav_section = "flathub".into();
+        state.reset_feed(false);
+        assert!(state.visible_apps().is_empty());
+        assert!(state.feed.cursor.has_more);
+        let generation = state.feed.generation;
+        state.feed.cursor.next_page = 5;
+        state.filter.nav_section = "discover".into();
+        state.reset_feed(false);
+        assert_ne!(generation,state.feed.generation);
+        assert_eq!(state.feed.cursor.next_page, 1);
+        assert!(!state.visible_apps().is_empty());
     }
 }
