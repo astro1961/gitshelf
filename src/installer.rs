@@ -62,7 +62,8 @@ pub fn is_direct_managed_install(ranked: &RankedAsset) -> bool {
     }
     match ranked.kind {
         AssetKind::AppImage | AssetKind::Archive | AssetKind::Binary => true,
-        AssetKind::Flatpak => ranked.asset.name.to_lowercase().ends_with(".flatpakref"),
+        AssetKind::Flatpak => ranked.asset.name.to_lowercase().ends_with(".flatpakref")
+            || crate::flatpak::bundles_available(),
         AssetKind::ArchPackage => false,
         _ => false,
     }
@@ -164,6 +165,25 @@ pub struct AppInstaller {
     paths: InstallPaths,
 }
 
+fn run_flatpak_install(command: &mut std::process::Command) -> Result<()> {
+    let out = command
+        .output()
+        .context("Flatpak не установлен или недоступен в PATH")?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(anyhow!(
+            "flatpak install завершился с ошибкой{}",
+            if stderr.is_empty() {
+                String::new()
+            } else {
+                format!(": {stderr}")
+            }
+        ));
+    }
+
+    Ok(())
+}
+
 impl AppInstaller {
     pub fn new(db: StoreDb, paths: InstallPaths) -> Result<Self> {
         let http = Client::builder()
@@ -194,7 +214,7 @@ impl AppInstaller {
             return Ok(InstallOutcome::DownloadedWithHint { path, hint_cmd });
         }
         if ranked.kind == AssetKind::Flatpak
-            && !ranked.asset.name.to_lowercase().ends_with(".flatpakref")
+            && !is_direct_managed_install(ranked)
         {
             let path = self
                 .download_asset_to_downloads(ranked, cancel, on_progress)
@@ -279,7 +299,7 @@ impl AppInstaller {
         fs::create_dir_all(&downloads_dir)?;
 
         let clean_name = sanitize_filename(&ranked.asset.name);
-        let part_path = downloads_dir.join(format!("{clean_name}.part"));
+        let part_path = downloads_dir.join(format!("{clean_name}.{}.part", unique_temp_tag()));
         let final_path = downloads_dir.join(&clean_name);
 
         on_progress(InstallProgress {
@@ -317,42 +337,53 @@ impl AppInstaller {
     where
         F: Fn(InstallProgress),
     {
-        let resp = self
-            .http
-            .get(url)
-            .header("User-Agent", "gitshelf/0.1.0")
-            .send()
-            .await
-            .context("ошибка загрузки файла релиза")?;
-        if !resp.status().is_success() {
-            return Err(anyhow!("Сервер вернул HTTP {} при скачивании", resp.status()));
-        }
-        let total = resp.content_length().unwrap_or(expected_size);
-        let mut file = tokio::fs::File::create(dest).await?;
-        let mut stream = resp.bytes_stream();
-        let mut downloaded = 0u64;
-        let mut last_reported = 0u64;
+        let mut created = false;
+        let result = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(anyhow!("Загрузка отменена")),
+            result = async {
+                let resp = self
+                    .http
+                    .get(url)
+                    .header("User-Agent", "gitshelf/0.1.0")
+                    .send()
+                    .await
+                    .context("ошибка загрузки файла релиза")?;
+                if !resp.status().is_success() {
+                    return Err(anyhow!("Сервер вернул HTTP {} при скачивании", resp.status()));
+                }
+                let total = resp.content_length().unwrap_or(expected_size);
+                // Keep exclusive creation and ownership tracking in one poll.
+                let mut file = tokio::fs::File::from_std(fs::File::create_new(dest)?);
+                created = true;
+                let mut stream = resp.bytes_stream();
+                let mut downloaded = 0u64;
+                let mut last_reported = 0u64;
 
-        while let Some(chunk) = stream.next().await {
-            if cancel.is_cancelled() {
-                drop(file);
-                let _ = tokio::fs::remove_file(dest).await;
-                return Err(anyhow!("Загрузка отменена"));
-            }
-            let bytes = chunk?;
-            file.write_all(&bytes).await?;
-            downloaded += bytes.len() as u64;
-            if downloaded.saturating_sub(last_reported) >= 65_536 || downloaded == total {
-                last_reported = downloaded;
-                on_progress(InstallProgress {
-                    downloaded,
-                    total,
-                    stage: "Скачивание…".into(),
-                });
-            }
+                while let Some(chunk) = stream.next().await {
+                    let bytes = chunk?;
+                    file.write_all(&bytes).await?;
+                    downloaded += bytes.len() as u64;
+                    if downloaded.saturating_sub(last_reported) >= 65_536 || downloaded == total {
+                        last_reported = downloaded;
+                        on_progress(InstallProgress {
+                            downloaded,
+                            total,
+                            stage: "Скачивание…".into(),
+                        });
+                    }
+                }
+                file.flush().await?;
+                if cancel.is_cancelled() {
+                    return Err(anyhow!("Загрузка отменена"));
+                }
+                Ok(())
+            } => result,
+        };
+        if created && result.is_err() {
+            let _ = tokio::fs::remove_file(dest).await;
         }
-        file.flush().await?;
-        Ok(())
+        result
     }
 
     /// Transactional synchronous installation stage:
@@ -377,7 +408,7 @@ impl AppInstaller {
 
         // Flatpak (.flatpakref) is installed via user flatpak CLI and tracked by exact confirmed app ref.
         if ranked.kind == AssetKind::Flatpak {
-            return self.install_flatpakref_file(app, version, ranked, downloaded_file);
+            return self.install_flatpak_file(app, version, ranked, downloaded_file);
         }
 
         let slug = sanitize_slug(&format!("{}-{}", app.owner, app.repo));
@@ -597,47 +628,30 @@ impl AppInstaller {
         }
     }
 
-    fn install_flatpakref_file(
+    fn install_flatpak_file(
         &self,
         app: &AppSummary,
         version: &str,
         ranked: &RankedAsset,
         downloaded_file: &Path,
     ) -> Result<InstalledApp> {
-        if !ranked.asset.name.to_lowercase().ends_with(".flatpakref") {
-            return Err(anyhow!(
-                "Поддерживается прямая установка только .flatpakref; .flatpak скачивается вручную"
-            ));
-        }
-        let content = fs::read_to_string(downloaded_file)
-            .context("не удалось прочитать файл .flatpakref")?;
-        let spec = parse_flatpakref(&content)?;
-
-        let out = std::process::Command::new("flatpak")
-            .args([
-                "install",
-                "--user",
-                "-y",
-                &downloaded_file.to_string_lossy(),
-            ])
-            .output()
-            .context("Flatpak не установлен или недоступен в PATH")?;
-        if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            return Err(anyhow!(
-                "flatpak install завершился с ошибкой{}",
-                if stderr.is_empty() {
-                    String::new()
-                } else {
-                    format!(": {stderr}")
-                }
-            ));
-        }
-
-        let query_ref = match &spec.branch {
-            Some(b) => format!("{}/{b}", spec.name),
-            None => spec.name.clone(),
+        let bundle = ranked.asset.name.to_lowercase().ends_with(".flatpak");
+        let query_ref = if bundle {
+            crate::flatpak::bundle_ref(downloaded_file)?
+        } else {
+            let spec = parse_flatpakref(&fs::read_to_string(downloaded_file)?)?;
+            match spec.branch {
+                Some(b) => format!("{}//{b}", spec.name),
+                None => spec.name,
+            }
         };
+
+        run_flatpak_install(
+            std::process::Command::new("flatpak")
+                .args(["install", "--user", "-y"])
+                .arg(downloaded_file),
+        )?;
+
         let info_out = std::process::Command::new("flatpak")
             .args(["info", "--user", "--show-ref", &query_ref])
             .output()
@@ -654,7 +668,7 @@ impl AppInstaller {
             .unwrap_or("")
             .trim()
             .to_string();
-        if !confirmed_ref.starts_with("app/") {
+        if !confirmed_ref.starts_with("app/") || (bundle && confirmed_ref != query_ref) {
             return Err(anyhow!(
                 "Неожиданный Flatpak ref (ожидался app/...): '{confirmed_ref}'"
             ));
@@ -1444,7 +1458,7 @@ IsRuntime=true
             kind: AssetKind::Flatpak,
             ..arch_pkg.clone()
         };
-        assert!(!is_direct_managed_install(&fp_bundle));
+        assert_eq!(is_direct_managed_install(&fp_bundle), crate::flatpak::bundles_available());
 
         let fp_ref = RankedAsset {
             asset: ReleaseAsset {
@@ -1455,5 +1469,31 @@ IsRuntime=true
             ..arch_pkg
         };
         assert!(is_direct_managed_install(&fp_ref));
+    }
+
+    #[test]
+    fn flatpak_command_failures() {
+        use std::process::Command;
+        assert!(run_flatpak_install(&mut Command::new("/missing/gitshelf-flatpak")).is_err());
+        assert!(run_flatpak_install(&mut Command::new("/bin/false")).is_err());
+    }
+
+    #[tokio::test]
+    async fn cancelled_download_removes_partial_file() {
+        use wiremock::{MockServer, Mock, ResponseTemplate, matchers::method};
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![1u8; 131072]))
+            .mount(&server).await;
+        let dir = TempDir::new().unwrap();
+        let db = StoreDb::open(&dir.path().join("inst.db")).unwrap();
+        let installer = AppInstaller::new(db, InstallPaths::default_user()).unwrap();
+        let path = dir.path().join("app.part");
+        let token = CancellationToken::new();
+        let result = installer.download_file(&server.uri(), &path, 131072, token.clone(),
+            &|_| token.cancel()).await;
+        assert!(token.is_cancelled());
+        assert!(result.is_err());
+        assert!(!path.exists());
     }
 }

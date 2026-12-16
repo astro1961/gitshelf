@@ -2,6 +2,7 @@ pub mod asset_ranker;
 pub mod catalog;
 pub mod config;
 pub mod db;
+mod flatpak;
 pub mod github;
 pub mod image_cache;
 pub mod installer;
