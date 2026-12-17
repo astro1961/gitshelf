@@ -446,6 +446,7 @@ impl AppInstaller {
                         &final_exec_path.to_string_lossy(),
                         "gitshelf",
                         &app.category,
+                        terminal_mode(&app.full_name()).is_some(),
                     );
                     desktop_spec = Some((desk, content));
                 }
@@ -490,6 +491,7 @@ impl AppInstaller {
                         &final_exec_path.to_string_lossy(),
                         "gitshelf",
                         &app.category,
+                        terminal_mode(&app.full_name()).is_some(),
                     );
                     desktop_spec = Some((desk, content));
                 }
@@ -763,9 +765,16 @@ impl AppInstaller {
         if app.install_kind == AssetKind::Archive.label() && !is_elf_executable(Path::new(&app.exec_path)) {
             return Err(anyhow!("Несовместимый файл. Переустановите приложение из Linux-сборки для {}", std::env::consts::ARCH));
         }
-        std::process::Command::new(&app.exec_path)
-            .spawn()
+        let mut command = if let Some(hold) = terminal_mode(&app.full_name) {
+            let mut cmd = crate::terminal::command(crate::terminal::find()?, hold)?;
+            cmd.arg(&app.exec_path);
+            cmd
+        } else {
+            std::process::Command::new(&app.exec_path)
+        };
+        let mut child = command.spawn()
             .with_context(|| format!("не удалось запустить {}", app.exec_path))?;
+        std::thread::spawn(move || { let _ = child.wait(); });
         Ok(())
     }
 }
@@ -943,12 +952,22 @@ fn has_desktop_in_dir(dir: &Path) -> bool {
     false
 }
 
+// Keep one-shot CLI output visible. Interactive editors close their own terminal.
+fn terminal_mode(full_name: &str) -> Option<bool> {
+    match full_name.to_ascii_lowercase().as_str() {
+        "neovim/neovim" | "junegunn/fzf" => Some(false),
+        "rtk-ai/rtk" | "burntsushi/ripgrep" | "yt-dlp/yt-dlp" | "ollama/ollama" => Some(true),
+        _ => None,
+    }
+}
+
 fn build_desktop_entry(
     name: &str,
     comment: &str,
     exec: &str,
     icon: &str,
     category: &str,
+    terminal: bool,
 ) -> String {
     let xdg_cat = match category {
         "dev" => "Development;",
@@ -961,7 +980,7 @@ fn build_desktop_entry(
     };
     let clean_comment = comment.replace('\n', " ");
     format!(
-        "[Desktop Entry]\nType=Application\nName={name}\nComment={clean_comment}\nExec=\"{exec}\"\nIcon={icon}\nTerminal=false\nCategories={xdg_cat}\n"
+        "[Desktop Entry]\nType=Application\nName={name}\nComment={clean_comment}\nExec=\"{exec}\"\nIcon={icon}\nTerminal={terminal}\nCategories={xdg_cat}\n"
     )
 }
 
@@ -1143,6 +1162,14 @@ mod tests {
         let bins = vec![PathBuf::from("helper"), PathBuf::from("bin/nvim")];
         assert_eq!(select_primary_binary(&bins, "neovim"), Some(bins[1].clone()));
         assert!(select_primary_binary(&bins, "other").is_none());
+    }
+
+    #[test]
+    fn cli_launch_modes() {
+        assert_eq!(terminal_mode("neovim/neovim"), Some(false));
+        assert_eq!(terminal_mode("rtk-ai/rtk"), Some(true));
+        assert_eq!(terminal_mode("other/neovim"), None);
+        assert!(build_desktop_entry("nvim", "", "/bin/nvim", "", "dev", true).contains("Terminal=true"));
     }
 
     fn sample_app() -> AppSummary {

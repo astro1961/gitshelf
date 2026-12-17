@@ -6,8 +6,8 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
+use crate::terminal::executable;
 use std::{
-    os::unix::fs::PermissionsExt,
     path::PathBuf,
     process::Command,
     sync::{Arc, Mutex},
@@ -247,17 +247,6 @@ impl SourceProvider for Aur {
     }
 }
 
-fn executable(name: &str) -> Option<PathBuf> {
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join(name))
-        .find(|path| {
-            path.is_file()
-                && path
-                    .metadata()
-                    .is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
-        })
-}
 fn helper() -> Option<&'static str> {
     ["paru", "yay"]
         .into_iter()
@@ -329,19 +318,7 @@ pub async fn status(app: &AppSummary) -> Status {
 
 fn install_command(name: &str, terminal: PathBuf, helper: PathBuf) -> Result<Command> {
     ensure!(valid(name), "Недопустимое имя пакета AUR");
-    let mut cmd = Command::new(&terminal);
-    match terminal.file_name().and_then(|s| s.to_str()) {
-        Some("xdg-terminal-exec") => {
-            cmd.args(["--hold", "--"]);
-        }
-        Some("alacritty") => {
-            cmd.args(["--hold", "-e"]);
-        }
-        Some("kitty") => {
-            cmd.arg("--hold");
-        }
-        _ => anyhow::bail!("Неизвестный терминал"),
-    }
+    let mut cmd = crate::terminal::command(terminal, true)?;
     cmd.arg(helper).args(["-S", "--aur", "--needed", name]);
     Ok(cmd)
 }
@@ -349,10 +326,7 @@ pub fn handoff(name: &str) -> Result<()> {
     let helper = helper()
         .and_then(executable)
         .context("Установите paru или yay")?;
-    let terminal = ["xdg-terminal-exec", "alacritty", "kitty"]
-        .into_iter()
-        .find_map(executable)
-        .context("Нужен xdg-terminal-exec, Alacritty или Kitty")?;
+    let terminal = crate::terminal::find()?;
     let mut child = install_command(name, terminal, helper)?
         .spawn()
         .context("Не удалось открыть терминал")?;

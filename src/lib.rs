@@ -25,3 +25,5 @@ fn shared_http() -> anyhow::Result<reqwest::Client> {
         .build()?;
     Ok(CLIENT.get_or_init(|| client).clone())
 }
+
+mod terminal;
