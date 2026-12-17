@@ -1,6 +1,6 @@
 # GitShelf
 
-A fast, native **GitHub, Codeberg, Flathub and AUR app store** for **Linux**, built with **Rust + Slint**.
+A fast, native **GitHub, Codeberg, GitLab, Flathub and AUR app store** for **Linux**, built with **Rust + Slint**.
 
 Browse GitHub releases with infinite scroll, inspect rich native-rendered READMEs with inline images and Lightbox preview, pick the right release asset for your system (or download binaries for Windows, macOS, and Android), translate READMEs on the fly, and install/update/uninstall Linux apps cleanly in one click — with built-in Catppuccin Mocha styling and optional live Omarchy theme sync.
 
@@ -18,9 +18,15 @@ Run `cargo test --lib live_aur -- --ignored --nocapture` to check the public API
 
 For repository catalogs, **TOP** ranks loaded projects by stars + 10 × forks + one point per thousand downloads. **STARS** sorts by stars and **UPDATED** by last update, newest first. Offline Codeberg picks use a snapshot from 2026-12-17.
 
+## GitLab
+
+Select **GitLab** above the catalog and press Enter to search public projects. Enter a namespace such as `gitlab-org/cli`, a nested project path or a full HTTPS project URL to open a specific project. GitShelf reads README.md, release links and explicit same-server Generic Package Registry links in release notes. GitLab-generated source archives are excluded. Projects without packaged binaries can still be browsed.
+
+For self-hosted GitLab, set the top-level `gitlab_host = "gitlab.example.org"` in `~/.config/gitshelf/config.toml` and restart. Use a dedicated HTTPS hostname serving API v4 at the root. Remove this setting to return to gitlab.com. Private projects and starring are unsupported.
+
 ## Codeberg, Forgejo and Gitea
 
-Use the **Источник** buttons above the catalog to switch between GitHub, Codeberg, Flathub and AUR even with the sidebar collapsed. Choose **+ Свой сервер** to enter a Forgejo or Gitea hostname and click **Открыть**. Clear the field to return to Codeberg.
+Use the **Источник** buttons above the catalog to switch between GitHub, Codeberg, GitLab, Flathub and AUR even with the sidebar collapsed. Choose **+ Свой сервер** to enter a Forgejo or Gitea hostname and click **Открыть**. Clear the field to return to Codeberg.
 
 Open **Codeberg / Gitea** and press Enter to search public repositories. Enter an exact project such as `forgejo/forgejo` or its full HTTPS URL to bypass repository search when Codeberg limits requests. Open the result to view README content and release attachments.
 
@@ -124,7 +130,7 @@ cargo run --features screenshots -- --screenshot out.png --view detail   # grid 
 
 See the full technical roadmap in [ROADMAP.md](ROADMAP.md). Key upcoming milestones:
 
-- [ ] **Multi-Source App Providers (`v0.2`)**: pluggable `SourceProvider` architecture for **GitLab** and **F-Droid / IzzyOnDroid**.
+- [ ] **Multi-Source App Providers (`v0.2`)**: pluggable `SourceProvider` architecture for **F-Droid / IzzyOnDroid**.
 - [ ] **Modular Architecture & Expanded Tests (`v0.2`)**: split `main.rs` into dedicated `app/`, `catalog/`, `sources/`, `installer/`, and `ui/` modules.
 - [ ] **Cross-Platform Desktop & Packaging (`v0.3`)**: native Windows & macOS builds, AUR `PKGBUILD`, and `.AppImage` releases.
 - [x] Removed unused `comrak` features, made screenshots optional and shared HTTP connections across GitHub, images and translation.

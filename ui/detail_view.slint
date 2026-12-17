@@ -11,6 +11,7 @@ export component DetailView inherits Rectangle {
     in property <bool> aur-enabled: false;
     callback refresh-aur();
     in property <bool> forge: false;
+    in property <bool> gitlab: false;
     in property <string> initials;
     in property <int> accent-index: 0;
     in property <image> icon;
@@ -128,7 +129,7 @@ export component DetailView inherits Rectangle {
                             Rectangle { horizontal-stretch: 1; }
 
                             // Interactive GitHub Star Button
-                            if !root.aur && root.owner != "flathub.org": PxChip {
+                            if !root.gitlab && !root.aur && root.owner != "flathub.org": PxChip {
                                 label: root.star-busy
                                     ? "★ …"
                                     : (root.starred ? ("★ STARRED · " + root.stars-text) : ("☆ STAR · " + root.stars-text));

@@ -594,7 +594,9 @@ impl GitHubClient {
                 continue;
             }
             let Some((owner, repo)) = app.full_name.rsplit_once('/') else { continue };
-            let releases = if owner.contains('/') {
+            let releases = if let Some(lab) = crate::gitlab::GitLab::for_owner(owner) {
+                lab.releases(owner, repo).await
+            } else if owner.contains('/') {
                 let Ok(forge) = crate::forge::Forge::for_owner(owner) else { continue };
                 forge.releases(owner, repo).await
             } else {

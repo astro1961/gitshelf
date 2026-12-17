@@ -19,8 +19,9 @@ This document tracks planned features, architectural improvements, and technical
   - [x] Switch sources above the catalog and configure a custom server in Settings.
   - [ ] Add a starred-project feed.
 - **GitLab (`gitlab.com` + Self-Hosted)**
-  - GitLab REST API v4 (`/api/v4/projects`, releases, Package Registry, raw README).
-  - Flexible asset extraction from both release `assets.links` and release notes / Generic Package Registry.
+  - [x] Public GitLab REST API v4 search, nested project URLs, releases, updates, raw README.md and configurable HTTPS host.
+  - [x] Release `assets.links` and explicit Generic Package Registry URLs in release notes.
+  - [ ] Browse packages independently of releases.
 - **AUR (`aur.archlinux.org/rpc/v5`)**
   - [x] RPC search, package metadata and local version comparison for Arch / Omarchy users.
   - [x] Interactive terminal handoff to `paru` or `yay` for installs and updates.

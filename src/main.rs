@@ -1,6 +1,7 @@
 mod touchpad;
 use gitshelf::aur::{self, AUR, Aur};
 use gitshelf::forge::Forge;
+use gitshelf::gitlab::GitLab;
 use gitshelf::sources::{FLATHUB, Flathub, SourceProvider};
 use anyhow::Result;
 use gitshelf::asset_ranker::{HostEnv, detect_supported_platforms, select_release_assets};
@@ -616,7 +617,7 @@ impl AppState {
         self.feed.scroll_reset_seq = self.feed.scroll_reset_seq.wrapping_add(1);
 
         match self.filter.nav_section.as_str() {
-            "forge" => self.feed.cursor.reset(true),
+            "forge" | "gitlab" => self.feed.cursor.reset(true),
             "aur" | "flathub" => self.feed.cursor.reset(matches!(self.filter.platform.as_str(), "all" | "linux")),
             "installed" | "settings" => {
                 self.feed.cursor.reset(false);
@@ -666,7 +667,7 @@ impl AppState {
     fn visible_apps(&self) -> Vec<AppSummary> {
         let mut apps = match self.filter.nav_section.as_str() {
             "aur" | "flathub" => return self.feed.remote_apps.clone(),
-            "forge" => self.feed.remote_apps.clone(),
+            "forge" | "gitlab" => self.feed.remote_apps.clone(),
             "starred" => filter_catalog(&self.starred_apps, &self.filter),
             "installed" => {
                 let mut list: Vec<AppSummary> = self
@@ -998,6 +999,7 @@ fn snapshot_catalog_ui(state: &AppState, icons: Option<&IconLoader>) -> CatalogU
         .filter(|i| i.has_update())
         .count() as i32;
     let page_title = match state.filter.nav_section.as_str() {
+        "gitlab" => "GITLAB",
         "forge" => if state.config.forge_host.is_empty() { "CODEBERG" } else { "FORGEJO / GITEA" },
         "aur" => "AUR",
         "flathub" => "FLATHUB",
@@ -1971,6 +1973,7 @@ fn main() -> Result<()> {
                 w.set_detail_name(app.name.clone().into());
                 w.set_detail_owner(app.owner.clone().into());
                 w.set_aur_enabled(false);
+                w.set_detail_gitlab(GitLab::for_owner(&app.owner).is_some());
                 w.set_detail_forge(app.owner.contains('/'));
                 w.set_detail_initials(app.initials().into());
                 w.set_detail_icon(cached_icon.unwrap_or_default());
@@ -2039,6 +2042,8 @@ fn main() -> Result<()> {
                     Aur::default().fetch_details(&app).await
                 } else if owner == FLATHUB {
                     Flathub.fetch_details(&app).await
+                } else if let Some(lab) = GitLab::for_owner(&owner) {
+                    lab.fetch_details(&app).await
                 } else if owner.contains('/') {
                     match Forge::for_owner(&owner) {
                         Ok(forge) => forge.fetch_details(&app).await,
@@ -2226,6 +2231,11 @@ fn main() -> Result<()> {
                             aur.search(&filter, &cursor, live_search).await
                         } else if nav == "flathub" {
                             Flathub.search(&filter, &cursor, live_search).await
+                        } else if nav == "gitlab" {
+                            match GitLab::configured() {
+                                Ok(lab) => lab.search(&filter, &cursor, live_search).await,
+                                Err(err) => Err(err),
+                            }
                         } else if nav == "forge" {
                             match Forge::configured() {
                                 Ok(forge) => forge.catalog_page(&db, &filter, &cursor).await.map(|(page, info)| {
@@ -2289,7 +2299,7 @@ fn main() -> Result<()> {
 
                                     let filter_snap = s.filter.clone();
                                     let is_live = s.feed.live_search;
-                                    if matches!(nav.as_str(), "aur" | "flathub" | "forge") {
+                                    if matches!(nav.as_str(), "aur" | "flathub" | "forge" | "gitlab") {
                                         s.feed.cursor.has_more = has_next;
                                         s.feed.cursor.next_page += 1;
                                     } else {
@@ -2707,7 +2717,7 @@ fn main() -> Result<()> {
                 return;
             }
 
-            if !matches!(st.lock().unwrap().filter.nav_section.as_str(), "aur" | "flathub" | "forge")
+            if !matches!(st.lock().unwrap().filter.nav_section.as_str(), "aur" | "flathub" | "forge" | "gitlab")
                 && let Some((owner, repo)) = GitHubClient::parse_repo_input(&query) {
                 let feed_gen = {
                     let mut s = st.lock().unwrap();

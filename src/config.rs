@@ -143,6 +143,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub forge_host: String,
     #[serde(default)]
+    pub gitlab_host: String,
+    #[serde(default)]
     pub forge_tokens: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     pub github_token: String,

@@ -52,6 +52,9 @@ impl RepoContext {
         let rel = trimmed
             .trim_start_matches("./")
             .trim_start_matches('/');
+        if crate::gitlab::GitLab::for_owner(&self.owner).is_some() {
+            return format!("https://{}/{}/-/raw/{}/{}", self.owner, self.repo, self.branch, rel);
+        }
         if self.owner.contains('/') {
             return format!("https://{}/{}/raw/branch/{}/{}", self.owner, self.repo, self.branch, rel);
         }

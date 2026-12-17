@@ -5,6 +5,7 @@ pub mod config;
 pub mod db;
 mod flatpak;
 pub mod forge;
+pub mod gitlab;
 pub mod github;
 pub mod image_cache;
 pub mod installer;

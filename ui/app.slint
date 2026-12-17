@@ -57,6 +57,7 @@ export component MainWindow inherits Window {
     in-out property <string> detail-owner: "";
     in-out property <bool> aur-enabled: false;
     in-out property <bool> detail-forge: false;
+    in-out property <bool> detail-gitlab: false;
     in-out property <string> detail-initials: "AP";
     in-out property <int> detail-accent-index: 0;
     in-out property <image> detail-icon;
@@ -330,6 +331,7 @@ export component MainWindow inherits Window {
                             for source in [
                                 { id: "discover", label: "GitHub" },
                                 { id: "forge", label: root.forge-host == "" ? "Codeberg" : "Forgejo / Gitea" },
+                                { id: "gitlab", label: "GitLab" },
                                 { id: "flathub", label: "Flathub" },
                                 { id: "aur", label: "AUR" },
                             ] : PxButton {
@@ -458,6 +460,7 @@ export component MainWindow inherits Window {
                                 name: root.detail-name;
                                 owner: root.detail-owner;
                                 forge: root.detail-forge;
+                                gitlab: root.detail-gitlab;
                                 aur-enabled: root.aur-enabled;
                                 refresh-aur => { root.app-selected(root.selected-full-name); }
                                 initials: root.detail-initials;
