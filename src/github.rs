@@ -68,7 +68,7 @@ impl GitHubClient {
 
     fn apply_headers(&self, mut req: reqwest::RequestBuilder, accept: &str) -> reqwest::RequestBuilder {
         req = req
-            .header(USER_AGENT, "gitshelf/0.1.0")
+            .header(USER_AGENT, concat!("gitshelf/", env!("CARGO_PKG_VERSION")))
             .header(ACCEPT, accept);
         if let Some(tok) = self.current_token() {
             req = req.header(AUTHORIZATION, format!("Bearer {tok}"));
@@ -141,7 +141,7 @@ impl GitHubClient {
             .http
             .post(url)
             .header(ACCEPT, "application/json")
-            .header(USER_AGENT, "gitshelf/0.1.0")
+            .header(USER_AGENT, concat!("gitshelf/", env!("CARGO_PKG_VERSION")))
             .form(&[("client_id", client_id), ("scope", "public_repo read:user")])
             .send()
             .await?;
@@ -169,7 +169,7 @@ impl GitHubClient {
             .http
             .post(url)
             .header(ACCEPT, "application/json")
-            .header(USER_AGENT, "gitshelf/0.1.0")
+            .header(USER_AGENT, concat!("gitshelf/", env!("CARGO_PKG_VERSION")))
             .form(&[
                 ("client_id", client_id),
                 ("device_code", device_code),

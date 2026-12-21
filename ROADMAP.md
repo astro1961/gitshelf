@@ -61,7 +61,7 @@ Split the monolithic `src/main.rs` into focused, independently testable modules:
 ## Launch & Marketing
 
 ### 1. Pre-Launch Packaging & Storefront
-- [ ] Complete UI/UX design polish pass before public announcement.
+- [x] Complete UI/UX design polish pass before public announcement.
 - [ ] Publish `v0.2.0` GitHub Release via GitHub Actions with `.AppImage` and `.tar.gz` artifacts.
 - [ ] Publish `gitshelf-bin` (and `gitshelf`) to AUR for 1-command installation (`paru -S gitshelf-bin` / `yay -S gitshelf-bin`).
 - [ ] Record a 20–30s demo video/GIF showcasing multi-source browsing (GitHub, GitLab, Codeberg, Flathub, AUR), 1-click install, README translation and live Omarchy theme switching.
