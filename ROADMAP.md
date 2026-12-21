@@ -14,30 +14,25 @@ This document tracks planned features, architectural improvements, and technical
 - [ ] Add a shared Sources filter for combined catalogs.
 
 - **Codeberg / Forgejo / Gitea**
-  - [x] Shared REST API client for public projects on Codeberg or a configured HTTPS Forgejo/Gitea server.
-  - [x] Search, direct lookup, releases, assets, updates, per-project stars and README.
-  - [x] Switch sources above the catalog and configure a custom server in Settings.
-  - [ ] Add a starred-project feed.
+  - [x] Shared REST API client for Codeberg or a configured HTTPS Forgejo/Gitea server with per-host token auth across all requests.
+  - [x] Search, direct lookup, releases, assets, updates, per-project stars, starred feed and README.
+  - [x] Switch sources above the catalog and configure server + access token in Settings.
 - **GitLab (`gitlab.com` + Self-Hosted)**
-  - [x] Public GitLab REST API v4 search, nested project URLs, releases, updates, raw README.md and configurable HTTPS host.
-  - [x] Release `assets.links` and explicit Generic Package Registry URLs in release notes.
-  - [ ] Browse packages independently of releases.
+  - [x] GitLab REST API v4 search, nested project URLs, releases, updates, README, Generic Package Registry, caching and configurable HTTPS host.
+  - [x] Personal Access Token & `glab` CLI import, profile verification, stars and Sidebar navigation.
 - **AUR (`aur.archlinux.org/rpc/v5`)**
   - [x] RPC search, package metadata and local version comparison for Arch / Omarchy users.
   - [x] Interactive terminal handoff to `paru` or `yay` for installs and updates.
   - [ ] Verify a complete interactive package transaction on a test system.
-- **F-Droid & IzzyOnDroid**
-  - Local SQLite-cached `index-v2.json` for fast, offline-capable verified Android APK browsing and downloads.
 - **Curated AppImage Catalogs (Optional)**
   - AppImageHub / AM-style curated indexes to surface verified Linux AppImages with fewer non-app repositories.
 
 ### 2. Architecture Decomposition
 Split the monolithic `src/main.rs` into focused, independently testable modules:
-- `app/{state, navigation, events}`
-- `catalog/{pagination, filters, search}`
-- `sources/{github, flathub, forgejo, gitlab}`
-- `installer/{appimage, archive, flatpak, transaction}`
-- `ui/{catalog, details, settings}`
+- [x] `src/http.rs` (service-specific pooled HTTP clients & stable hashing)
+- [x] `src/app/{mod, icons, state, sync, screenshot}.rs`
+- [x] `src/installer.rs` (async non-blocking install/uninstall, ELF/FUSE2 guards, README install guide fallback)
+- [x] `ui/settings_view.slint` (4-tab Settings with multi-service accounts)
 
 ### 3. Expanded Automated Test Coverage
 - [x] Download cancellation and partial-file cleanup tests.
