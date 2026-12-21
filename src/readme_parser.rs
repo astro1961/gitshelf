@@ -1,4 +1,4 @@
-use crate::models::{ReadmeBlock, ReadmeBlockKind, ReadmeDocument, ScreenshotItem};
+use crate::models::{InstallGuide, ReadmeBlock, ReadmeBlockKind, ReadmeDocument, ScreenshotItem};
 use comrak::nodes::{AstNode, ListType, NodeValue};
 use comrak::{Arena, Options, parse_document};
 use scraper::{ElementRef, Html, Selector};
@@ -734,13 +734,141 @@ impl<'a> ParserState<'a> {
 
     fn finalize(self) -> ReadmeDocument {
         let overview_blocks = build_overview_blocks(&self.full_blocks);
+        let install_guide = extract_install_guide(&self.full_blocks, self.ctx);
         ReadmeDocument {
             screenshots: self.screenshots,
             badges: self.badges,
             overview_blocks,
             full_blocks: self.full_blocks,
+            install_guide,
         }
     }
+}
+
+/// Extracts the "Installation" / "Quick Start" section and the best one-line install
+/// command (or `git clone` fallback) from parsed README blocks.
+pub fn extract_install_guide(full: &[ReadmeBlock], ctx: &RepoContext) -> InstallGuide {
+    let git_clone_cmd = match ctx.source {
+        RepoSourceKind::GitHub => format!("git clone https://github.com/{}/{}.git", ctx.owner, ctx.repo),
+        RepoSourceKind::GitLab | RepoSourceKind::Forgejo => {
+            format!("git clone https://{}/{}.git", ctx.owner, ctx.repo)
+        }
+        RepoSourceKind::Flathub | RepoSourceKind::Aur => String::new(),
+    };
+
+    let mut blocks = Vec::new();
+    let mut capture_level: Option<i32> = None;
+
+    for block in full {
+        if block.kind == ReadmeBlockKind::Heading {
+            if let Some(lvl) = capture_level {
+                if block.level <= lvl {
+                    break;
+                }
+            } else if is_install_section_heading(&block.text) {
+                capture_level = Some(block.level);
+            }
+        }
+        if capture_level.is_some() && block.kind != ReadmeBlockKind::BadgeStrip {
+            blocks.push(block.clone());
+        }
+    }
+
+    let quick_command = find_install_command(&blocks)
+        .or_else(|| find_install_command(&full[..full.len().min(35)]))
+        .unwrap_or_default();
+
+    InstallGuide {
+        blocks,
+        quick_command,
+        git_clone_cmd,
+    }
+}
+
+fn is_install_section_heading(text: &str) -> bool {
+    let lower = text.trim().to_lowercase();
+    let clean: String = lower
+        .chars()
+        .filter(|c| c.is_alphanumeric() || c.is_whitespace() || *c == '-' || *c == '/')
+        .collect();
+    let clean = clean.trim();
+    [
+        "install",
+        "installation",
+        "installing",
+        "quick start",
+        "quickstart",
+        "getting started",
+        "setup",
+        "how to install",
+        "установка",
+        "быстрый старт",
+        "как установить",
+        "сборка",
+        "build from source",
+        "building from source",
+    ]
+    .iter()
+    .any(|kw| clean == *kw || clean.starts_with(&format!("{kw} ")) || clean.contains(kw))
+}
+
+fn find_install_command(blocks: &[ReadmeBlock]) -> Option<String> {
+    let install_markers = [
+        "curl ",
+        "wget ",
+        "cargo install",
+        "cargo binstall",
+        "pipx install",
+        "pip install",
+        "uv tool install",
+        "brew install",
+        "paru ",
+        "yay ",
+        "pacman ",
+        "flatpak install",
+        "npm install -g",
+        "npm i -g",
+        "pnpm add -g",
+        "go install ",
+        "nix profile install",
+        "nix run ",
+        "git clone ",
+        "mise use",
+    ];
+    for block in blocks {
+        if block.kind != ReadmeBlockKind::CodeBlock {
+            continue;
+        }
+        let lang = block.secondary.trim().to_lowercase();
+        if !lang.is_empty()
+            && !matches!(
+                lang.as_str(),
+                "sh" | "bash" | "zsh" | "shell" | "console" | "fish" | "text" | "plain"
+            )
+        {
+            continue;
+        }
+        let cmd_lines: Vec<&str> = block
+            .text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(|l| l.strip_prefix("$ ").unwrap_or(l).trim())
+            .collect();
+        if cmd_lines.is_empty() {
+            continue;
+        }
+        let joined = cmd_lines.join(" && ");
+        let lower = joined.to_lowercase();
+        if install_markers.iter().any(|m| lower.contains(m)) {
+            return Some(if cmd_lines.len() <= 2 {
+                joined
+            } else {
+                cmd_lines[0].to_string()
+            });
+        }
+    }
+    None
 }
 
 /// Builds the clean Storefront "Обзор" view by stripping badge walls and developer-only
@@ -1194,5 +1322,43 @@ After text.
                 &ReadmeBlockKind::Paragraph,
             ]
         );
+    }
+
+    #[test]
+    fn extracts_installation_section_and_one_liner_command() {
+        let md = r#"
+# CoolTool
+
+Short summary.
+
+## Installation
+
+Install with one command:
+
+```bash
+# Quick installer
+curl -fsSL https://example.com/install.sh | sh
+```
+
+### From Cargo
+```sh
+cargo install cooltool
+```
+
+## Usage
+Run `cooltool`.
+"#;
+        let ctx = RepoContext::new("demo", "cooltool", "main");
+        let doc = parse_readme(md, &ctx);
+        assert!(!doc.install_guide.blocks.is_empty());
+        assert_eq!(
+            doc.install_guide.quick_command,
+            "curl -fsSL https://example.com/install.sh | sh"
+        );
+        assert_eq!(
+            doc.install_guide.git_clone_cmd,
+            "git clone https://github.com/demo/cooltool.git"
+        );
+        assert!(!doc.install_guide.blocks.iter().any(|b| b.text.contains("Usage")));
     }
 }

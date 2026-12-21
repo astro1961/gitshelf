@@ -82,6 +82,8 @@ pub enum AssetKind {
     Archive,
     Binary,
     ArchPackage,
+    DebPackage,
+    RpmPackage,
     Flatpak,
     ForeignLinuxPkg,
     OtherOs,
@@ -95,8 +97,10 @@ impl AssetKind {
             AssetKind::Archive => "Архив",
             AssetKind::Binary => "Бинарник",
             AssetKind::ArchPackage => "Arch pkg",
+            AssetKind::DebPackage => "DEB pkg",
+            AssetKind::RpmPackage => "RPM pkg",
             AssetKind::Flatpak => "Flatpak",
-            AssetKind::ForeignLinuxPkg => "Не для Arch",
+            AssetKind::ForeignLinuxPkg => "Другой дистр.",
             AssetKind::OtherOs => "Другая ОС",
             AssetKind::Auxiliary => "Служебный",
         }
@@ -191,11 +195,30 @@ pub struct ReadmeBlock {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct InstallGuide {
+    pub blocks: Vec<ReadmeBlock>,
+    pub quick_command: String,
+    pub git_clone_cmd: String,
+}
+
+impl InstallGuide {
+    pub fn primary_command(&self) -> &str {
+        if !self.quick_command.is_empty() {
+            &self.quick_command
+        } else {
+            &self.git_clone_cmd
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ReadmeDocument {
     pub screenshots: Vec<ScreenshotItem>,
     pub badges: Vec<String>,
     pub overview_blocks: Vec<ReadmeBlock>,
     pub full_blocks: Vec<ReadmeBlock>,
+    #[serde(default)]
+    pub install_guide: InstallGuide,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

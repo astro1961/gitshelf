@@ -82,6 +82,9 @@ export component MainWindow inherits Window {
     in-out property <bool> detail-show-all-platforms: false;
     in-out property <string> detail-asset-badge: "";
     in-out property <string> detail-install-label: "УСТАНОВИТЬ";
+    in-out property <bool> detail-source-only: false;
+    in-out property <string> detail-install-command: "";
+    in-out property <bool> detail-has-install-guide: false;
 
     in-out property <bool> detail-installed: false;
     in-out property <bool> detail-has-update: false;
@@ -152,6 +155,8 @@ export component MainWindow inherits Window {
     callback expand-all-readme();
     callback toggle-translate();
     callback copy-code(string);
+    callback copy-install-command();
+    callback open-install-guide();
     callback open-url(string);
     callback check-updates();
 
@@ -487,6 +492,9 @@ export component MainWindow inherits Window {
                                 show-all-platforms: root.detail-show-all-platforms;
                                 selected-asset-badge: root.detail-asset-badge;
                                 install-btn-label: root.detail-install-label;
+                                source-only: root.detail-source-only;
+                                install-command: root.detail-install-command;
+                                has-install-guide: root.detail-has-install-guide;
 
                                 installed: root.detail-installed;
                                 has-update: root.detail-has-update;
@@ -516,6 +524,8 @@ export component MainWindow inherits Window {
                                 set-readme-tab(t) => { root.set-readme-tab(t); }
                                 toggle-translate => { root.toggle-translate(); }
                                 copy-code(c) => { root.copy-code(c); }
+                                copy-install-command => { root.copy-install-command(); }
+                                open-install-guide => { root.open-install-guide(); }
                                 open-url(u) => { root.open-url(u); }
                                 close-detail => { root.close-detail(); }
                                 expand-all-readme => { root.expand-all-readme(); }

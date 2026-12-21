@@ -54,7 +54,7 @@ pub struct FlatpakRefSpec {
 }
 
 /// Returns true when the asset is installed & tracked directly by GitShelf.
-/// System packages (`.pkg.tar.zst`) and opaque `.flatpak` bundles without `libflatpak`
+/// System packages (`.pkg.tar.zst`, `.deb`, `.rpm`) and opaque `.flatpak` bundles without `libflatpak`
 /// are downloaded safely to `~/Downloads` with an escaped shell command instead.
 pub fn is_direct_managed_install(ranked: &RankedAsset) -> bool {
     if !ranked.compatible_linux {
@@ -64,7 +64,7 @@ pub fn is_direct_managed_install(ranked: &RankedAsset) -> bool {
         AssetKind::AppImage | AssetKind::Archive | AssetKind::Binary => true,
         AssetKind::Flatpak => ranked.asset.name.to_lowercase().ends_with(".flatpakref")
             || crate::flatpak::bundles_available(),
-        AssetKind::ArchPackage => false,
+        AssetKind::ArchPackage | AssetKind::DebPackage | AssetKind::RpmPackage => false,
         _ => false,
     }
 }
@@ -184,11 +184,72 @@ fn run_flatpak_install(command: &mut std::process::Command) -> Result<()> {
     Ok(())
 }
 
+async fn run_flatpak_command_async(
+    args: &[&str],
+    cancel: &CancellationToken,
+) -> Result<std::process::Output> {
+    use tokio::io::AsyncReadExt;
+
+    let mut child = tokio::process::Command::new("flatpak")
+        .args(args)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .context("Flatpak не установлен или недоступен в PATH")?;
+
+    let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
+    let stdout_task = tokio::spawn(async move {
+        let mut buf = Vec::new();
+        if let Some(ref mut s) = stdout_pipe {
+            let _ = s.read_to_end(&mut buf).await;
+        }
+        buf
+    });
+    let stderr_task = tokio::spawn(async move {
+        let mut buf = Vec::new();
+        if let Some(ref mut s) = stderr_pipe {
+            let _ = s.read_to_end(&mut buf).await;
+        }
+        buf
+    });
+
+    let status = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            stdout_task.abort();
+            stderr_task.abort();
+            return Err(anyhow!("Операция Flatpak отменена пользователем"));
+        }
+        res = child.wait() => res.context("Ошибка ожидания процесса Flatpak")?,
+    };
+
+    let stdout = stdout_task.await.unwrap_or_default();
+    let stderr = stderr_task.await.unwrap_or_default();
+    if !status.success() {
+        let err_str = String::from_utf8_lossy(&stderr).trim().to_string();
+        return Err(anyhow!(
+            "Flatpak завершился с ошибкой{}",
+            if err_str.is_empty() {
+                String::new()
+            } else {
+                format!(": {err_str}")
+            }
+        ));
+    }
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
 impl AppInstaller {
     pub fn new(db: StoreDb, paths: InstallPaths) -> Result<Self> {
-        let http = Client::builder()
-            .timeout(std::time::Duration::from_secs(300))
-            .build()?;
+        let http = crate::http::download_client()?;
         Ok(Self { http, db, paths })
     }
 
@@ -204,20 +265,45 @@ impl AppInstaller {
     where
         F: Fn(InstallProgress) + Send + Sync + 'static,
     {
-        // System packages (.pkg.tar.zst) and opaque .flatpak bundles:
+        self.install_asset_with_auth(app, version, ranked, cfg, None, None, cancel, on_progress)
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn install_asset_with_auth<F>(
+        &self,
+        app: &AppSummary,
+        version: &str,
+        ranked: &RankedAsset,
+        cfg: &InstallConfig,
+        auth_header: Option<(String, String)>,
+        icon_bytes: Option<Vec<u8>>,
+        cancel: CancellationToken,
+        on_progress: F,
+    ) -> Result<InstallOutcome>
+    where
+        F: Fn(InstallProgress) + Send + Sync + 'static,
+    {
+        // System packages (.pkg.tar.zst, .deb, .rpm) and opaque .flatpak bundles:
         // download cleanly to ~/Downloads and show an escaped command without writing to installed_apps.
-        if ranked.kind == AssetKind::ArchPackage {
+        if matches!(
+            ranked.kind,
+            AssetKind::ArchPackage | AssetKind::DebPackage | AssetKind::RpmPackage
+        ) {
             let path = self
-                .download_asset_to_downloads(ranked, cancel, on_progress)
+                .download_asset_with_auth(ranked, auth_header, cancel, on_progress)
                 .await?;
-            let hint_cmd = format!("sudo pacman -U {}", shell_quote(&path));
+            let hint_cmd = match ranked.kind {
+                AssetKind::ArchPackage => format!("sudo pacman -U {}", shell_quote(&path)),
+                AssetKind::DebPackage => format!("sudo apt install {}", shell_quote(&path)),
+                AssetKind::RpmPackage => format!("sudo dnf install {}", shell_quote(&path)),
+                _ => unreachable!(),
+            };
             return Ok(InstallOutcome::DownloadedWithHint { path, hint_cmd });
         }
-        if ranked.kind == AssetKind::Flatpak
-            && !is_direct_managed_install(ranked)
-        {
+        if ranked.kind == AssetKind::Flatpak && !is_direct_managed_install(ranked) {
             let path = self
-                .download_asset_to_downloads(ranked, cancel, on_progress)
+                .download_asset_with_auth(ranked, auth_header, cancel, on_progress)
                 .await?;
             let hint_cmd = format!("flatpak install --user {}", shell_quote(&path));
             return Ok(InstallOutcome::DownloadedWithHint { path, hint_cmd });
@@ -251,6 +337,7 @@ impl AppInstaller {
             &ranked.asset.browser_download_url,
             &download_path,
             ranked.asset.size,
+            auth_header.as_ref(),
             cancel.clone(),
             &on_progress,
         )
@@ -266,25 +353,60 @@ impl AppInstaller {
         on_progress(InstallProgress {
             downloaded: ranked.asset.size,
             total: ranked.asset.size,
-            stage: "Установка…".into(),
+            stage: if ranked.kind == AssetKind::Flatpak {
+                "Установка Flatpak…".into()
+            } else {
+                "Установка…".into()
+            },
         });
 
-        let installed = self.install_downloaded_file(
-            app,
-            version,
-            ranked,
-            &final_download,
-            &app_dir,
-            cfg,
-        )?;
+        let installed = if ranked.kind == AssetKind::Flatpak {
+            self.install_flatpak_async(app, version, ranked, &final_download, &cancel)
+                .await?
+        } else {
+            let me = self.clone();
+            let app_c = app.clone();
+            let ver_c = version.to_string();
+            let ranked_c = ranked.clone();
+            let final_c = final_download.clone();
+            let app_dir_c = app_dir.clone();
+            let cfg_c = cfg.clone();
+            tokio::task::spawn_blocking(move || {
+                me.install_downloaded_file_with_icon(
+                    &app_c,
+                    &ver_c,
+                    &ranked_c,
+                    &final_c,
+                    &app_dir_c,
+                    &cfg_c,
+                    icon_bytes.as_deref(),
+                )
+            })
+            .await
+            .context("ошибка фоновой задачи установки")??
+        };
 
         Ok(InstallOutcome::Installed(Box::new(installed)))
     }
 
-    /// Downloads any release asset directly into `~/Downloads/<filename>` (for Windows/macOS/Android/non-native files).
+    /// Downloads any release asset directly into `~/Downloads/<filename>` (for Windows/macOS/non-native files).
     pub async fn download_asset_to_downloads<F>(
         &self,
         ranked: &RankedAsset,
+        cancel: CancellationToken,
+        on_progress: F,
+    ) -> Result<PathBuf>
+    where
+        F: Fn(InstallProgress) + Send + Sync + 'static,
+    {
+        self.download_asset_with_auth(ranked, None, cancel, on_progress)
+            .await
+    }
+
+    pub async fn download_asset_with_auth<F>(
+        &self,
+        ranked: &RankedAsset,
+        auth_header: Option<(String, String)>,
         cancel: CancellationToken,
         on_progress: F,
     ) -> Result<PathBuf>
@@ -312,6 +434,7 @@ impl AppInstaller {
             &ranked.asset.browser_download_url,
             &part_path,
             ranked.asset.size,
+            auth_header.as_ref(),
             cancel.clone(),
             &on_progress,
         )
@@ -331,6 +454,7 @@ impl AppInstaller {
         url: &str,
         dest: &Path,
         expected_size: u64,
+        auth_header: Option<&(String, String)>,
         cancel: CancellationToken,
         on_progress: &F,
     ) -> Result<()>
@@ -342,10 +466,11 @@ impl AppInstaller {
             biased;
             _ = cancel.cancelled() => Err(anyhow!("Загрузка отменена")),
             result = async {
-                let resp = self
-                    .http
-                    .get(url)
-                    .header("User-Agent", "gitshelf/0.1.0")
+                let mut req = self.http.get(url);
+                if let Some((name, val)) = auth_header {
+                    req = req.header(name.as_str(), val.as_str());
+                }
+                let resp = req
                     .send()
                     .await
                     .context("ошибка загрузки файла релиза")?;
@@ -353,7 +478,6 @@ impl AppInstaller {
                     return Err(anyhow!("Сервер вернул HTTP {} при скачивании", resp.status()));
                 }
                 let total = resp.content_length().unwrap_or(expected_size);
-                // Keep exclusive creation and ownership tracking in one poll.
                 let mut file = tokio::fs::File::from_std(fs::File::create_new(dest)?);
                 created = true;
                 let mut stream = resp.bytes_stream();
@@ -399,9 +523,24 @@ impl AppInstaller {
         app_dir: &Path,
         cfg: &InstallConfig,
     ) -> Result<InstalledApp> {
+        self.install_downloaded_file_with_icon(app, version, ranked, downloaded_file, app_dir, cfg, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn install_downloaded_file_with_icon(
+        &self,
+        app: &AppSummary,
+        version: &str,
+        ranked: &RankedAsset,
+        downloaded_file: &Path,
+        app_dir: &Path,
+        cfg: &InstallConfig,
+        icon_bytes: Option<&[u8]>,
+    ) -> Result<InstalledApp> {
         fs::create_dir_all(&self.paths.apps_root)?;
         fs::create_dir_all(&self.paths.bin_dir)?;
         fs::create_dir_all(&self.paths.applications_dir)?;
+        fs::create_dir_all(&self.paths.icons_dir)?;
 
         let old = self.db.get_installed(&app.full_name()).ok().flatten();
         let old_files: Vec<String> = old.as_ref().map(|o| o.files.clone()).unwrap_or_default();
@@ -420,6 +559,10 @@ impl AppInstaller {
         fs::create_dir_all(&stage_root)?;
         let _stage_guard = DirCleanupGuard(stage_root.clone());
 
+        let icon_name_or_path = save_app_icon(&self.paths.icons_dir, &slug, icon_bytes)
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|| "gitshelf".to_string());
+
         // Phase 1: Prepare & validate new version inside `stage_root` (old installation untouched)
         let mut tracked_files: Vec<String> = Vec::new();
         let final_exec_path: PathBuf;
@@ -428,9 +571,15 @@ impl AppInstaller {
 
         match ranked.kind {
             AssetKind::AppImage => {
+                if !is_elf_executable(downloaded_file) {
+                    return Err(anyhow!(
+                        "Скачанный AppImage '{}' не является валидным Linux-файлом (возможно, сервер вернул HTML-страницу или несовместимую архитектуру)",
+                        ranked.asset.name
+                    ));
+                }
                 let clean_name = sanitize_filename(&ranked.asset.name);
                 let staged_file = stage_root.join(&clean_name);
-                fs::copy(downloaded_file, &staged_file)?;
+                move_or_copy(downloaded_file, &staged_file)?;
                 fs::set_permissions(&staged_file, fs::Permissions::from_mode(0o755))?;
                 final_exec_path = app_dir.join(&clean_name);
                 tracked_files.push(final_exec_path.to_string_lossy().to_string());
@@ -440,13 +589,21 @@ impl AppInstaller {
                         .paths
                         .applications_dir
                         .join(format!("gitshelf-{slug}.desktop"));
-                    let content = build_desktop_entry(
+                    let exec_line = if has_fuse2() {
+                        format!("\"{}\"", final_exec_path.to_string_lossy())
+                    } else {
+                        format!(
+                            "env APPIMAGE_EXTRACT_AND_RUN=1 \"{}\"",
+                            final_exec_path.to_string_lossy()
+                        )
+                    };
+                    let content = build_desktop_entry_raw_exec(
                         &app.name,
                         &app.description,
-                        &final_exec_path.to_string_lossy(),
-                        "gitshelf",
+                        &exec_line,
+                        &icon_name_or_path,
                         &app.category,
-                        terminal_mode(&app.full_name()).is_some(),
+                        false,
                     );
                     desktop_spec = Some((desk, content));
                 }
@@ -458,9 +615,12 @@ impl AppInstaller {
                 extract_archive_safe(downloaded_file, &staged_unpack)?;
 
                 let bins = find_elf_executables(&staged_unpack);
-                let Some(staged_primary) = select_primary_binary(&bins, &app.repo) else {
+                let desktop_exec = find_desktop_exec_basename(&staged_unpack);
+                let Some(staged_primary) =
+                    select_primary_binary_smart(&bins, &app.repo, desktop_exec.as_deref())
+                else {
                     return Err(anyhow!(
-                        "В архиве {} нет однозначно определяемой программы Linux для этой архитектуры. Выберите готовую Linux-сборку",
+                        "В архиве {} нет готового исполняемого Linux-файла для этой архитектуры. Используйте AppImage/Flatpak или инструкцию из README",
                         ranked.asset.name
                     ));
                 };
@@ -489,7 +649,7 @@ impl AppInstaller {
                         &app.name,
                         &app.description,
                         &final_exec_path.to_string_lossy(),
-                        "gitshelf",
+                        &icon_name_or_path,
                         &app.category,
                         terminal_mode(&app.full_name()).is_some(),
                     );
@@ -497,9 +657,15 @@ impl AppInstaller {
                 }
             }
             AssetKind::Binary => {
+                if !is_elf_executable(downloaded_file) {
+                    return Err(anyhow!(
+                        "Файл '{}' не является валидным Linux ELF-бинарником для текущей архитектуры",
+                        ranked.asset.name
+                    ));
+                }
                 let clean_name = sanitize_filename(&ranked.asset.name);
                 let staged_file = stage_root.join(&clean_name);
-                fs::copy(downloaded_file, &staged_file)?;
+                move_or_copy(downloaded_file, &staged_file)?;
                 fs::set_permissions(&staged_file, fs::Permissions::from_mode(0o755))?;
                 final_exec_path = app_dir.join(&clean_name);
                 tracked_files.push(final_exec_path.to_string_lossy().to_string());
@@ -510,14 +676,14 @@ impl AppInstaller {
                     symlink_spec = Some((link_path, final_exec_path.clone()));
                 }
             }
-            AssetKind::ArchPackage => {
+            AssetKind::ArchPackage | AssetKind::DebPackage | AssetKind::RpmPackage => {
                 return Err(anyhow!(
-                    "Пакеты Arch (.pkg.tar.zst) устанавливаются вручную через sudo pacman -U"
+                    "Системные пакеты устанавливаются через системный пакетный менеджер"
                 ));
             }
             _ => {
                 return Err(anyhow!(
-                    "Формат '{}' не поддерживается для автоматической установки на Arch/Omarchy",
+                    "Формат '{}' не поддерживается для автоматической установки на Linux",
                     ranked.asset.name
                 ));
             }
@@ -707,6 +873,114 @@ impl AppInstaller {
         Ok(installed)
     }
 
+    async fn install_flatpak_async(
+        &self,
+        app: &AppSummary,
+        version: &str,
+        ranked: &RankedAsset,
+        downloaded_file: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<InstalledApp> {
+        let bundle = ranked.asset.name.to_lowercase().ends_with(".flatpak");
+        let dl_path = downloaded_file.to_path_buf();
+        let owner = app.owner.clone();
+        let repo = app.repo.clone();
+        let query_ref = tokio::task::spawn_blocking(move || -> Result<String> {
+            if bundle {
+                crate::flatpak::bundle_ref(&dl_path)
+            } else {
+                let spec = parse_flatpakref(&fs::read_to_string(&dl_path)?)?;
+                if owner == crate::sources::FLATHUB
+                    && (spec.name != repo || spec.branch.as_deref() != Some("stable"))
+                {
+                    return Err(anyhow!(
+                        "Идентификатор или ветка Flatpak не совпадает с карточкой Flathub"
+                    ));
+                }
+                Ok(match spec.branch {
+                    Some(b) => format!("{}//{b}", spec.name),
+                    None => spec.name,
+                })
+            }
+        })
+        .await
+        .context("ошибка разбора метаданных Flatpak")??;
+
+        let already_installed = self.db.get_installed(&app.full_name())?.is_some();
+        if app.owner == crate::sources::FLATHUB && already_installed {
+            run_flatpak_command_async(&["update", "--user", "-y", &query_ref], cancel).await?;
+        } else {
+            let dl_str = downloaded_file.to_string_lossy().to_string();
+            run_flatpak_command_async(&["install", "--user", "-y", &dl_str], cancel).await?;
+        }
+
+        let info_out =
+            run_flatpak_command_async(&["info", "--user", "--show-ref", &query_ref], cancel)
+                .await
+                .context("не удалось подтвердить установку через flatpak info")?;
+        let confirmed_ref = String::from_utf8_lossy(&info_out.stdout)
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if !confirmed_ref.starts_with("app/") || (bundle && confirmed_ref != query_ref) {
+            return Err(anyhow!(
+                "Неожиданный Flatpak ref (ожидался app/...): '{confirmed_ref}'"
+            ));
+        }
+
+        let installed = InstalledApp {
+            full_name: app.full_name(),
+            name: app.name.clone(),
+            version: version.to_string(),
+            asset_id: ranked.asset.id,
+            asset_name: ranked.asset.name.clone(),
+            install_kind: "Flatpak".into(),
+            exec_path: format!("flatpak:{confirmed_ref}"),
+            desktop_path: String::new(),
+            files: Vec::new(),
+            installed_at: chrono::Utc::now().to_rfc3339(),
+            latest_available: version.to_string(),
+            description: app.description.clone(),
+            avatar_url: app.effective_avatar_url(),
+        };
+        let db = self.db.clone();
+        let inst_c = installed.clone();
+        tokio::task::spawn_blocking(move || db.upsert_installed(&inst_c))
+            .await
+            .context("ошибка сохранения в БД")??;
+        Ok(installed)
+    }
+
+    pub async fn uninstall_async(&self, full_name: String) -> Result<()> {
+        let me = self.clone();
+        let Some(app) = tokio::task::spawn_blocking({
+            let db = self.db.clone();
+            let f = full_name.clone();
+            move || db.get_installed(&f)
+        })
+        .await
+        .context("db join error")??
+        else {
+            return Ok(());
+        };
+
+        if let Some(fp_ref) = app.exec_path.strip_prefix("flatpak:") {
+            let cancel = CancellationToken::new();
+            run_flatpak_command_async(&["uninstall", "--user", "-y", fp_ref], &cancel).await?;
+            let db = self.db.clone();
+            tokio::task::spawn_blocking(move || db.remove_installed(&full_name))
+                .await
+                .context("db join error")??;
+            return Ok(());
+        }
+
+        tokio::task::spawn_blocking(move || me.uninstall(&full_name))
+            .await
+            .context("uninstall task join error")?
+    }
+
     pub fn uninstall(&self, full_name: &str) -> Result<()> {
         let Some(app) = self.db.get_installed(full_name)? else {
             return Ok(());
@@ -769,12 +1043,25 @@ impl AppInstaller {
         if app.install_kind == AssetKind::Archive.label() && !is_elf_executable(Path::new(&app.exec_path)) {
             return Err(anyhow!("Несовместимый файл. Переустановите приложение из Linux-сборки для {}", std::env::consts::ARCH));
         }
-        let mut command = if let Some(hold) = terminal_mode(&app.full_name) {
+        let cli_mode = terminal_mode(&app.full_name).or_else(|| {
+            if app.install_kind == AssetKind::Binary.label()
+                || (app.install_kind == AssetKind::Archive.label() && app.desktop_path.is_empty())
+            {
+                Some(true)
+            } else {
+                None
+            }
+        });
+        let mut command = if let Some(hold) = cli_mode {
             let mut cmd = crate::terminal::command(crate::terminal::find()?, hold)?;
             cmd.arg(&app.exec_path);
             cmd
         } else {
-            std::process::Command::new(&app.exec_path)
+            let mut cmd = std::process::Command::new(&app.exec_path);
+            if app.install_kind == AssetKind::AppImage.label() && !has_fuse2() {
+                cmd.env("APPIMAGE_EXTRACT_AND_RUN", "1");
+            }
+            cmd
         };
         let mut child = command.spawn()
             .with_context(|| format!("не удалось запустить {}", app.exec_path))?;
@@ -921,10 +1208,61 @@ fn is_elf_executable(path: &Path) -> bool {
         && header[24..entry_end].iter().any(|b| *b != 0)
 }
 
+fn is_helper_binary(path: &Path) -> bool {
+    let lower_path = path.to_string_lossy().to_lowercase();
+    if lower_path.contains("/libexec/") || lower_path.contains("/helpers/") {
+        return true;
+    }
+    let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_lowercase();
+    matches!(
+        name.as_str(),
+        "chrome-sandbox"
+            | "chrome_crashpad_handler"
+            | "crashpad_handler"
+            | "minidump-2-core"
+            | "nacl_helper"
+            | "nacl_helper_bootstrap"
+            | "xdg-open"
+            | "xdg-mime"
+            | "xdg-settings"
+            | "glxtest"
+            | "vaapitest"
+    )
+}
+
+fn select_primary_binary_smart(
+    bins: &[PathBuf],
+    repo_name: &str,
+    desktop_exec: Option<&str>,
+) -> Option<PathBuf> {
+    let candidates: Vec<&PathBuf> = bins.iter().filter(|p| !is_helper_binary(p)).collect();
+    if candidates.is_empty() {
+        return None;
+    }
+    if let Some(exec_name) = desktop_exec {
+        let mut matches = candidates.iter().filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case(exec_name))
+        });
+        if let Some(first) = matches.next()
+            && matches.next().is_none()
+        {
+            return Some((*first).clone());
+        }
+    }
+    let owned: Vec<PathBuf> = candidates.into_iter().cloned().collect();
+    select_primary_binary(&owned, repo_name)
+}
+
 fn select_primary_binary(bins: &[PathBuf], repo_name: &str) -> Option<PathBuf> {
     let target = match repo_name {
         "ripgrep" => "rg",
         "neovim" => "nvim",
+        "fd" => "fd",
         name => name,
     };
     let mut matching = bins.iter().filter(|path| {
@@ -938,6 +1276,64 @@ fn select_primary_binary(bins: &[PathBuf], repo_name: &str) -> Option<PathBuf> {
         [only] => Some(only.clone()),
         _ => None,
     }
+}
+
+fn find_desktop_exec_basename(dir: &Path) -> Option<String> {
+    let entries = fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.extension().is_some_and(|e| e == "desktop") {
+            if let Ok(content) = fs::read_to_string(&p) {
+                for line in content.lines() {
+                    if let Some(rest) = line.trim().strip_prefix("Exec=") {
+                        let tok = rest
+                            .trim()
+                            .trim_matches('"')
+                            .split_whitespace()
+                            .next()
+                            .unwrap_or("");
+                        if let Some(base) = Path::new(tok).file_name() {
+                            return Some(base.to_string_lossy().to_string());
+                        }
+                    }
+                }
+            }
+        } else if p.is_dir()
+            && let Some(found) = find_desktop_exec_basename(&p)
+        {
+            return Some(found);
+        }
+    }
+    None
+}
+
+pub fn has_fuse2() -> bool {
+    [
+        "/usr/lib/libfuse.so.2",
+        "/usr/lib64/libfuse.so.2",
+        "/lib/x86_64-linux-gnu/libfuse.so.2",
+        "/usr/lib/x86_64-linux-gnu/libfuse.so.2",
+        "/usr/lib/aarch64-linux-gnu/libfuse.so.2",
+    ]
+    .iter()
+    .any(|p| Path::new(p).exists())
+}
+
+fn move_or_copy(src: &Path, dst: &Path) -> Result<()> {
+    if fs::rename(src, dst).is_ok() {
+        return Ok(());
+    }
+    fs::copy(src, dst)?;
+    Ok(())
+}
+
+fn save_app_icon(icons_dir: &Path, slug: &str, bytes: Option<&[u8]>) -> Option<PathBuf> {
+    let raw = bytes?;
+    let decoded = crate::image_cache::decode_image_bytes(raw, 128).ok()?;
+    let img = image::RgbaImage::from_raw(decoded.width, decoded.height, decoded.bytes)?;
+    let out = icons_dir.join(format!("{slug}.png"));
+    img.save(&out).ok()?;
+    Some(out)
 }
 
 fn has_desktop_in_dir(dir: &Path) -> bool {
@@ -956,10 +1352,15 @@ fn has_desktop_in_dir(dir: &Path) -> bool {
     false
 }
 
-// Keep one-shot CLI output visible. Interactive editors close their own terminal.
+// Keep one-shot CLI output visible. Interactive editors/TUIs close their own terminal.
 fn terminal_mode(full_name: &str) -> Option<bool> {
     match full_name.to_ascii_lowercase().as_str() {
-        "neovim/neovim" | "junegunn/fzf" => Some(false),
+        "neovim/neovim"
+        | "junegunn/fzf"
+        | "helix-editor/helix"
+        | "sxyazi/yazi"
+        | "jesseduffield/lazygit"
+        | "aristocratos/btop" => Some(false),
         "rtk-ai/rtk" | "burntsushi/ripgrep" | "yt-dlp/yt-dlp" | "ollama/ollama" => Some(true),
         _ => None,
     }
@@ -969,6 +1370,17 @@ fn build_desktop_entry(
     name: &str,
     comment: &str,
     exec: &str,
+    icon: &str,
+    category: &str,
+    terminal: bool,
+) -> String {
+    build_desktop_entry_raw_exec(name, comment, &format!("\"{exec}\""), icon, category, terminal)
+}
+
+fn build_desktop_entry_raw_exec(
+    name: &str,
+    comment: &str,
+    exec_line: &str,
     icon: &str,
     category: &str,
     terminal: bool,
@@ -984,7 +1396,7 @@ fn build_desktop_entry(
     };
     let clean_comment = comment.replace('\n', " ");
     format!(
-        "[Desktop Entry]\nType=Application\nName={name}\nComment={clean_comment}\nExec=\"{exec}\"\nIcon={icon}\nTerminal={terminal}\nCategories={xdg_cat}\n"
+        "[Desktop Entry]\nType=Application\nName={name}\nComment={clean_comment}\nExec={exec_line}\nIcon={icon}\nTerminal={terminal}\nCategories={xdg_cat}\n"
     )
 }
 
@@ -1095,9 +1507,12 @@ fn remove_owned_path_safe(path: &Path, apps_root: &Path, applications_dir: &Path
 }
 
 fn refresh_desktop_db(applications_dir: &Path) {
-    let _ = std::process::Command::new("update-desktop-database")
-        .arg(applications_dir)
-        .output();
+    let dir = applications_dir.to_path_buf();
+    std::thread::spawn(move || {
+        let _ = std::process::Command::new("update-desktop-database")
+            .arg(dir)
+            .output();
+    });
 }
 
 fn app_slug(owner: &str, repo: &str, separator: &str) -> String {
@@ -1564,10 +1979,62 @@ IsRuntime=true
         let installer = AppInstaller::new(db, InstallPaths::default_user()).unwrap();
         let path = dir.path().join("app.part");
         let token = CancellationToken::new();
-        let result = installer.download_file(&server.uri(), &path, 131072, token.clone(),
+        let result = installer.download_file(&server.uri(), &path, 131072, None, token.clone(),
             &|_| token.cancel()).await;
         assert!(token.is_cancelled());
         assert!(result.is_err());
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn rejects_html_disguised_as_appimage_and_filters_electron_helpers() {
+        let dir = TempDir::new().unwrap();
+        let db = StoreDb::open(&dir.path().join("inst.db")).unwrap();
+        let paths = InstallPaths {
+            apps_root: dir.path().join("apps"),
+            bin_dir: dir.path().join("bin"),
+            applications_dir: dir.path().join("applications"),
+            icons_dir: dir.path().join("icons"),
+        };
+        let installer = AppInstaller::new(db, paths.clone()).unwrap();
+        let fake_appimage = dir.path().join("Bad.AppImage");
+        fs::write(&fake_appimage, b"<html>404 Not Found</html>").unwrap();
+        let ranked = RankedAsset {
+            asset: ReleaseAsset {
+                id: 77,
+                name: "Bad.AppImage".into(),
+                size: 26,
+                download_count: 0,
+                browser_download_url: String::new(),
+                content_type: String::new(),
+            },
+            kind: AssetKind::AppImage,
+            score: 100,
+            arch_tag: "x86_64".into(),
+            badge: "Linux · x86_64 · AppImage".into(),
+            recommended: true,
+            compatible_linux: true,
+        };
+        let err = installer
+            .install_downloaded_file(
+                &sample_app(),
+                "v1.0.0",
+                &ranked,
+                &fake_appimage,
+                &paths.apps_root.join("bad"),
+                &InstallConfig::default(),
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("валидным Linux-файлом"));
+
+        let bins = vec![
+            PathBuf::from("app/chrome-sandbox"),
+            PathBuf::from("app/chrome_crashpad_handler"),
+            PathBuf::from("app/myapp"),
+        ];
+        assert_eq!(
+            select_primary_binary_smart(&bins, "other-repo", None),
+            Some(PathBuf::from("app/myapp"))
+        );
     }
 }

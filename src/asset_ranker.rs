@@ -452,7 +452,7 @@ fn classify_asset(
         let native = host.distro == LinuxDistro::Debian;
         (
             if native {
-                AssetKind::Archive
+                AssetKind::DebPackage
             } else {
                 AssetKind::ForeignLinuxPkg
             },
@@ -463,7 +463,7 @@ fn classify_asset(
         let native = host.distro == LinuxDistro::Fedora;
         (
             if native {
-                AssetKind::Archive
+                AssetKind::RpmPackage
             } else {
                 AssetKind::ForeignLinuxPkg
             },
@@ -481,7 +481,11 @@ fn classify_asset(
     } else if lower.ends_with(".apk") || lower.ends_with(".aab") {
         (AssetKind::OtherOs, "APK", false)
     } else if is_archive(&lower) {
-        let is_linux = os == "linux" || os == "any";
+        if is_source_archive(&lower, os, arch_match) {
+            return None;
+        }
+        let supported_unpack = is_supported_linux_archive(&lower);
+        let is_linux = (os == "linux" || os == "any") && supported_unpack;
         (
             if is_linux {
                 AssetKind::Archive
@@ -634,7 +638,39 @@ fn is_standalone_binary(lower: &str) -> bool {
     !lower.contains('.')
         || lower.ends_with(".bin")
         || lower.ends_with(".run")
-        || lower.ends_with(".sh")
+}
+
+/// Rejects source code tarballs/zips (both explicitly marked `-src`/`-source` and
+/// generic `<project>-<version>.tar.gz` archives lacking any OS or architecture marker).
+fn is_source_archive(lower: &str, os: &str, arch_match: ArchMatch) -> bool {
+    let norm = lower.replace('_', "-");
+    if has_any_token(&norm, &["src", "source", "sources", "orig"])
+        || lower.contains("source-code")
+        || lower.contains("source_code")
+        || lower.ends_with(".src.tar.gz")
+        || lower.ends_with(".src.tar.xz")
+        || lower.ends_with(".src.tar.zst")
+        || lower.ends_with(".src.zip")
+    {
+        return true;
+    }
+    if os == "any" && arch_match == ArchMatch::Universal {
+        let explicitly_universal =
+            has_any_token(&norm, &["universal", "noarch", "all-arch", "fat", "bin", "binary"]);
+        if !explicitly_universal {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_supported_linux_archive(lower: &str) -> bool {
+    lower.ends_with(".tar.gz")
+        || lower.ends_with(".tgz")
+        || lower.ends_with(".tar.xz")
+        || lower.ends_with(".txz")
+        || lower.ends_with(".tar.zst")
+        || lower.ends_with(".zip")
 }
 
 fn is_auxiliary(lower: &str) -> bool {
@@ -806,6 +842,43 @@ mod tests {
 
         assert_eq!(asset_platform_of("myapp-android-arm64.apk"), "android");
         assert_eq!(asset_platform_of("myapp-linux-amd64.apk"), "linux");
+    }
+
+    #[test]
+    fn rejects_source_archives_unsupported_archives_and_classifies_deb_rpm_properly() {
+        let arch_host = HostEnv {
+            distro: LinuxDistro::Arch,
+            arch: "x86_64".into(),
+        };
+        let assets = vec![
+            mk(1, "cooltool-1.2.3.tar.gz", 2_000_000),
+            mk(2, "cooltool-1.2.3-src.tar.xz", 1_800_000),
+            mk(3, "cooltool-source.zip", 2_100_000),
+            mk(4, "cooltool-linux-x86_64.tar.bz2", 5_000_000),
+            mk(5, "cooltool-linux-x86_64.7z", 5_000_000),
+        ];
+        // None of these should be offered for direct Linux install
+        let linux = select_release_assets(&assets, &arch_host, true, false);
+        assert!(linux.is_empty(), "expected empty, got: {:?}", linux);
+
+        // On Debian/Fedora, .deb and .rpm map to DebPackage/RpmPackage (never Archive)
+        let deb_host = HostEnv {
+            distro: LinuxDistro::Debian,
+            arch: "x86_64".into(),
+        };
+        let deb = select_release_assets(&[mk(6, "app_1.0_amd64.deb", 9_000_000)], &deb_host, true, false);
+        assert_eq!(deb.len(), 1);
+        assert_eq!(deb[0].kind, AssetKind::DebPackage);
+        assert!(deb[0].compatible_linux);
+
+        let fed_host = HostEnv {
+            distro: LinuxDistro::Fedora,
+            arch: "x86_64".into(),
+        };
+        let rpm = select_release_assets(&[mk(7, "app-1.0.x86_64.rpm", 9_000_000)], &fed_host, true, false);
+        assert_eq!(rpm.len(), 1);
+        assert_eq!(rpm[0].kind, AssetKind::RpmPackage);
+        assert!(rpm[0].compatible_linux);
     }
 
     #[test]

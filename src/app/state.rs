@@ -324,6 +324,13 @@ impl AppState {
 
     pub fn active_raw_blocks(&self) -> &[ReadmeBlock] {
         match self.readme_tab.as_str() {
+            "install" => {
+                if !self.readme_doc.install_guide.blocks.is_empty() {
+                    &self.readme_doc.install_guide.blocks
+                } else {
+                    &self.readme_doc.overview_blocks
+                }
+            }
             "changelog" => &self.changelog_blocks,
             "full" => &self.readme_doc.full_blocks,
             _ => &self.readme_doc.overview_blocks,
@@ -834,9 +841,10 @@ pub fn refresh_selected_release_assets(
     let Some(rel) = state.filtered_releases.get(state.selected_release_idx).cloned() else {
         state.ranked_assets.clear();
         win.set_detail_assets(ModelRc::from(Rc::new(VecModel::<SharedString>::default())));
-        win.set_detail_install_label("НЕТ РЕЛИЗОВ".into());
-        win.set_detail_asset_badge("НЕТ РЕЛИЗОВ".into());
-        win.set_detail_install_target("—".into());
+        win.set_detail_install_label("УСТАНОВКА (README)".into());
+        win.set_detail_asset_badge("README INSTALL".into());
+        win.set_detail_install_target("По инструкции из README".into());
+        sync_source_only_ui(win, state, true);
         return;
     };
 
@@ -933,6 +941,7 @@ pub fn update_selected_asset_cta(win: &MainWindow, state: &AppState) {
             target
         };
         win.set_detail_install_target(target.into());
+        sync_source_only_ui(win, state, false);
     } else {
         let has_other_os = state
             .filtered_releases
@@ -942,11 +951,24 @@ pub fn update_selected_asset_cta(win: &MainWindow, state: &AppState) {
         if has_other_os && !state.show_all_platforms {
             win.set_detail_install_label("НЕТ ПОД LINUX".into());
             win.set_detail_asset_badge("ТОЛЬКО ДРУГИЕ ОС".into());
-            win.set_detail_install_target("Вкл. «ВСЕ ПЛАТФОРМЫ»".into());
+            win.set_detail_install_target("Вкл. «ВСЕ ПЛАТФОРМЫ» или README".into());
+            sync_source_only_ui(win, state, true);
         } else {
-            win.set_detail_install_label("НЕТ ФАЙЛОВ".into());
-            win.set_detail_asset_badge("SOURCE ONLY".into());
-            win.set_detail_install_target("—".into());
+            win.set_detail_install_label("УСТАНОВКА (README)".into());
+            win.set_detail_asset_badge("README INSTALL".into());
+            win.set_detail_install_target("По инструкции из README".into());
+            sync_source_only_ui(win, state, true);
         }
     }
+}
+
+pub fn sync_source_only_ui(win: &MainWindow, state: &AppState, is_source_only: bool) {
+    let guide = &state.readme_doc.install_guide;
+    let is_aur = state
+        .current_app
+        .as_ref()
+        .is_some_and(|a| a.owner == AUR);
+    win.set_detail_source_only(is_source_only && !is_aur);
+    win.set_detail_has_install_guide(!guide.blocks.is_empty());
+    win.set_detail_install_command(guide.primary_command().into());
 }

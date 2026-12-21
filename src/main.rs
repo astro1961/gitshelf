@@ -353,6 +353,9 @@ fn main() -> Result<()> {
                 w.set_detail_asset_badge("ЗАГРУЗКА…".into());
                 w.set_detail_install_label("ЗАГРУЗКА…".into());
                 w.set_detail_install_target("—".into());
+                w.set_detail_source_only(false);
+                w.set_detail_install_command("".into());
+                w.set_detail_has_install_guide(false);
                 w.set_detail_readme_tab("overview".into());
                 w.set_detail_readme_loading(true);
                 w.set_detail_readme_hidden_count(0);
@@ -1348,7 +1351,7 @@ fn main() -> Result<()> {
                 }
                 return;
             }
-            let (app, version, ranked, cfg, op_id, cancel) = {
+            let (app, version, ranked, cfg, auth_header, op_id, cancel) = {
                 let mut s = st.lock().unwrap();
                 let Some(app) = s.current_app.clone() else {
                     return;
@@ -1368,11 +1371,25 @@ fn main() -> Result<()> {
                     }
                     return;
                 };
+                let auth = if !app.owner.contains('/') && !matches!(app.owner.as_str(), FLATHUB | AUR) {
+                    s.config
+                        .effective_github_token()
+                        .map(|t| ("Authorization".to_string(), format!("Bearer {t}")))
+                } else if let Some((host, _)) = app.owner.split_once('/') {
+                    s.config
+                        .forge_tokens
+                        .get(host)
+                        .filter(|t| !t.is_empty())
+                        .map(|t| ("Authorization".to_string(), format!("token {t}")))
+                } else {
+                    None
+                };
                 (
                     app,
                     rel.tag_name,
                     ranked,
                     s.config.install.clone(),
+                    auth,
                     op_id,
                     cancel,
                 )
@@ -1429,7 +1446,7 @@ fn main() -> Result<()> {
 
                 if !ranked.compatible_linux {
                     let res = inst_inner
-                        .download_asset_to_downloads(&ranked, cancel, progress_cb)
+                        .download_asset_with_auth(&ranked, auth_header, cancel, progress_cb)
                         .await;
                     st_inner.lock().unwrap().finish_install(op_id);
                     let t_full = target_full.clone();
@@ -1460,8 +1477,24 @@ fn main() -> Result<()> {
                     return;
                 }
 
+                let avatar_url = app.effective_avatar_url();
+                let icon_bytes = if !avatar_url.is_empty() {
+                    ic_inner.cache.fetch_raw_bytes(&avatar_url).await.ok()
+                } else {
+                    None
+                };
+
                 let res = inst_inner
-                    .install_asset(&app, &version, &ranked, &cfg, cancel, progress_cb)
+                    .install_asset_with_auth(
+                        &app,
+                        &version,
+                        &ranked,
+                        &cfg,
+                        auth_header,
+                        icon_bytes,
+                        cancel,
+                        progress_cb,
+                    )
                     .await;
 
                 {
@@ -1558,7 +1591,7 @@ fn main() -> Result<()> {
         });
     }
 
-    // Uninstall installed
+    // Uninstall installed asynchronously (so Flatpak / IO never blocks Slint UI thread)
     {
         let st = state.clone();
         let inst_c = installer.clone();
@@ -1570,28 +1603,50 @@ fn main() -> Result<()> {
             let Some(app) = st.lock().unwrap().current_app.clone() else {
                 return;
             };
-            match inst_c.uninstall(&app.full_name()) {
-                Ok(()) => {
-                    if let Ok(list) = db_c.list_installed() {
-                        st.lock().unwrap().installed_map = list
-                            .into_iter()
-                            .map(|a| (a.full_name.to_lowercase(), a))
-                            .collect();
-                    }
-                    if let Some(w) = w_weak.upgrade() {
-                        w.set_detail_installed(false);
-                        w.set_detail_has_update(false);
-                        w.set_detail_installed_version("".into());
-                        refresh_catalog_badges_from_state(&w, &st, &ic_c, &rt_c);
-                        w.set_toast_message(format!("Удалено: {}", app.name).into());
-                    }
-                }
-                Err(e) => {
-                    if let Some(w) = w_weak.upgrade() {
-                        w.set_toast_message(format!("Ошибка удаления: {e}").into());
-                    }
-                }
+            if let Some(w) = w_weak.upgrade() {
+                w.set_status_text(format!("UNINSTALLING {}", app.name).into());
             }
+            let full = app.full_name();
+            let app_name = app.name.clone();
+            let inst_inner = inst_c.clone();
+            let db_inner = db_c.clone();
+            let st_inner = st.clone();
+            let ic_inner = ic_c.clone();
+            let rt_inner = rt_c.clone();
+            let w_inner = w_weak.clone();
+            rt_c.spawn(async move {
+                let res = inst_inner.uninstall_async(full.clone()).await;
+                if res.is_ok()
+                    && let Ok(list) = db_inner.list_installed_async().await
+                {
+                    st_inner.lock().unwrap().installed_map = list
+                        .into_iter()
+                        .map(|a| (a.full_name.to_lowercase(), a))
+                        .collect();
+                }
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = w_inner.upgrade() {
+                        w.set_status_text("READY".into());
+                        match res {
+                            Ok(()) => {
+                                if w.get_selected_full_name()
+                                    .as_str()
+                                    .eq_ignore_ascii_case(&full)
+                                {
+                                    w.set_detail_installed(false);
+                                    w.set_detail_has_update(false);
+                                    w.set_detail_installed_version("".into());
+                                }
+                                refresh_catalog_badges_from_state(&w, &st_inner, &ic_inner, &rt_inner);
+                                w.set_toast_message(format!("Удалено: {app_name}").into());
+                            }
+                            Err(e) => {
+                                w.set_toast_message(format!("Ошибка удаления: {e}").into());
+                            }
+                        }
+                    }
+                });
+            });
         });
     }
 
@@ -1740,13 +1795,40 @@ fn main() -> Result<()> {
         });
     }
 
-    // Copy code & open URL
+    // Copy code, copy README install command, open README install tab & open URL
     {
         let w_weak = win.as_weak();
         win.on_copy_code(move |code| {
             copy_to_clipboard(&code);
             if let Some(w) = w_weak.upgrade() {
                 w.set_toast_message("Скопировано в буфер обмена".into());
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let w_weak = win.as_weak();
+        win.on_copy_install_command(move || {
+            let cmd = st
+                .lock()
+                .unwrap()
+                .readme_doc
+                .install_guide
+                .primary_command()
+                .to_string();
+            if !cmd.is_empty() {
+                copy_to_clipboard(&cmd);
+                if let Some(w) = w_weak.upgrade() {
+                    w.set_toast_message(format!("Команда скопирована: {cmd}").into());
+                }
+            }
+        });
+    }
+    {
+        let w_weak = win.as_weak();
+        win.on_open_install_guide(move || {
+            if let Some(w) = w_weak.upgrade() {
+                w.invoke_set_readme_tab("install".into());
             }
         });
     }

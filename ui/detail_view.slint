@@ -39,6 +39,11 @@ export component DetailView inherits Rectangle {
     in property <string> selected-asset-badge: "";
     in property <string> install-btn-label: "УСТАНОВИТЬ";
 
+    // Source-only / README install fallback
+    in property <bool> source-only: false;
+    in property <string> install-command: "";
+    in property <bool> has-install-guide: false;
+
     // Installation status
     in property <bool> installed: false;
     in property <bool> has-update: false;
@@ -69,6 +74,8 @@ export component DetailView inherits Rectangle {
     callback set-readme-tab(string);
     callback toggle-translate();
     callback copy-code(string);
+    callback copy-install-command();
+    callback open-install-guide();
     callback open-image(image, string);
     callback open-url(string);
     callback close-detail();
@@ -333,12 +340,25 @@ export component DetailView inherits Rectangle {
                             color: root.installing ? Palette.yellow : Palette.dark-fg;
                         }
 
-                        if !root.installing && !root.installed : PxButton {
+                        if !root.installing && !root.installed && !root.source-only : PxButton {
                             label: "↓ " + root.install-btn-label;
                             primary: true;
                             px-height: 34px;
                             enabled: root.asset-options.length > 0;
                             clicked => { root.install-clicked(); }
+                        }
+
+                        if !root.installing && !root.installed && root.source-only : PxButton {
+                            label: root.has-install-guide ? "≡ УСТАНОВКА (README)" : "⎘ GIT CLONE";
+                            primary: true;
+                            px-height: 34px;
+                            clicked => {
+                                if (root.has-install-guide) {
+                                    root.open-install-guide();
+                                } else {
+                                    root.copy-install-command();
+                                }
+                            }
                         }
 
                         if !root.installing && root.installed : HorizontalLayout {
@@ -398,6 +418,67 @@ export component DetailView inherits Rectangle {
                                 danger: true;
                                 px-height: 34px;
                                 clicked => { root.cancel-install-clicked(); }
+                            }
+                        }
+                    }
+                }
+                if root.source-only && !root.installed && !root.readme-loading : Rectangle {
+                    background: Palette.darker-bg;
+                    border-width: 2px;
+                    border-color: Palette.cyan;
+
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+                            spacing: 8px;
+                            Text {
+                                text: "ГОТОВЫХ БИНАРНИКОВ ДЛЯ LINUX НЕТ · УСТАНОВКА ПО README";
+                                font-family: Palette.font-family;
+                                font-size: 10.5px;
+                                font-weight: 800;
+                                color: Palette.cyan;
+                                vertical-alignment: center;
+                            }
+                            if root.has-install-guide : PxButton {
+                                label: "ОТКРЫТЬ РАЗДЕЛ «УСТАНОВКА»";
+                                px-height: 26px;
+                                clicked => { root.open-install-guide(); }
+                            }
+                        }
+
+                        if root.install-command != "" : HorizontalLayout {
+                            spacing: 8px;
+                            alignment: stretch;
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 32px;
+                                background: Palette.bg;
+                                border-width: 1px;
+                                border-color: Palette.muted;
+
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    Text {
+                                        text: "$ " + root.install-command;
+                                        font-family: Palette.font-family;
+                                        font-size: 11px;
+                                        color: Palette.green;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+
+                            PxButton {
+                                label: "КОПИРОВАТЬ";
+                                primary: true;
+                                px-height: 32px;
+                                clicked => { root.copy-install-command(); }
                             }
                         }
                     }
@@ -468,6 +549,7 @@ export component DetailView inherits Rectangle {
                             HorizontalLayout {
                                 for tab in [
                                     { id: "overview", label: "ОБЗОР" },
+                                    { id: "install", label: "УСТАНОВКА" },
                                     { id: "changelog", label: "ЧТО НОВОГО" },
                                     { id: "full", label: "ПОЛНЫЙ README" },
                                 ] : Rectangle {
