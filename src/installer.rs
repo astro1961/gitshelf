@@ -587,10 +587,7 @@ impl AppInstaller {
         let _stage_guard = DirCleanupGuard(stage_root.clone());
 
         let icon_name_or_path = save_app_icon(&self.paths.icons_dir, &slug, icon_bytes)
-            .map(|p| {
-                let s = p.to_string_lossy().to_string();
-                s
-            })
+            .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_else(|| "gitshelf".to_string());
 
         // Phase 1: Prepare & validate new version inside `stage_root` (old installation untouched)

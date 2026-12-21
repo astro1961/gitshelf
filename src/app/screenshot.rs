@@ -24,11 +24,11 @@ fn make_sample_readme_banner() -> DecodedRgba {
         for x in 0..w {
             let idx = ((y * w + x) * 4) as usize;
             let border = x < 2 || x >= w - 2 || y < 2 || y >= h - 2;
-            let header = y >= 2 && y < 28;
-            let bar1 = y >= 54 && y < 74 && x >= 32 && x < 540;
-            let bar2 = y >= 92 && y < 112 && x >= 32 && x < 210;
-            let bar3 = y >= 134 && y < 154 && x >= 32 && x < 620;
-            let bar4 = y >= 166 && y < 182 && x >= 32 && x < 160;
+            let header = (2..28).contains(&y);
+            let bar1 = (54..74).contains(&y) && (32..540).contains(&x);
+            let bar2 = (92..112).contains(&y) && (32..210).contains(&x);
+            let bar3 = (134..154).contains(&y) && (32..620).contains(&x);
+            let bar4 = (166..182).contains(&y) && (32..160).contains(&x);
             let grid = !header && (x % 36 == 0 || y % 36 == 0);
             let (r, g, b) = if border {
                 (0x89, 0xb4, 0xfa)
