@@ -45,13 +45,15 @@ impl Forge {
     }
 
     pub fn configured() -> Result<Self> {
-        let cfg = AppConfig::load();
+        Self::from_config(&AppConfig::load())
+    }
+    pub fn from_config(cfg: &AppConfig) -> Result<Self> {
         let host = if cfg.forge_host.is_empty() {
             CODEBERG
         } else {
             &cfg.forge_host
         };
-        Self::new(host, &cfg)
+        Self::new(host, cfg)
     }
     fn new(host: &str, cfg: &AppConfig) -> Result<Self> {
         let url = url::Url::parse(&format!("https://{host}"))?;
@@ -73,13 +75,15 @@ impl Forge {
         })
     }
     pub fn for_owner(owner: &str) -> Result<Self> {
+        Self::for_owner_with_config(owner, &AppConfig::load())
+    }
+    pub fn for_owner_with_config(owner: &str, cfg: &AppConfig) -> Result<Self> {
         let (host, _) = owner.split_once('/').context("Нет имени сервера")?;
-        let cfg = AppConfig::load();
         ensure!(
             host == CODEBERG || host == cfg.forge_host,
             "Сервер {host} не выбран в forge_host"
         );
-        Self::new(host, &cfg)
+        Self::new(host, cfg)
     }
     fn path(&self, owner: &str, repo: &str) -> Result<String> {
         let (host, user) = owner.split_once('/').context("Нет владельца")?;

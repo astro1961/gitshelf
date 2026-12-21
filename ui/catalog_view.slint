@@ -798,14 +798,6 @@ export component CatalogGridPane inherits Rectangle {
 
             vertical-stretch: 1;
 
-            scrolled => {
-                root.near-bottom = (self.content-height - self.visible-height + self.content-y) <= 180px;
-                if (root.has-more && !root.loading-more && root.load-error == ""
-                    && (self.content-height - self.visible-height + self.content-y) <= Math.max(520px, self.content-height * 0.25)) {
-                    root.load-more();
-                }
-            }
-
             changed content-y => {
                 if (self.content-y < 0px) {
                     root.near-bottom = (self.content-height - self.visible-height + self.content-y) <= 180px;
@@ -954,14 +946,6 @@ export component CatalogListPane inherits Rectangle {
 
             vertical-stretch: 1;
 
-            scrolled => {
-                root.near-bottom = (self.content-height - self.visible-height + self.content-y) <= 140px;
-                if (root.has-more && !root.loading-more && root.load-error == ""
-                    && (self.content-height - self.visible-height + self.content-y) <= Math.max(440px, self.content-height * 0.25)) {
-                    root.load-more();
-                }
-            }
-
             changed content-y => {
                 if (self.content-y < 0px) {
                     root.near-bottom = (self.content-height - self.visible-height + self.content-y) <= 140px;
@@ -1044,14 +1028,6 @@ export component CatalogRailPane inherits Rectangle {
             }
 
             vertical-stretch: 1;
-
-            scrolled => {
-                root.near-bottom = (self.content-height - self.visible-height + self.content-y) <= 120px;
-                if (root.has-more && !root.loading-more && root.load-error == ""
-                    && (self.content-height - self.visible-height + self.content-y) <= Math.max(360px, self.content-height * 0.25)) {
-                    root.load-more();
-                }
-            }
 
             changed content-y => {
                 if (self.content-y < 0px) {

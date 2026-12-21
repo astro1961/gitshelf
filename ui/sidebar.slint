@@ -327,12 +327,6 @@ export component Sidebar inherits Rectangle {
                         selected: root.selected-platform == "macos";
                         clicked => { root.select-platform("macos"); }
                     }
-                    FilterItem {
-                        prefix: root.selected-platform == "android" ? "[x]" : "[ ]";
-                        label: "Android";
-                        selected: root.selected-platform == "android";
-                        clicked => { root.select-platform("android"); }
-                    }
                 }
 
                 // Collapsible Categories Accordion

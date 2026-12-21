@@ -171,7 +171,9 @@ impl GitLab {
         })
     }
     pub fn configured() -> Result<Self> {
-        let cfg = AppConfig::load();
+        Self::from_config(&AppConfig::load())
+    }
+    pub fn from_config(cfg: &AppConfig) -> Result<Self> {
         let host = cfg.gitlab_host.trim();
         if host.is_empty() {
             return Self::new(DEFAULT);
@@ -183,11 +185,14 @@ impl GitLab {
         Self::new(host)
     }
     pub fn for_owner(owner: &str) -> Option<Self> {
+        Self::for_owner_with_config(owner, &AppConfig::load())
+    }
+    pub fn for_owner_with_config(owner: &str, cfg: &AppConfig) -> Option<Self> {
         let (host, _) = owner.split_once('/')?;
         if host == DEFAULT {
             return Self::new(DEFAULT).ok();
         }
-        Self::configured().ok().filter(|g| g.host == host)
+        Self::from_config(cfg).ok().filter(|g| g.host == host)
     }
     fn project(&self, owner: &str, repo: &str) -> Result<String> {
         let (host, group) = owner.split_once('/').context("Нет адреса GitLab")?;
