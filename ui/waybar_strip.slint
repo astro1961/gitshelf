@@ -1,14 +1,21 @@
 import { Palette } from "theme.slint";
+import { PxIcon } from "components.slint";
 
 export component WaybarStrip inherits Rectangle {
     in property <string> host-label: "ARCH · x86_64";
     in property <int> updates-count: 0;
+    in property <int> new-count: 0;
     in property <string> translator-badge: "GOOGLE: RU";
     in property <string> rate-limit-text: "GH API 60/60";
     in property <string> status-text: "READY";
+    in property <bool> notifications-open: false;
     callback check-updates-clicked();
+    callback notifications-clicked();
 
-    height: 30px;
+    private property <int> total-alerts: root.updates-count + root.new-count;
+    private property <bool> has-busy-status: root.status-text != "" && root.status-text != "READY" && root.status-text != "DISCOVERY GRID" && root.status-text != "LIST VIEW" && root.status-text != "DETAIL VIEW" && root.status-text != "SETTINGS";
+
+    height: 36px;
     background: Palette.darker-bg;
 
     // Bottom 2px structural divider
@@ -27,87 +34,108 @@ export component WaybarStrip inherits Rectangle {
         alignment: space-between;
 
         HorizontalLayout {
-            spacing: 10px;
+            spacing: 8px;
             alignment: start;
 
             Text {
-                text: "■ GITSHELF // 0.1";
+                text: "GITSHELF";
                 font-family: Palette.font-family;
-                font-size: 11px;
-                font-weight: 800;
-                color: Palette.accent;
-                vertical-alignment: center;
-            }
-            Text { text: "│"; font-family: Palette.font-family; font-size: 11px; color: Palette.muted; vertical-alignment: center; }
-
-            HorizontalLayout {
-                spacing: 6px;
-                Rectangle {
-                    width: 6px;
-                    height: 6px;
-                    y: (parent.height - self.height) / 2;
-                    background: Palette.green;
-                }
-                Text {
-                    text: root.host-label;
-                    font-family: Palette.font-family;
-                    font-size: 11px;
-                    color: Palette.dark-fg;
-                    vertical-alignment: center;
-                }
-            }
-
-            Text { text: "│"; font-family: Palette.font-family; font-size: 11px; color: Palette.muted; vertical-alignment: center; }
-            Text {
-                text: "THEME: " + Palette.theme-name;
-                font-family: Palette.font-family;
-                font-size: 11px;
+                font-size: 11.5px;
+                font-weight: 700;
                 color: Palette.dark-fg;
                 vertical-alignment: center;
+            }
+
+            Text {
+                text: "v0.1";
+                font-family: Palette.font-mono;
+                font-size: 10px;
+                font-weight: 600;
+                color: Palette.muted;
+                vertical-alignment: center;
+            }
+
+            if root.has-busy-status : Rectangle {
+                height: 20px;
+                y: (parent.height - self.height) / 2;
+                background: Palette.bg;
+                border-width: 1px;
+                border-color: Palette.accent;
+
+                HorizontalLayout {
+                    padding-left: 7px;
+                    padding-right: 7px;
+                    Text {
+                        text: root.status-text;
+                        font-family: Palette.font-mono;
+                        font-size: 10px;
+                        font-weight: 700;
+                        color: Palette.accent;
+                        vertical-alignment: center;
+                    }
+                }
             }
         }
 
+        // Top-right Notifications Bell button (moved from bottom sidebar)
         HorizontalLayout {
-            spacing: 10px;
+            spacing: 8px;
             alignment: end;
 
-            TouchArea {
-                mouse-cursor: pointer;
-                width: upd-lbl.preferred-width;
-                clicked => { root.check-updates-clicked(); }
-                upd-lbl := Text {
-                    text: root.updates-count > 0 ? ("↑ " + root.updates-count + " UPDATES") : "✓ UP TO DATE";
-                    font-family: Palette.font-family;
-                    font-size: 11px;
-                    font-weight: 700;
-                    color: root.updates-count > 0 ? Palette.yellow : Palette.green;
-                    vertical-alignment: center;
+            notif-btn := Rectangle {
+                height: 26px;
+                min-width: 30px;
+                y: (parent.height - self.height) / 2;
+                background: root.notifications-open
+                    ? Palette.accent
+                    : (notif-ta.has-hover ? Palette.lighter-bg : Palette.bg);
+                border-width: 1px;
+                border-color: root.notifications-open
+                    ? Palette.accent
+                    : (root.updates-count > 0
+                        ? Palette.yellow
+                        : (notif-ta.has-hover ? Palette.accent : Palette.muted));
+
+                HorizontalLayout {
+                    padding-left: 7px;
+                    padding-right: 7px;
+                    spacing: 6px;
+                    alignment: center;
+
+                    PxIcon {
+                        source: @image-url("../assets/icons/bell.svg");
+                        icon-size: 15px;
+                        tint: root.notifications-open
+                            ? Palette.accent-fg
+                            : (root.updates-count > 0
+                                ? Palette.yellow
+                                : (notif-ta.has-hover ? Palette.bright-fg : Palette.fg));
+                        y: (parent.height - self.height) / 2;
+                    }
+
+                    if root.updates-count > 0 : Text {
+                        text: "↑" + root.updates-count;
+                        font-family: Palette.font-mono;
+                        font-size: 10.5px;
+                        font-weight: 800;
+                        color: root.notifications-open ? Palette.accent-fg : Palette.yellow;
+                        vertical-alignment: center;
+                    }
+
+                    if root.updates-count == 0 && root.new-count > 0 : Text {
+                        text: "" + root.new-count;
+                        font-family: Palette.font-mono;
+                        font-size: 10.5px;
+                        font-weight: 800;
+                        color: root.notifications-open ? Palette.accent-fg : Palette.accent;
+                        vertical-alignment: center;
+                    }
                 }
-            }
-            Text { text: "│"; font-family: Palette.font-family; font-size: 11px; color: Palette.muted; vertical-alignment: center; }
-            Text {
-                text: root.translator-badge;
-                font-family: Palette.font-family;
-                font-size: 11px;
-                color: Palette.cyan;
-                vertical-alignment: center;
-            }
-            Text { text: "│"; font-family: Palette.font-family; font-size: 11px; color: Palette.muted; vertical-alignment: center; }
-            Text {
-                text: root.rate-limit-text;
-                font-family: Palette.font-family;
-                font-size: 11px;
-                color: Palette.dark-fg;
-                vertical-alignment: center;
-            }
-            Text { text: "│"; font-family: Palette.font-family; font-size: 11px; color: Palette.muted; vertical-alignment: center; }
-            Text {
-                text: root.status-text;
-                font-family: Palette.font-family;
-                font-size: 11px;
-                font-weight: 700;
-                color: Palette.bright-fg;
-                vertical-alignment: center;
+
+                notif-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.notifications-clicked(); }
+                }
             }
         }
     }

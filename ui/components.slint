@@ -6,7 +6,7 @@ export component PxIcon inherits Image {
     width: icon-size;
     height: icon-size;
     image-fit: contain;
-    image-rendering: pixelated;
+    image-rendering: smooth;
     colorize: tint;
 }
 
@@ -14,6 +14,8 @@ export component PxIconButton inherits Rectangle {
     in property <image> icon;
     in property <bool> active: false;
     in property <string> tooltip: "";
+    in property <string> tooltip-pos: "bottom"; // "bottom" | "bottom-right" | "right"
+    in property <length> icon-size: 16px;
     callback clicked();
 
     width: 30px;
@@ -24,8 +26,8 @@ export component PxIconButton inherits Rectangle {
 
     PxIcon {
         source: root.icon;
-        icon-size: 15px;
-        tint: root.active ? Palette.accent-fg : Palette.fg;
+        icon-size: root.icon-size;
+        tint: root.active ? Palette.accent-fg : (ta.has-hover ? Palette.bright-fg : Palette.fg);
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
     }
@@ -33,6 +35,35 @@ export component PxIconButton inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+    }
+
+    if root.tooltip != "" && ta.has-hover : Rectangle {
+        x: root.tooltip-pos == "right"
+            ? (parent.width + 8px)
+            : (root.tooltip-pos == "bottom-right"
+                ? (parent.width - self.width)
+                : ((parent.width - self.width) / 2));
+        y: root.tooltip-pos == "right"
+            ? ((parent.height - self.height) / 2)
+            : (parent.height + 6px);
+        height: 24px;
+        width: tip-txt.preferred-width + 16px;
+        background: Palette.darker-bg;
+        border-width: 1px;
+        border-color: Palette.accent;
+        z: 100;
+
+        tip-txt := Text {
+            text: root.tooltip;
+            font-family: Palette.font-family;
+            font-size: 11px;
+            font-weight: 600;
+            color: Palette.bright-fg;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            width: parent.width;
+            height: parent.height;
+        }
     }
 }
 
@@ -86,6 +117,7 @@ export component PxChip inherits Rectangle {
     in property <color> text-tint: Palette.fg;
     in property <color> bg-tint: Palette.darker-bg;
     in property <bool> clickable: false;
+    in property <bool> mono: false;
     callback clicked();
 
     height: 26px;
@@ -99,7 +131,7 @@ export component PxChip inherits Rectangle {
         alignment: center;
         Text {
             text: root.label;
-            font-family: Palette.font-family;
+            font-family: root.mono ? Palette.font-mono : Palette.font-family;
             font-size: 10.5px;
             font-weight: 700;
             color: root.text-tint;
@@ -226,7 +258,7 @@ export component PxSpriteTile inherits Rectangle {
 
     if !root.has-icon : Text {
         text: root.initials;
-        font-family: Palette.font-family;
+        font-family: Palette.font-mono;
         font-size: tile-size > 44px ? 16px : 13px;
         font-weight: 800;
         color: Palette.sprite-color(root.accent-index);

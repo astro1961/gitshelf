@@ -52,14 +52,14 @@ component AppGridCard inherits Rectangle {
                     Text {
                         text: root.item.name;
                         font-family: Palette.font-family;
-                        font-size: 13.5px;
-                        font-weight: 800;
+                        font-size: 14px;
+                        font-weight: 700;
                         color: Palette.bright-fg;
                         overflow: elide;
                     }
                     Text {
                         text: "@" + root.item.owner;
-                        font-family: Palette.font-family;
+                        font-family: Palette.font-mono;
                         font-size: 10.5px;
                         color: Palette.dark-fg;
                         overflow: elide;
@@ -82,9 +82,9 @@ component AppGridCard inherits Rectangle {
                             text: root.item.has_update
                                 ? "[UPDATE]"
                                 : (root.item.installed ? "[INSTALLED]" : root.item.version);
-                            font-family: Palette.font-family;
+                            font-family: Palette.font-mono;
                             font-size: 9.5px;
-                            font-weight: 800;
+                            font-weight: 700;
                             color: root.item.has_update
                                 ? Palette.yellow
                                 : (root.item.installed ? Palette.green : Palette.dark-fg);
@@ -97,7 +97,7 @@ component AppGridCard inherits Rectangle {
             Text {
                 text: root.item.description;
                 font-family: Palette.font-family;
-                font-size: 11.5px;
+                font-size: 12px;
                 color: Palette.fg;
                 wrap: word-wrap;
                 vertical-stretch: 1;
@@ -116,13 +116,13 @@ component AppGridCard inherits Rectangle {
                         spacing: 4px;
                         PxIcon {
                             source: @image-url("../assets/icons/star.svg");
-                            icon-size: 11px;
+                            icon-size: 12px;
                             tint: Palette.yellow;
                             y: (parent.height - self.height) / 2;
                         }
                         Text {
                             text: root.item.stars_text;
-                            font-family: Palette.font-family;
+                            font-family: Palette.font-mono;
                             font-size: 10.5px;
                             font-weight: 700;
                             color: Palette.yellow;
@@ -131,7 +131,7 @@ component AppGridCard inherits Rectangle {
                     }
                     Text {
                         text: root.item.owner == "aur.archlinux.org" ? "Голоса: " + root.item.stars_text : "↓ " + root.item.downloads_text;
-                        font-family: Palette.font-family;
+                        font-family: Palette.font-mono;
                         font-size: 10.5px;
                         color: Palette.dark-fg;
                         vertical-alignment: center;
@@ -150,13 +150,13 @@ component AppGridCard inherits Rectangle {
                         spacing: 4px;
                         PxIcon {
                             source: @image-url("../assets/icons/linux.svg");
-                            icon-size: 11px;
+                            icon-size: 12px;
                             tint: Palette.cyan;
                             y: (parent.height - self.height) / 2;
                         }
                         Text {
                             text: root.item.format_tag;
-                            font-family: Palette.font-family;
+                            font-family: Palette.font-mono;
                             font-size: 10px;
                             font-weight: 700;
                             color: Palette.cyan;
@@ -229,14 +229,14 @@ component AppListRow inherits Rectangle {
                     Text {
                         text: root.item.name;
                         font-family: Palette.font-family;
-                        font-size: 12px;
-                        font-weight: 800;
+                        font-size: 12.5px;
+                        font-weight: 700;
                         color: Palette.bright-fg;
                         overflow: elide;
                     }
                     Text {
                         text: "@" + root.item.owner;
-                        font-family: Palette.font-family;
+                        font-family: Palette.font-mono;
                         font-size: 10px;
                         color: Palette.dark-fg;
                         overflow: elide;
@@ -248,7 +248,7 @@ component AppListRow inherits Rectangle {
             Text {
                 text: root.item.description;
                 font-family: Palette.font-family;
-                font-size: 11.5px;
+                font-size: 12px;
                 color: Palette.fg;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
@@ -265,7 +265,7 @@ component AppListRow inherits Rectangle {
                 border-color: Palette.muted;
                 Text {
                     text: root.item.format_tag;
-                    font-family: Palette.font-family;
+                    font-family: Palette.font-mono;
                     font-size: 10px;
                     font-weight: 700;
                     color: Palette.cyan;
@@ -280,8 +280,8 @@ component AppListRow inherits Rectangle {
             Text {
                 width: 78px;
                 text: root.item.version;
-                font-family: Palette.font-family;
-                font-size: 11px;
+                font-family: Palette.font-mono;
+                font-size: 10.5px;
                 color: Palette.yellow;
                 vertical-alignment: center;
                 overflow: elide;
@@ -291,7 +291,7 @@ component AppListRow inherits Rectangle {
             Text {
                 width: 116px;
                 text: root.item.owner == "aur.archlinux.org" ? "Голоса: " + root.item.stars_text : (root.item.owner == "flathub.org" ? "" : "★ " + root.item.stars_text + " · ") + "↓ " + root.item.downloads_text;
-                font-family: Palette.font-family;
+                font-family: Palette.font-mono;
                 font-size: 10.5px;
                 color: Palette.dark-fg;
                 vertical-alignment: center;
@@ -309,7 +309,7 @@ component AppListRow inherits Rectangle {
 
                 Text {
                     text: root.item.installed ? "[ OPEN ]" : "[ ↓ GET ]";
-                    font-family: Palette.font-family;
+                    font-family: Palette.font-mono;
                     font-size: 10.5px;
                     font-weight: 800;
                     color: act-ta.has-hover
@@ -385,7 +385,7 @@ component AppRailCard inherits Rectangle {
                     }
                     Text {
                         text: root.item.owner == "aur.archlinux.org" ? "Голоса: " + root.item.stars_text : root.item.owner == "flathub.org" ? "↓ " + root.item.downloads_text : "★ " + root.item.stars_text;
-                        font-family: Palette.font-family;
+                        font-family: Palette.font-mono;
                         font-size: 10px;
                         font-weight: 700;
                         color: Palette.yellow;
@@ -393,7 +393,7 @@ component AppRailCard inherits Rectangle {
                 }
                 Text {
                     text: "@" + root.item.owner + " · " + root.item.version + " · " + root.item.format_tag;
-                    font-family: Palette.font-family;
+                    font-family: Palette.font-mono;
                     font-size: 10px;
                     color: Palette.dark-fg;
                     overflow: elide;
@@ -510,7 +510,7 @@ export component TopBar inherits Rectangle {
                     border-color: Palette.muted;
                     Text {
                         text: "/";
-                        font-family: Palette.font-family;
+                        font-family: Palette.font-mono;
                         font-size: 10px;
                         font-weight: 700;
                         color: Palette.bright-fg;
@@ -525,6 +525,7 @@ export component TopBar inherits Rectangle {
 
         if !root.detail-open : PxChip {
             label: root.platform-chip;
+            mono: true;
             border-tint: Palette.accent;
             text-tint: Palette.accent;
             y: (parent.height - self.height) / 2;
@@ -532,6 +533,7 @@ export component TopBar inherits Rectangle {
 
         if !root.detail-open && root.page-title != "FLATHUB" : PxChip {
             label: "SORT: " + (root.aur && root.sort-label == "STARS" ? "VOTES" : root.sort-label) + " ▾";
+            mono: true;
             clickable: true;
             y: (parent.height - self.height) / 2;
             clicked => { root.cycle-sort(); }
@@ -541,6 +543,9 @@ export component TopBar inherits Rectangle {
 
         PxIconButton {
             icon: @image-url("../assets/icons/refresh.svg");
+            icon-size: 15px;
+            tooltip: "Обновить каталог";
+            tooltip-pos: "bottom-right";
             y: (parent.height - self.height) / 2;
             clicked => { root.refresh-clicked(); }
         }
@@ -567,7 +572,7 @@ export component TopBar inherits Rectangle {
                         alignment: center;
                         PxIcon {
                             source: @image-url("../assets/icons/grid.svg");
-                            icon-size: 12px;
+                            icon-size: 13px;
                             tint: root.view-mode == "grid" ? Palette.accent-fg : Palette.dark-fg;
                             y: (parent.height - self.height) / 2;
                         }
@@ -575,7 +580,7 @@ export component TopBar inherits Rectangle {
                             text: "ПЛИТКИ";
                             font-family: Palette.font-family;
                             font-size: 10.5px;
-                            font-weight: 800;
+                            font-weight: 700;
                             color: root.view-mode == "grid" ? Palette.accent-fg : Palette.dark-fg;
                             vertical-alignment: center;
                         }
@@ -597,7 +602,7 @@ export component TopBar inherits Rectangle {
                         alignment: center;
                         PxIcon {
                             source: @image-url("../assets/icons/list.svg");
-                            icon-size: 12px;
+                            icon-size: 13px;
                             tint: root.view-mode == "list" ? Palette.accent-fg : Palette.dark-fg;
                             y: (parent.height - self.height) / 2;
                         }
@@ -605,7 +610,7 @@ export component TopBar inherits Rectangle {
                             text: "СПИСОК";
                             font-family: Palette.font-family;
                             font-size: 10.5px;
-                            font-weight: 800;
+                            font-weight: 700;
                             color: root.view-mode == "list" ? Palette.accent-fg : Palette.dark-fg;
                             vertical-alignment: center;
                         }

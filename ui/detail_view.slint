@@ -121,14 +121,15 @@ export component DetailView inherits Rectangle {
                             Text {
                                 text: root.name;
                                 font-family: Palette.font-family;
-                                font-size: 18px;
-                                font-weight: 800;
+                                font-size: 19px;
+                                font-weight: 700;
                                 color: Palette.bright-fg;
                                 vertical-alignment: center;
                             }
 
                             PxChip {
                                 label: root.selected-asset-badge;
+                                mono: true;
                                 border-tint: Palette.green;
                                 text-tint: Palette.green;
                                 y: (parent.height - self.height) / 2;
@@ -165,7 +166,7 @@ export component DetailView inherits Rectangle {
 
                         Text {
                             text: (root.aur ? "AUR" : "@" + root.owner) + " · " + root.license + (root.pushed-text != "" ? ((root.aur ? " · Обновлено: " : " · PUSH: ") + root.pushed-text) : "");
-                            font-family: Palette.font-family;
+                            font-family: Palette.font-mono;
                             font-size: 11px;
                             color: Palette.dark-fg;
                         }
@@ -173,7 +174,7 @@ export component DetailView inherits Rectangle {
                         Text {
                             text: root.description;
                             font-family: Palette.font-family;
-                            font-size: 12px;
+                            font-size: 12.5px;
                             color: Palette.fg;
                             wrap: word-wrap;
                         }
@@ -411,7 +412,7 @@ export component DetailView inherits Rectangle {
                                 }
                                 Text {
                                     text: Math.round(root.install-progress * 100) + "%";
-                                    font-family: Palette.font-family;
+                                    font-family: Palette.font-mono;
                                     font-size: 11px;
                                     font-weight: 800;
                                     color: Palette.bright-fg;
@@ -473,7 +474,7 @@ export component DetailView inherits Rectangle {
                                     padding-right: 10px;
                                     Text {
                                         text: "$ " + root.install-command;
-                                        font-family: Palette.font-family;
+                                        font-family: Palette.font-mono;
                                         font-size: 11px;
                                         color: Palette.green;
                                         vertical-alignment: center;
@@ -521,7 +522,7 @@ export component DetailView inherits Rectangle {
                         padding: 8px;
                         spacing: 2px;
                         Text { text: st.k; font-family: Palette.font-family; font-size: 9.5px; font-weight: 700; color: Palette.dark-fg; }
-                        Text { text: st.v; font-family: Palette.font-family; font-size: 12.5px; font-weight: 800; color: st.c; overflow: elide; }
+                        Text { text: st.v; font-family: Palette.font-mono; font-size: 12.5px; font-weight: 800; color: st.c; overflow: elide; }
                     }
                 }
             }
@@ -563,16 +564,19 @@ export component DetailView inherits Rectangle {
                                 ] : Rectangle {
                                     min-width: 96px;
                                     background: root.readme-tab == tab.id ? Palette.accent : (t-ta.has-hover ? Palette.lighter-bg : transparent);
-                                    Text {
-                                        text: tab.label;
-                                        font-family: Palette.font-family;
-                                        font-size: 10.5px;
-                                        font-weight: 800;
-                                        color: root.readme-tab == tab.id ? Palette.accent-fg : Palette.dark-fg;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                        width: parent.width;
-                                        height: parent.height;
+                                    HorizontalLayout {
+                                        padding-left: 12px;
+                                        padding-right: 12px;
+                                        alignment: center;
+                                        Text {
+                                            text: tab.label;
+                                            font-family: Palette.font-family;
+                                            font-size: 10.5px;
+                                            font-weight: 800;
+                                            color: root.readme-tab == tab.id ? Palette.accent-fg : Palette.dark-fg;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
                                     }
                                     t-ta := TouchArea {
                                         mouse-cursor: pointer;

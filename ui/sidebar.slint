@@ -7,6 +7,7 @@ component NavRow inherits Rectangle {
     in property <image> icon;
     in property <bool> active: false;
     in property <string> badge: "";
+    in property <color> badge-color: Palette.accent;
     callback clicked();
 
     height: 34px;
@@ -22,16 +23,16 @@ component NavRow inherits Rectangle {
 
         PxIcon {
             source: root.icon;
-            icon-size: 15px;
-            tint: root.active ? Palette.accent : Palette.fg;
+            icon-size: 16px;
+            tint: root.active ? Palette.accent : (ta.has-hover ? Palette.bright-fg : Palette.fg);
             y: (parent.height - self.height) / 2;
         }
 
         Text {
             text: root.label;
             font-family: Palette.font-family;
-            font-size: 12px;
-            font-weight: root.active ? 800 : 500;
+            font-size: 12.5px;
+            font-weight: root.active ? 700 : 500;
             color: root.active ? Palette.bright-fg : Palette.fg;
             vertical-alignment: center;
             horizontal-stretch: 1;
@@ -44,17 +45,17 @@ component NavRow inherits Rectangle {
             min-width: 24px;
             background: Palette.darker-bg;
             border-width: 1px;
-            border-color: Palette.accent;
+            border-color: root.badge-color;
 
             HorizontalLayout {
                 padding-left: 5px;
                 padding-right: 5px;
                 Text {
                     text: root.badge;
-                    font-family: Palette.font-family;
+                    font-family: Palette.font-mono;
                     font-size: 10px;
                     font-weight: 800;
-                    color: Palette.accent;
+                    color: root.badge-color;
                     vertical-alignment: center;
                     horizontal-alignment: center;
                 }
@@ -86,8 +87,8 @@ component FilterItem inherits Rectangle {
 
         Text {
             text: root.prefix;
-            font-family: Palette.font-family;
-            font-size: 11px;
+            font-family: Palette.font-mono;
+            font-size: 10.5px;
             font-weight: 800;
             color: root.selected ? Palette.accent : Palette.muted;
             vertical-alignment: center;
@@ -95,7 +96,7 @@ component FilterItem inherits Rectangle {
         Text {
             text: root.label;
             font-family: Palette.font-family;
-            font-size: 11.5px;
+            font-size: 12px;
             font-weight: root.selected ? 700 : 500;
             color: root.selected ? Palette.accent : Palette.dark-fg;
             vertical-alignment: center;
@@ -129,14 +130,14 @@ component AccordionHeader inherits Rectangle {
             text: root.title;
             font-family: Palette.font-family;
             font-size: 11px;
-            font-weight: 800;
+            font-weight: 700;
             color: Palette.bright-fg;
             vertical-alignment: center;
         }
         Text {
             text: root.expanded ? "[-]" : "[+]";
-            font-family: Palette.font-family;
-            font-size: 11px;
+            font-family: Palette.font-mono;
+            font-size: 10.5px;
             font-weight: 700;
             color: Palette.accent;
             vertical-alignment: center;
@@ -215,6 +216,9 @@ export component Sidebar inherits Rectangle {
 
             PxIconButton {
                 icon: @image-url("../assets/icons/collapse_l.svg");
+                icon-size: 17px;
+                tooltip: "Свернуть панель";
+                tooltip-pos: "bottom-right";
                 y: (parent.height - self.height) / 2;
                 clicked => { root.toggle-collapse(); }
             }
@@ -267,7 +271,7 @@ export component Sidebar inherits Rectangle {
                 }
                 NavRow {
                     label: "GitLab";
-                    icon: @image-url("../assets/icons/tag.svg");
+                    icon: @image-url("../assets/icons/gitlab.svg");
                     active: root.active-nav == "gitlab";
                     clicked => { root.select-nav("gitlab"); }
                 }
@@ -359,34 +363,26 @@ export component Sidebar inherits Rectangle {
             }
         }
 
-        // Bottom utility bar + Profile card (Google AI Studio style)
+        // Bottom system navigation + Profile card
         Rectangle { height: 2px; background: Palette.lighter-bg; }
 
-        HorizontalLayout {
-            height: 34px;
-            alignment: space-between;
-            padding-left: 2px;
-            padding-right: 2px;
+        VerticalLayout {
+            spacing: 4px;
 
-            PxIconButton {
-                icon: @image-url("../assets/icons/bell.svg");
-                active: root.updates-count > 0;
-                clicked => { root.check-updates(); }
+            NavRow {
+                label: "Установленные";
+                icon: @image-url("../assets/icons/box.svg");
+                active: root.active-nav == "installed";
+                badge: root.updates-count > 0 ? ("↑" + root.updates-count) : "";
+                badge-color: Palette.yellow;
+                clicked => { root.select-nav("installed"); }
             }
-            PxIconButton {
+
+            NavRow {
+                label: "Настройки";
                 icon: @image-url("../assets/icons/gear.svg");
                 active: root.active-nav == "settings";
                 clicked => { root.open-settings(); }
-            }
-            PxIconButton {
-                icon: @image-url("../assets/icons/box.svg");
-                active: root.active-nav == "installed";
-                clicked => { root.select-nav("installed"); }
-            }
-            PxIconButton {
-                icon: @image-url("../assets/icons/key.svg");
-                active: false;
-                clicked => { root.open-profile(); }
             }
         }
 
@@ -411,7 +407,7 @@ export component Sidebar inherits Rectangle {
 
                     Text {
                         text: root.profile-initials;
-                        font-family: Palette.font-family;
+                        font-family: Palette.font-mono;
                         font-size: 11px;
                         font-weight: 800;
                         color: root.authenticated ? Palette.accent-fg : Palette.fg;
@@ -430,14 +426,14 @@ export component Sidebar inherits Rectangle {
                     Text {
                         text: root.authenticated ? ("@" + root.profile-login) : "Аккаунты сервисов";
                         font-family: Palette.font-family;
-                        font-size: 11.5px;
-                        font-weight: 800;
+                        font-size: 12px;
+                        font-weight: 700;
                         color: Palette.bright-fg;
                         overflow: elide;
                     }
                     Text {
                         text: root.accounts-summary;
-                        font-family: Palette.font-family;
+                        font-family: Palette.font-mono;
                         font-size: 9.5px;
                         font-weight: 700;
                         color: root.authenticated ? Palette.green : Palette.dark-fg;
@@ -470,32 +466,34 @@ export component Sidebar inherits Rectangle {
         }
         PxIconButton {
             icon: @image-url("../assets/icons/expand_r.svg");
+            icon-size: 17px;
+            tooltip: "Развернуть панель";
+            tooltip-pos: "right";
             clicked => { root.toggle-collapse(); }
         }
 
         Rectangle { height: 2px; background: Palette.lighter-bg; }
 
-        PxIconButton { icon: @image-url("../assets/icons/compass.svg"); active: root.active-nav == "discover"; clicked => { root.select-nav("discover"); } }
-        PxIconButton { icon: @image-url("../assets/icons/sparkle.svg"); active: root.active-nav == "new"; clicked => { root.select-nav("new"); } }
-        PxIconButton { icon: @image-url("../assets/icons/flame.svg"); active: root.active-nav == "popular"; clicked => { root.select-nav("popular"); } }
-        PxIconButton { icon: @image-url("../assets/icons/globe.svg"); active: root.active-nav == "forge"; clicked => { root.select-nav("forge"); } }
-        PxIconButton { icon: @image-url("../assets/icons/tag.svg"); active: root.active-nav == "gitlab"; clicked => { root.select-nav("gitlab"); } }
-        PxIconButton { icon: @image-url("../assets/icons/box.svg"); active: root.active-nav == "flathub"; clicked => { root.select-nav("flathub"); } }
-        PxIconButton { icon: @image-url("../assets/icons/terminal.svg"); active: root.active-nav == "aur"; clicked => { root.select-nav("aur"); } }
-        PxIconButton { icon: @image-url("../assets/icons/star.svg"); active: root.active-nav == "starred"; clicked => { root.select-nav("starred"); } }
+        PxIconButton { icon: @image-url("../assets/icons/compass.svg"); tooltip: "Обзор"; tooltip-pos: "right"; active: root.active-nav == "discover"; clicked => { root.select-nav("discover"); } }
+        PxIconButton { icon: @image-url("../assets/icons/sparkle.svg"); tooltip: "Новые релизы"; tooltip-pos: "right"; active: root.active-nav == "new"; clicked => { root.select-nav("new"); } }
+        PxIconButton { icon: @image-url("../assets/icons/flame.svg"); tooltip: "Популярное"; tooltip-pos: "right"; active: root.active-nav == "popular"; clicked => { root.select-nav("popular"); } }
+        PxIconButton { icon: @image-url("../assets/icons/globe.svg"); tooltip: "Codeberg / Gitea"; tooltip-pos: "right"; active: root.active-nav == "forge"; clicked => { root.select-nav("forge"); } }
+        PxIconButton { icon: @image-url("../assets/icons/gitlab.svg"); tooltip: "GitLab"; tooltip-pos: "right"; active: root.active-nav == "gitlab"; clicked => { root.select-nav("gitlab"); } }
+        PxIconButton { icon: @image-url("../assets/icons/box.svg"); tooltip: "Flathub"; tooltip-pos: "right"; active: root.active-nav == "flathub"; clicked => { root.select-nav("flathub"); } }
+        PxIconButton { icon: @image-url("../assets/icons/terminal.svg"); tooltip: "AUR"; tooltip-pos: "right"; active: root.active-nav == "aur"; clicked => { root.select-nav("aur"); } }
+        PxIconButton { icon: @image-url("../assets/icons/star.svg"); tooltip: "Мои звёзды"; tooltip-pos: "right"; active: root.active-nav == "starred"; clicked => { root.select-nav("starred"); } }
 
         Rectangle { height: 2px; background: Palette.lighter-bg; }
 
-        PxIconButton { icon: @image-url("../assets/icons/linux.svg"); active: root.selected-platform == "linux"; clicked => { root.toggle-collapse(); } }
-        PxIconButton { icon: @image-url("../assets/icons/tag.svg"); active: root.selected-category != "all"; clicked => { root.toggle-collapse(); } }
+        PxIconButton { icon: @image-url("../assets/icons/linux.svg"); tooltip: "Платформы"; tooltip-pos: "right"; active: root.selected-platform == "linux"; clicked => { root.toggle-collapse(); } }
+        PxIconButton { icon: @image-url("../assets/icons/tag.svg"); tooltip: "Категории"; tooltip-pos: "right"; active: root.selected-category != "all"; clicked => { root.toggle-collapse(); } }
 
         Rectangle { vertical-stretch: 1; }
 
         Rectangle { height: 2px; background: Palette.lighter-bg; }
 
-        PxIconButton { icon: @image-url("../assets/icons/bell.svg"); active: root.updates-count > 0; clicked => { root.check-updates(); } }
-        PxIconButton { icon: @image-url("../assets/icons/gear.svg"); active: root.active-nav == "settings"; clicked => { root.open-settings(); } }
-        PxIconButton { icon: @image-url("../assets/icons/box.svg"); active: root.active-nav == "installed"; clicked => { root.select-nav("installed"); } }
+        PxIconButton { icon: @image-url("../assets/icons/box.svg"); tooltip: "Установленные"; tooltip-pos: "right"; active: root.active-nav == "installed"; clicked => { root.select-nav("installed"); } }
+        PxIconButton { icon: @image-url("../assets/icons/gear.svg"); tooltip: "Настройки"; tooltip-pos: "right"; active: root.active-nav == "settings"; clicked => { root.open-settings(); } }
 
         Rectangle {
             width: 30px;
@@ -506,7 +504,7 @@ export component Sidebar inherits Rectangle {
 
             Text {
                 text: root.profile-initials;
-                font-family: Palette.font-family;
+                font-family: Palette.font-mono;
                 font-size: 10.5px;
                 font-weight: 800;
                 color: root.authenticated ? Palette.accent-fg : Palette.fg;
