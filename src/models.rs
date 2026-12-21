@@ -140,7 +140,122 @@ pub struct InstalledApp {
 
 impl InstalledApp {
     pub fn has_update(&self) -> bool {
-        !self.latest_available.is_empty() && self.latest_available != self.version
+        is_newer_version(&self.version, &self.latest_available)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum PreId {
+    Num(u64),
+    Text(String),
+}
+
+impl Ord for PreId {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use std::cmp::Ordering;
+        match (self, other) {
+            (PreId::Num(a), PreId::Num(b)) => a.cmp(b),
+            (PreId::Num(_), PreId::Text(_)) => Ordering::Less,
+            (PreId::Text(_), PreId::Num(_)) => Ordering::Greater,
+            (PreId::Text(a), PreId::Text(b)) => a.cmp(b),
+        }
+    }
+}
+
+impl PartialOrd for PreId {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+struct ParsedVersion {
+    nums: Vec<u64>,
+    pre: Option<Vec<PreId>>,
+}
+
+fn normalize_version_str(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    let without_build = trimmed.split('+').next().unwrap_or(trimmed).trim();
+    let stripped = without_build
+        .strip_prefix('v')
+        .or_else(|| without_build.strip_prefix('V'))
+        .unwrap_or(without_build);
+    if stripped.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+        stripped
+    } else {
+        without_build
+    }
+}
+
+fn parse_version(raw: &str) -> Option<ParsedVersion> {
+    let norm = normalize_version_str(raw);
+    if norm.is_empty() {
+        return None;
+    }
+    let (core, pre_raw) = match norm.split_once('-') {
+        Some((c, p)) if !p.is_empty() => (c, Some(p)),
+        _ => (norm, None),
+    };
+    let mut nums = Vec::new();
+    for part in core.split('.') {
+        if part.is_empty() || !part.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        nums.push(part.parse::<u64>().ok()?);
+    }
+    if nums.is_empty() {
+        return None;
+    }
+    let pre = pre_raw.map(|p| {
+        p.split('.')
+            .map(|id| {
+                if !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()) {
+                    id.parse::<u64>()
+                        .map(PreId::Num)
+                        .unwrap_or_else(|_| PreId::Text(id.to_ascii_lowercase()))
+                } else {
+                    PreId::Text(id.to_ascii_lowercase())
+                }
+            })
+            .collect()
+    });
+    Some(ParsedVersion { nums, pre })
+}
+
+fn cmp_parsed_versions(a: &ParsedVersion, b: &ParsedVersion) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let max_len = a.nums.len().max(b.nums.len());
+    for i in 0..max_len {
+        let av = a.nums.get(i).copied().unwrap_or(0);
+        let bv = b.nums.get(i).copied().unwrap_or(0);
+        match av.cmp(&bv) {
+            Ordering::Equal => continue,
+            ord => return ord,
+        }
+    }
+    match (&a.pre, &b.pre) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Greater,
+        (Some(_), None) => Ordering::Less,
+        (Some(ap), Some(bp)) => ap.cmp(bp),
+    }
+}
+
+/// Returns `true` when `candidate` represents a newer release than `installed`.
+/// Handles SemVer / CalVer numeric tags, optional `v` prefix, and prerelease precedence
+/// so downgrades (e.g. `v2.0.0-rc.1` -> `v1.9.0`) are never flagged as updates.
+pub fn is_newer_version(installed: &str, candidate: &str) -> bool {
+    let inst = normalize_version_str(installed);
+    let cand = normalize_version_str(candidate);
+    if cand.is_empty() || inst.eq_ignore_ascii_case(cand) {
+        return false;
+    }
+    if inst.is_empty() {
+        return true;
+    }
+    match (parse_version(inst), parse_version(cand)) {
+        (Some(a), Some(b)) => cmp_parsed_versions(&b, &a) == std::cmp::Ordering::Greater,
+        _ => !inst.eq_ignore_ascii_case(cand),
     }
 }
 
@@ -293,5 +408,29 @@ pub fn format_relative_date(iso: &str) -> String {
         }
     } else {
         iso.chars().take(10).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_newer_version;
+
+    #[test]
+    fn version_comparison_handles_semver_prerelease_prefix_and_calver() {
+        // Basic upgrades
+        assert!(is_newer_version("v1.0.0", "v1.1.0"));
+        assert!(is_newer_version("v1.9.0", "v1.10.0"));
+        assert!(is_newer_version("v2.0.0-rc.1", "v2.0.0-rc.2"));
+        assert!(is_newer_version("v2.0.0-rc.1", "v2.0.0"));
+        assert!(is_newer_version("2026.11.01", "2026.12.01"));
+
+        // Must NOT flag equal versions (ignoring `v` prefix / build metadata) or downgrades
+        assert!(!is_newer_version("1.9.0", "v1.9.0"));
+        assert!(!is_newer_version("v1.9.0", "1.9.0+build.1"));
+        assert!(!is_newer_version("v2.0.0-rc.1", "v1.9.0"));
+        assert!(!is_newer_version("v2.0.0", "v2.0.0-rc.1"));
+        assert!(!is_newer_version("v2.0.0", "v1.9.9"));
+        assert!(!is_newer_version("v1.2.0", "v1.2"));
+        assert!(!is_newer_version("v1.0.0", ""));
     }
 }

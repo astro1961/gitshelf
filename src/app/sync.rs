@@ -84,12 +84,58 @@ pub async fn run_updates_check(
             win.set_last_sync_text(format!("Проверено в {}", format_now_hhmm()).into());
             refresh_catalog_badges_from_state(&win, &st_ref, &ic_ref, &rt_ref);
             match res {
-                Ok(n) if n > 0 => {
-                    toast_ref.show(
-                        &win,
-                        format!("Доступно обновлений: {n}"),
-                        ToastLevel::Info,
-                    );
+                Ok(summary) if summary.updates > 0 => {
+                    if summary.failed > 0 {
+                        toast_ref.show(
+                            &win,
+                            format!(
+                                "Доступно обновлений: {} (ошибок проверки: {})",
+                                summary.updates, summary.failed
+                            ),
+                            ToastLevel::Warn,
+                        );
+                    } else {
+                        toast_ref.show(
+                            &win,
+                            format!("Доступно обновлений: {}", summary.updates),
+                            ToastLevel::Info,
+                        );
+                    }
+                }
+                Ok(summary) if summary.failed > 0 && summary.checked == 0 => {
+                    if manual {
+                        toast_ref.show(
+                            &win,
+                            format!(
+                                "Не удалось проверить обновления (ошибок: {})",
+                                summary.failed
+                            ),
+                            ToastLevel::Error,
+                        );
+                    } else {
+                        tracing::warn!(
+                            "Фоновая проверка обновлений завершилась ошибками: {}",
+                            summary.failed
+                        );
+                    }
+                }
+                Ok(summary) if summary.failed > 0 => {
+                    if manual {
+                        toast_ref.show(
+                            &win,
+                            format!(
+                                "Обновлений нет среди {} проверенных (ошибок: {})",
+                                summary.checked, summary.failed
+                            ),
+                            ToastLevel::Warn,
+                        );
+                    } else {
+                        tracing::warn!(
+                            "Часть проверок обновлений не удалась: {} из {}",
+                            summary.failed,
+                            summary.checked + summary.failed
+                        );
+                    }
                 }
                 Ok(_) if manual => {
                     toast_ref.show(
@@ -126,8 +172,26 @@ pub fn spawn_background_sync(
     rt.spawn(async move {
         // Delay initial background sync slightly so first paint & user browsing stay snappy
         tokio::time::sleep(Duration::from_secs(4)).await;
-        run_news_refresh(&gh, &db, &state, &icons, &rt_loop, &weak).await;
-        run_updates_check(&gh, &db, &state, &icons, &rt_loop, &toast, &weak, false).await;
+        let (startup_upd_mins, startup_news_mins) = {
+            let s = state.lock().unwrap();
+            (
+                s.config.sync.updates_interval_mins,
+                s.config.sync.news_interval_mins,
+            )
+        };
+        tokio::join!(
+            async {
+                if startup_news_mins > 0 {
+                    run_news_refresh(&gh, &db, &state, &icons, &rt_loop, &weak).await;
+                }
+            },
+            async {
+                if startup_upd_mins > 0 {
+                    run_updates_check(&gh, &db, &state, &icons, &rt_loop, &toast, &weak, false)
+                        .await;
+                }
+            }
+        );
 
         let mut last_updates = Instant::now();
         let mut last_news = Instant::now();

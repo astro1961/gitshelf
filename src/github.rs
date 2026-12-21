@@ -601,7 +601,7 @@ impl GitHubClient {
         Ok(raw_md)
     }
 
-    pub async fn check_updates_for_installed(&self) -> Result<usize> {
+    pub async fn check_updates_for_installed(&self) -> Result<UpdateCheckSummary> {
         let cfg = crate::config::AppConfig::load();
         self.check_updates_for_installed_with_config(&cfg).await
     }
@@ -609,67 +609,127 @@ impl GitHubClient {
     pub async fn check_updates_for_installed_with_config(
         &self,
         cfg: &crate::config::AppConfig,
-    ) -> Result<usize> {
+    ) -> Result<UpdateCheckSummary> {
         use futures_util::stream::{self, StreamExt};
 
+        enum Outcome {
+            UpToDate,
+            UpdateAvailable,
+            Failed,
+        }
+
         let installed = self.db.list_installed_async().await?;
-        let results: Vec<usize> = stream::iter(installed)
+        let outcomes: Vec<Outcome> = stream::iter(installed)
             .map(|app| async move {
                 if let Some(pkg) = app.full_name.strip_prefix("aur.archlinux.org/") {
-                    if let Ok(version) = crate::aur::latest_version(pkg).await {
-                        let _ = self
-                            .db
-                            .set_latest_available_async(app.full_name.clone(), version.clone())
-                            .await;
-                        return usize::from(version != app.version);
-                    }
-                    return 0;
+                    return match crate::aur::latest_version(pkg).await {
+                        Ok(version) => {
+                            let _ = self
+                                .db
+                                .set_latest_available_async(app.full_name.clone(), version.clone())
+                                .await;
+                            if crate::models::is_newer_version(&app.version, &version) {
+                                Outcome::UpdateAvailable
+                            } else {
+                                Outcome::UpToDate
+                            }
+                        }
+                        Err(err) => {
+                            tracing::warn!("Ошибка проверки обновлений AUR {pkg}: {err}");
+                            Outcome::Failed
+                        }
+                    };
                 }
                 if let Some(id) = app.full_name.strip_prefix("flathub.org/") {
-                    if let Ok(version) = crate::sources::latest(id).await {
-                        let _ = self
-                            .db
-                            .set_latest_available_async(app.full_name.clone(), version.clone())
-                            .await;
-                        return usize::from(version != app.version);
-                    }
-                    return 0;
+                    return match crate::sources::latest(id).await {
+                        Ok(version) => {
+                            let _ = self
+                                .db
+                                .set_latest_available_async(app.full_name.clone(), version.clone())
+                                .await;
+                            if crate::models::is_newer_version(&app.version, &version) {
+                                Outcome::UpdateAvailable
+                            } else {
+                                Outcome::UpToDate
+                            }
+                        }
+                        Err(err) => {
+                            tracing::warn!("Ошибка проверки обновлений Flathub {id}: {err}");
+                            Outcome::Failed
+                        }
+                    };
                 }
                 let Some((owner, repo)) = app.full_name.rsplit_once('/') else {
-                    return 0;
+                    return Outcome::Failed;
                 };
                 let releases = if let Some(lab) =
                     crate::gitlab::GitLab::for_owner_with_config(owner, cfg)
                 {
                     lab.releases(owner, repo).await
                 } else if owner.contains('/') {
-                    let Ok(forge) = crate::forge::Forge::for_owner_with_config(owner, cfg) else {
-                        return 0;
-                    };
-                    forge.releases(owner, repo).await
+                    match crate::forge::Forge::for_owner_with_config(owner, cfg) {
+                        Ok(forge) => forge.releases(owner, repo).await,
+                        Err(err) => Err(err),
+                    }
                 } else {
                     self.fetch_releases(owner, repo).await
                 };
-                if let Ok(releases) = releases
-                    && let Some(latest) = releases
-                        .iter()
-                        .find(|r| !r.prerelease)
-                        .or_else(|| releases.first())
-                {
-                    let _ = self
-                        .db
-                        .set_latest_available_async(app.full_name.clone(), latest.tag_name.clone())
-                        .await;
-                    return usize::from(latest.tag_name != app.version);
+                match releases {
+                    Ok(releases) => {
+                        if let Some(latest) = releases
+                            .iter()
+                            .find(|r| !r.prerelease)
+                            .or_else(|| releases.first())
+                        {
+                            let _ = self
+                                .db
+                                .set_latest_available_async(
+                                    app.full_name.clone(),
+                                    latest.tag_name.clone(),
+                                )
+                                .await;
+                            if crate::models::is_newer_version(&app.version, &latest.tag_name) {
+                                Outcome::UpdateAvailable
+                            } else {
+                                Outcome::UpToDate
+                            }
+                        } else {
+                            Outcome::UpToDate
+                        }
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            "Ошибка проверки обновлений {}: {err}",
+                            app.full_name
+                        );
+                        Outcome::Failed
+                    }
                 }
-                0
             })
             .buffer_unordered(6)
             .collect()
             .await;
 
-        Ok(results.into_iter().sum())
+        let mut summary = UpdateCheckSummary::default();
+        for outcome in outcomes {
+            match outcome {
+                Outcome::UpToDate => summary.checked += 1,
+                Outcome::UpdateAvailable => {
+                    summary.checked += 1;
+                    summary.updates += 1;
+                }
+                Outcome::Failed => summary.failed += 1,
+            }
+        }
+        Ok(summary)
     }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct UpdateCheckSummary {
+    pub updates: usize,
+    pub checked: usize,
+    pub failed: usize,
 }
 
 fn is_valid_slug(s: &str) -> bool {
@@ -1134,5 +1194,66 @@ mod tests {
         assert!(gh.refresh_news().await.is_err());
         assert_eq!(db.unread_news(true).unwrap().len(), 2);
         assert!(db.unread_news(false).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn update_check_counts_failures_separately_and_ignores_prerelease_downgrades() {
+        use crate::models::InstalledApp;
+
+        let server = MockServer::start().await;
+        let dir = TempDir::new().unwrap();
+        let db = StoreDb::open(&dir.path().join("upd.db")).unwrap();
+        let gh = GitHubClient::with_bases(db.clone(), None, &server.uri(), &server.uri()).unwrap();
+
+        let mk = |full_name: &str, version: &str| InstalledApp {
+            full_name: full_name.into(),
+            name: full_name.into(),
+            version: version.into(),
+            asset_id: 1,
+            asset_name: "a".into(),
+            install_kind: "AppImage".into(),
+            exec_path: "/tmp/a".into(),
+            desktop_path: String::new(),
+            files: vec![],
+            installed_at: "2026-01-01T00:00:00Z".into(),
+            latest_available: version.into(),
+            description: String::new(),
+            avatar_url: String::new(),
+        };
+
+        db.upsert_installed(&mk("org/upgradable", "v1.0.0")).unwrap();
+        db.upsert_installed(&mk("org/prerelease", "v2.0.0-rc.1")).unwrap();
+        db.upsert_installed(&mk("org/failing", "v1.0.0")).unwrap();
+
+        Mock::given(method("GET"))
+            .and(path("/repos/org/upgradable/releases"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                {"id": 1, "tag_name": "v1.2.0", "name": "v1.2.0", "body": "", "prerelease": false, "draft": false, "published_at": "", "html_url": "", "assets": []}
+            ])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/repos/org/prerelease/releases"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                {"id": 2, "tag_name": "v2.0.0-rc.1", "name": "rc1", "body": "", "prerelease": true, "draft": false, "published_at": "", "html_url": "", "assets": []},
+                {"id": 3, "tag_name": "v1.9.0", "name": "1.9", "body": "", "prerelease": false, "draft": false, "published_at": "", "html_url": "", "assets": []}
+            ])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/repos/org/failing/releases"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+
+        let summary = gh
+            .check_updates_for_installed_with_config(&crate::config::AppConfig::default())
+            .await
+            .unwrap();
+        assert_eq!(summary.updates, 1);
+        assert_eq!(summary.checked, 2);
+        assert_eq!(summary.failed, 1);
+        assert!(db.get_installed("org/upgradable").unwrap().unwrap().has_update());
+        assert!(!db.get_installed("org/prerelease").unwrap().unwrap().has_update());
     }
 }
