@@ -560,11 +560,17 @@ impl AppInstaller {
         let _stage_guard = DirCleanupGuard(stage_root.clone());
 
         let icon_name_or_path = save_app_icon(&self.paths.icons_dir, &slug, icon_bytes)
-            .map(|p| p.to_string_lossy().to_string())
+            .map(|p| {
+                let s = p.to_string_lossy().to_string();
+                s
+            })
             .unwrap_or_else(|| "gitshelf".to_string());
 
         // Phase 1: Prepare & validate new version inside `stage_root` (old installation untouched)
         let mut tracked_files: Vec<String> = Vec::new();
+        if icon_name_or_path != "gitshelf" {
+            tracked_files.push(icon_name_or_path.clone());
+        }
         let final_exec_path: PathBuf;
         let mut symlink_spec: Option<(PathBuf, PathBuf)> = None; // (link_path, final_target)
         let mut desktop_spec: Option<(PathBuf, String)> = None;
@@ -691,7 +697,7 @@ impl AppInstaller {
 
         // Phase 2: Pre-flight symlink ownership check BEFORE touching anything on disk
         let prev_symlink_target = if let Some((ref link_path, _)) = symlink_spec {
-            ensure_safe_symlink_slot(link_path, &self.paths.apps_root, &old_files)?
+            ensure_safe_symlink_slot(link_path, &self.paths.apps_root, app_dir, &old_files)?
         } else {
             None
         };
@@ -765,8 +771,17 @@ impl AppInstaller {
                             Path::new(old_file),
                             &self.paths.apps_root,
                             &self.paths.applications_dir,
+                            &self.paths.icons_dir,
                         );
                     }
+                }
+                // Clean up an empty legacy app directory after migrating to a unique hashed slug
+                if let Some(ref prev) = old
+                    && let Some(old_dir) = app_dir_from_exec(&prev.exec_path, &self.paths.apps_root)
+                    && old_dir != app_dir
+                    && old_dir.exists()
+                {
+                    let _ = fs::remove_dir(&old_dir);
                 }
                 refresh_desktop_db(&self.paths.applications_dir);
                 Ok(installed)
@@ -1011,12 +1026,37 @@ impl AppInstaller {
                 Path::new(f),
                 &self.paths.apps_root,
                 &self.paths.applications_dir,
+                &self.paths.icons_dir,
             );
         }
+        let other_apps: Vec<InstalledApp> = self
+            .db
+            .list_installed()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|a| !a.full_name.eq_ignore_ascii_case(full_name))
+            .collect();
+        let mut candidate_dirs: Vec<PathBuf> = Vec::new();
+        if let Some(actual_dir) = app_dir_from_exec(&app.exec_path, &self.paths.apps_root) {
+            candidate_dirs.push(actual_dir);
+        }
         if let Some((owner, repo)) = full_name.rsplit_once('/') {
-            let slug = app_slug(owner, repo, "__");
-            let dir = self.paths.apps_root.join(slug);
-            if dir.exists() {
+            let hashed_dir = self.paths.apps_root.join(app_slug(owner, repo, "__"));
+            if !candidate_dirs.contains(&hashed_dir) {
+                candidate_dirs.push(hashed_dir);
+            }
+        }
+        for dir in candidate_dirs {
+            if !dir.exists() {
+                continue;
+            }
+            let shared_with_other = other_apps.iter().any(|other| {
+                Path::new(&other.exec_path).starts_with(&dir)
+                    || other.files.iter().any(|f| Path::new(f).starts_with(&dir))
+            });
+            if shared_with_other {
+                let _ = fs::remove_dir(&dir);
+            } else {
                 let _ = fs::remove_dir_all(&dir);
             }
         }
@@ -1410,6 +1450,7 @@ fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 fn ensure_safe_symlink_slot(
     link_path: &Path,
     apps_root: &Path,
+    app_dir: &Path,
     old_files: &[String],
 ) -> Result<Option<PathBuf>> {
     match fs::symlink_metadata(link_path) {
@@ -1435,9 +1476,21 @@ fn ensure_safe_symlink_slot(
                     .ok()
                     .map(|canon_root| target.starts_with(&canon_root))
                     .unwrap_or(false);
+            let owned_by_this_app_dir = target.starts_with(app_dir)
+                || fs::canonicalize(app_dir)
+                    .ok()
+                    .map(|canon_dir| target.starts_with(&canon_dir))
+                    .unwrap_or(false);
             let tracked_in_old = old_files.iter().any(|f| Path::new(f) == link_path);
-            if owned_by_apps_root || tracked_in_old {
+            let stale_gitshelf_link = owned_by_apps_root && !target.exists();
+            if tracked_in_old || owned_by_this_app_dir || stale_gitshelf_link {
                 Ok(Some(target))
+            } else if owned_by_apps_root {
+                Err(anyhow!(
+                    "Конфликт: симлинк '{}' уже используется другим установленным приложением GitShelf ({})",
+                    link_path.display(),
+                    target.display(),
+                ))
             } else {
                 Err(anyhow!(
                     "Конфликт: симлинк '{}' указывает на сторонний файл ({}) и не принадлежит GitShelf",
@@ -1469,7 +1522,12 @@ fn replace_symlink_atomic(target: &Path, link_path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn remove_owned_path_safe(path: &Path, apps_root: &Path, applications_dir: &Path) {
+fn remove_owned_path_safe(
+    path: &Path,
+    apps_root: &Path,
+    applications_dir: &Path,
+    icons_dir: &Path,
+) {
     let Ok(meta) = fs::symlink_metadata(path) else {
         return;
     };
@@ -1503,7 +1561,22 @@ fn remove_owned_path_safe(path: &Path, apps_root: &Path, applications_dir: &Path
             .unwrap_or(false)
     {
         let _ = fs::remove_file(path);
+        return;
     }
+    if path.starts_with(icons_dir)
+        && path.extension().is_some_and(|ext| ext == "png")
+    {
+        let _ = fs::remove_file(path);
+    }
+}
+
+fn app_dir_from_exec(exec_path: &str, apps_root: &Path) -> Option<PathBuf> {
+    if exec_path.is_empty() {
+        return None;
+    }
+    let rel = Path::new(exec_path).strip_prefix(apps_root).ok()?;
+    let first = rel.components().next()?;
+    Some(apps_root.join(first.as_os_str()))
 }
 
 fn refresh_desktop_db(applications_dir: &Path) {
@@ -1516,16 +1589,22 @@ fn refresh_desktop_db(applications_dir: &Path) {
 }
 
 fn app_slug(owner: &str, repo: &str, separator: &str) -> String {
+    let key = format!("{owner}/{repo}").to_ascii_lowercase();
+    let mut hash = 0xcbf29ce484222325_u64;
+    for byte in key.bytes() {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+    }
     if owner.contains('/') {
         // A dot cannot occur in legacy sanitized names. Keep separate forges distinct.
-        let key = format!("{owner}/{repo}").to_ascii_lowercase();
-        let mut hash = 0xcbf29ce484222325_u64;
-        for byte in key.bytes() {
-            hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
-        }
         return format!("forge.{hash:016x}-{}", sanitize_slug(repo));
     }
-    sanitize_slug(&format!("{owner}{separator}{repo}"))
+    // Append a deterministic hash suffix so names like `org/foo.bar` vs `org/foo-bar`
+    // and `a-b/c` vs `a/b-c` always map to distinct directories, desktop entries and icons.
+    format!(
+        "{}-{:012x}",
+        sanitize_slug(&format!("{owner}{separator}{repo}")),
+        hash & 0xffff_ffff_ffff
+    )
 }
 
 fn sanitize_slug(s: &str) -> String {
@@ -2036,5 +2115,173 @@ IsRuntime=true
             select_primary_binary_smart(&bins, "other-repo", None),
             Some(PathBuf::from("app/myapp"))
         );
+    }
+
+    #[tokio::test]
+    async fn prevents_slug_directory_desktop_and_symlink_collisions() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        let elf_bytes = fs::read("/bin/true").unwrap();
+        Mock::given(method("GET"))
+            .and(path("/a.AppImage"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(elf_bytes.clone()))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/b.AppImage"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(elf_bytes.clone()))
+            .mount(&server)
+            .await;
+
+        let dir = TempDir::new().unwrap();
+        let db = StoreDb::open(&dir.path().join("inst.db")).unwrap();
+        let paths = InstallPaths {
+            apps_root: dir.path().join("apps"),
+            bin_dir: dir.path().join("bin"),
+            applications_dir: dir.path().join("applications"),
+            icons_dir: dir.path().join("icons"),
+        };
+        let installer = AppInstaller::new(db.clone(), paths.clone()).unwrap();
+
+        let make_app = |owner: &str, repo: &str| AppSummary {
+            owner: owner.into(),
+            repo: repo.into(),
+            name: repo.into(),
+            ..sample_app()
+        };
+        let make_ranked = |id: u64, name: &str, endpoint: &str| RankedAsset {
+            asset: ReleaseAsset {
+                id,
+                name: name.into(),
+                size: elf_bytes.len() as u64,
+                download_count: 1,
+                browser_download_url: format!("{}{endpoint}", server.uri()),
+                content_type: String::new(),
+            },
+            kind: AssetKind::AppImage,
+            score: 150,
+            arch_tag: "x86_64".into(),
+            badge: "AppImage".into(),
+            recommended: true,
+            compatible_linux: true,
+        };
+
+        // Case 1: org/foo.bar vs org/foo-bar must get distinct app dirs & desktop entries
+        let InstallOutcome::Installed(dot_app) = installer
+            .install_asset(
+                &make_app("org", "foo.bar"),
+                "v1.0.0",
+                &make_ranked(1, "foo.AppImage", "/a.AppImage"),
+                &InstallConfig::default(),
+                CancellationToken::new(),
+                |_| {},
+            )
+            .await
+            .unwrap()
+        else {
+            panic!("expected Installed");
+        };
+        let InstallOutcome::Installed(dash_app) = installer
+            .install_asset(
+                &make_app("org", "foo-bar"),
+                "v1.0.0",
+                &make_ranked(2, "foo.AppImage", "/b.AppImage"),
+                &InstallConfig::default(),
+                CancellationToken::new(),
+                |_| {},
+            )
+            .await
+            .unwrap()
+        else {
+            panic!("expected Installed");
+        };
+        assert_ne!(dot_app.exec_path, dash_app.exec_path);
+        assert_ne!(dot_app.desktop_path, dash_app.desktop_path);
+        assert!(Path::new(&dot_app.exec_path).exists());
+        assert!(Path::new(&dash_app.exec_path).exists());
+        installer.uninstall("org/foo-bar").unwrap();
+        assert!(Path::new(&dot_app.exec_path).exists());
+        assert!(Path::new(&dot_app.desktop_path).exists());
+
+        // Case 2: a-b/c vs a/b-c must get distinct desktop entries
+        let InstallOutcome::Installed(ab_c) = installer
+            .install_asset(
+                &make_app("a-b", "c"),
+                "v1.0.0",
+                &make_ranked(3, "c.AppImage", "/a.AppImage"),
+                &InstallConfig::default(),
+                CancellationToken::new(),
+                |_| {},
+            )
+            .await
+            .unwrap()
+        else {
+            panic!("expected Installed");
+        };
+        let InstallOutcome::Installed(a_bc) = installer
+            .install_asset(
+                &make_app("a", "b-c"),
+                "v1.0.0",
+                &make_ranked(4, "bc.AppImage", "/b.AppImage"),
+                &InstallConfig::default(),
+                CancellationToken::new(),
+                |_| {},
+            )
+            .await
+            .unwrap()
+        else {
+            panic!("expected Installed");
+        };
+        assert_ne!(ab_c.desktop_path, a_bc.desktop_path);
+        installer.uninstall("a/b-c").unwrap();
+        assert!(Path::new(&ab_c.desktop_path).exists());
+        assert!(Path::new(&ab_c.exec_path).exists());
+
+        // Case 3: Two different GitShelf apps must not silently overwrite each other's CLI symlink
+        let bin_a = dir.path().join("tool-a");
+        let bin_b = dir.path().join("tool-b");
+        fs::write(&bin_a, &elf_bytes).unwrap();
+        fs::write(&bin_b, &elf_bytes).unwrap();
+        let ranked_bin = |id: u64, name: &str| RankedAsset {
+            asset: ReleaseAsset {
+                id,
+                name: name.into(),
+                size: elf_bytes.len() as u64,
+                download_count: 1,
+                browser_download_url: String::new(),
+                content_type: String::new(),
+            },
+            kind: AssetKind::Binary,
+            score: 120,
+            arch_tag: "x86_64".into(),
+            badge: "BIN".into(),
+            recommended: true,
+            compatible_linux: true,
+        };
+        let dir_a = paths.apps_root.join(app_slug("owner1", "mytool", "__"));
+        let dir_b = paths.apps_root.join(app_slug("owner2", "mytool", "__"));
+        installer
+            .install_downloaded_file(
+                &make_app("owner1", "mytool"),
+                "v1.0.0",
+                &ranked_bin(5, "tool-a"),
+                &bin_a,
+                &dir_a,
+                &InstallConfig::default(),
+            )
+            .unwrap();
+        let err = installer
+            .install_downloaded_file(
+                &make_app("owner2", "mytool"),
+                "v1.0.0",
+                &ranked_bin(6, "tool-b"),
+                &bin_b,
+                &dir_b,
+                &InstallConfig::default(),
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("Конфликт"), "unexpected err: {err}");
     }
 }
