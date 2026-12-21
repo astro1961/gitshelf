@@ -102,10 +102,33 @@ impl StoreDb {
                 desktop_path TEXT NOT NULL,
                 files_json TEXT NOT NULL,
                 installed_at TEXT NOT NULL,
-                latest_available TEXT NOT NULL DEFAULT ''
+                latest_available TEXT NOT NULL DEFAULT '',
+                description TEXT NOT NULL DEFAULT '',
+                avatar_url TEXT NOT NULL DEFAULT ''
             );
             ",
         )?;
+
+        // Idempotent migration for existing databases created before metadata columns existed
+        for (col, def) in [
+            ("description", "TEXT NOT NULL DEFAULT ''"),
+            ("avatar_url", "TEXT NOT NULL DEFAULT ''"),
+        ] {
+            let exists: bool = {
+                let mut stmt = conn.prepare("PRAGMA table_info(installed_apps)")?;
+                let names: Vec<String> = stmt
+                    .query_map([], |r| r.get::<_, String>(1))?
+                    .filter_map(Result::ok)
+                    .collect();
+                names.iter().any(|n| n == col)
+            };
+            if !exists {
+                conn.execute(
+                    &format!("ALTER TABLE installed_apps ADD COLUMN {col} {def}"),
+                    [],
+                )?;
+            }
+        }
 
         Ok(Self {
             path: path.to_path_buf(),
@@ -290,26 +313,10 @@ impl StoreDb {
     pub fn list_installed(&self) -> Result<Vec<InstalledApp>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT full_name, name, version, asset_id, asset_name, install_kind, exec_path, desktop_path, files_json, installed_at, latest_available
+            "SELECT full_name, name, version, asset_id, asset_name, install_kind, exec_path, desktop_path, files_json, installed_at, latest_available, description, avatar_url
              FROM installed_apps ORDER BY name COLLATE NOCASE ASC",
         )?;
-        let rows = stmt.query_map([], |r| {
-            let files_json: String = r.get(8)?;
-            let files: Vec<String> = serde_json::from_str(&files_json).unwrap_or_default();
-            Ok(InstalledApp {
-                full_name: r.get(0)?,
-                name: r.get(1)?,
-                version: r.get(2)?,
-                asset_id: r.get::<_, i64>(3)? as u64,
-                asset_name: r.get(4)?,
-                install_kind: r.get(5)?,
-                exec_path: r.get(6)?,
-                desktop_path: r.get(7)?,
-                files,
-                installed_at: r.get(9)?,
-                latest_available: r.get(10)?,
-            })
-        })?;
+        let rows = stmt.query_map([], Self::map_installed_row)?;
         let mut out = Vec::new();
         for item in rows {
             out.push(item?);
@@ -317,19 +324,44 @@ impl StoreDb {
         Ok(out)
     }
 
+    fn map_installed_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<InstalledApp> {
+        let files_json: String = r.get(8)?;
+        let files: Vec<String> = serde_json::from_str(&files_json).unwrap_or_default();
+        Ok(InstalledApp {
+            full_name: r.get(0)?,
+            name: r.get(1)?,
+            version: r.get(2)?,
+            asset_id: r.get::<_, i64>(3)? as u64,
+            asset_name: r.get(4)?,
+            install_kind: r.get(5)?,
+            exec_path: r.get(6)?,
+            desktop_path: r.get(7)?,
+            files,
+            installed_at: r.get(9)?,
+            latest_available: r.get(10)?,
+            description: r.get(11)?,
+            avatar_url: r.get(12)?,
+        })
+    }
+
     pub fn get_installed(&self, full_name: &str) -> Result<Option<InstalledApp>> {
-        let all = self.list_installed()?;
-        Ok(all
-            .into_iter()
-            .find(|a| a.full_name.eq_ignore_ascii_case(full_name)))
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT full_name, name, version, asset_id, asset_name, install_kind, exec_path, desktop_path, files_json, installed_at, latest_available, description, avatar_url
+             FROM installed_apps WHERE full_name = ?1 COLLATE NOCASE LIMIT 1",
+            params![full_name],
+            Self::map_installed_row,
+        )
+        .optional()
+        .map_err(Into::into)
     }
 
     pub fn upsert_installed(&self, app: &InstalledApp) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         let files_json = serde_json::to_string(&app.files)?;
         conn.execute(
-            "INSERT INTO installed_apps (full_name, name, version, asset_id, asset_name, install_kind, exec_path, desktop_path, files_json, installed_at, latest_available)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+            "INSERT INTO installed_apps (full_name, name, version, asset_id, asset_name, install_kind, exec_path, desktop_path, files_json, installed_at, latest_available, description, avatar_url)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT(full_name) DO UPDATE SET
                 name=excluded.name,
                 version=excluded.version,
@@ -340,7 +372,9 @@ impl StoreDb {
                 desktop_path=excluded.desktop_path,
                 files_json=excluded.files_json,
                 installed_at=excluded.installed_at,
-                latest_available=excluded.latest_available",
+                latest_available=excluded.latest_available,
+                description=CASE WHEN excluded.description != '' THEN excluded.description ELSE installed_apps.description END,
+                avatar_url=CASE WHEN excluded.avatar_url != '' THEN excluded.avatar_url ELSE installed_apps.avatar_url END",
             params![
                 app.full_name,
                 app.name,
@@ -353,6 +387,8 @@ impl StoreDb {
                 files_json,
                 app.installed_at,
                 app.latest_available,
+                app.description,
+                app.avatar_url,
             ],
         )?;
         Ok(())
@@ -422,6 +458,42 @@ impl StoreDb {
         Ok(apps)
     }
 
+    pub fn prune_expired_caches(
+        &self,
+        search_max_age_secs: i64,
+        detail_max_age_secs: i64,
+        translation_max_age_secs: i64,
+    ) -> Result<usize> {
+        let conn = self.conn.lock().unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let search_cutoff = now.saturating_sub(search_max_age_secs);
+        let detail_cutoff = now.saturating_sub(detail_max_age_secs);
+        let tr_cutoff = now.saturating_sub(translation_max_age_secs);
+        let mut removed = 0usize;
+        // Preserve persistent rate-limit pause keys (`*:retry:*`)
+        removed += conn.execute(
+            "DELETE FROM search_cache WHERE updated_at < ?1 AND cache_key NOT LIKE '%:retry:%'",
+            params![search_cutoff],
+        )?;
+        removed += conn.execute(
+            "DELETE FROM repo_cache WHERE updated_at < ?1",
+            params![detail_cutoff],
+        )?;
+        removed += conn.execute(
+            "DELETE FROM releases_cache WHERE updated_at < ?1",
+            params![detail_cutoff],
+        )?;
+        removed += conn.execute(
+            "DELETE FROM readme_cache WHERE updated_at < ?1",
+            params![detail_cutoff],
+        )?;
+        removed += conn.execute(
+            "DELETE FROM translation_cache WHERE created_at < ?1",
+            params![tr_cutoff],
+        )?;
+        Ok(removed)
+    }
+
     pub fn clear_caches(&self) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute_batch(
@@ -432,6 +504,131 @@ impl StoreDb {
 
     pub fn cache_size_bytes(&self) -> u64 {
         fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0)
+    }
+
+    // Async non-blocking wrappers offloading SQLite I/O from Tokio worker threads
+    pub async fn get_repo_cache_async(&self, full_name: String) -> Result<Option<CachedEntry<AppSummary>>> {
+        let db = self.clone();
+        tokio::task::spawn_blocking(move || db.get_repo_cache(&full_name))
+            .await
+            .context("db task join failed")?
+    }
+
+    pub async fn put_repo_cache_async(&self, app: AppSummary, etag: Option<String>) -> Result<()> {
+        let db = self.clone();
+        tokio::task::spawn_blocking(move || db.put_repo_cache(&app, etag.as_deref()))
+            .await
+            .context("db task join failed")?
+    }
+
+    pub async fn get_releases_cache_async(
+        &self,
+        full_name: String,
+    ) -> Result<Option<CachedEntry<Vec<ReleaseInfo>>>> {
+        let db = self.clone();
+        tokio::task::spawn_blocking(move || db.get_releases_cache(&full_name))
+            .await
+            .context("db task join failed")?
+    }
+
+    pub async fn put_releases_cache_async(
+        &self,
+        full_name: String,
+        releases: Vec<ReleaseInfo>,
+        etag: Option<String>,
+    ) -> Result<()> {
+        let db = self.clone();
+        tokio::task::spawn_blocking(move || {
+            db.put_releases_cache(&full_name, &releases, etag.as_deref())
+        })
+        .await
+        .context("db task join failed")?
+    }
+
+    pub async fn get_readme_cache_async(
+        &self,
+        full_name: String,
+    ) -> Result<Option<CachedEntry<(String, String)>>> {
+        let db = self.clone();
+        tokio::task::spawn_blocking(move || db.get_readme_cache(&full_name))
+            .await
+            .context("db task join failed")?
+    }
+
+    pub async fn put_readme_cache_async(
+        &self,
+        full_name: String,
+        raw_md: String,
+        default_branch: String,
+        etag: Option<String>,
+    ) -> Result<()> {
+        let db = self.clone();
+        tokio::task::spawn_blocking(move || {
+            db.put_readme_cache(&full_name, &raw_md, &default_branch, etag.as_deref())
+        })
+        .await
+        .context("db task join failed")?
+    }
+
+    pub async fn get_search_cache_async(
+        &self,
+        cache_key: String,
+        max_age_secs: i64,
+    ) -> Result<Option<String>> {
+        let db = self.clone();
+        tokio::task::spawn_blocking(move || db.get_search_cache(&cache_key, max_age_secs))
+            .await
+            .context("db task join failed")?
+    }
+
+    pub async fn put_search_cache_async(&self, cache_key: String, json: String) -> Result<()> {
+        let db = self.clone();
+        tokio::task::spawn_blocking(move || db.put_search_cache(&cache_key, &json))
+            .await
+            .context("db task join failed")?
+    }
+
+    pub async fn get_translation_cache_async(
+        &self,
+        cache_key: String,
+    ) -> Result<Option<Vec<String>>> {
+        let db = self.clone();
+        tokio::task::spawn_blocking(move || db.get_translation_cache(&cache_key))
+            .await
+            .context("db task join failed")?
+    }
+
+    pub async fn put_translation_cache_async(
+        &self,
+        cache_key: String,
+        provider: String,
+        target_lang: String,
+        translated: Vec<String>,
+    ) -> Result<()> {
+        let db = self.clone();
+        tokio::task::spawn_blocking(move || {
+            db.put_translation_cache(&cache_key, &provider, &target_lang, &translated)
+        })
+        .await
+        .context("db task join failed")?
+    }
+
+    pub async fn list_installed_async(&self) -> Result<Vec<InstalledApp>> {
+        let db = self.clone();
+        tokio::task::spawn_blocking(move || db.list_installed())
+            .await
+            .context("db task join failed")?
+    }
+
+    pub async fn set_latest_available_async(
+        &self,
+        full_name: String,
+        latest_tag: String,
+    ) -> Result<()> {
+        let db = self.clone();
+        tokio::task::spawn_blocking(move || db.set_latest_available(&full_name, &latest_tag))
+            .await
+            .context("db task join failed")?
     }
 }
 
@@ -457,10 +654,13 @@ mod tests {
             files: vec!["/tmp/rtk".into()],
             installed_at: "2026-12-12T00:00:00Z".into(),
             latest_available: "v1.4.0".into(),
+            description: "Token saver".into(),
+            avatar_url: "https://example.com/rtk.png".into(),
         };
         db.upsert_installed(&app).unwrap();
-        let got = db.get_installed("rtk-ai/rtk").unwrap().unwrap();
+        let got = db.get_installed("RTK-AI/RTK").unwrap().unwrap();
         assert_eq!(got.version, "v1.3.0");
+        assert_eq!(got.description, "Token saver");
         assert!(got.has_update());
 
         db.put_translation_cache("k1", "deepl", "ru", &["Привет".into()])
@@ -475,6 +675,25 @@ mod tests {
         assert_eq!(
             db.get_search_cache("search:test:1", 60).unwrap(),
             Some("{\"items\":[]}".to_string())
+        );
+
+        // TTL pruning keeps retry pause keys and removes expired entries
+        db.put_search_cache("forge:retry:codeberg", "9999999999").unwrap();
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute(
+                "UPDATE search_cache SET updated_at = updated_at - 100000",
+                [],
+            )
+            .unwrap();
+        }
+        let pruned = db.prune_expired_caches(3600, 3600, 3600).unwrap();
+        assert_eq!(pruned, 1);
+        assert!(db.get_search_cache("search:test:1", i64::MAX).unwrap().is_none());
+        assert!(
+            db.get_search_cache("forge:retry:codeberg", i64::MAX)
+                .unwrap()
+                .is_some()
         );
 
         db.clear_caches().unwrap();

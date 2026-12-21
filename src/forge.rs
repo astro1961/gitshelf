@@ -17,13 +17,7 @@ mod catalog;
 struct SearchLimited(i64);
 
 fn retry_at(value: Option<&str>, now: i64) -> i64 {
-    let Some(value) = value else { return now + 300 };
-    if let Ok(seconds) = value.trim().parse::<u32>() {
-        return now + i64::from(seconds.max(1));
-    }
-    chrono::DateTime::parse_from_rfc2822(value)
-        .map(|date| date.timestamp().max(now + 1))
-        .unwrap_or(now + 300)
+    crate::http::parse_retry_after(value, now)
 }
 
 const LIMIT: usize = 30;

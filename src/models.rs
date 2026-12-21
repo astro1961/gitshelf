@@ -128,6 +128,10 @@ pub struct InstalledApp {
     pub installed_at: String,
     #[serde(default)]
     pub latest_available: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub avatar_url: String,
 }
 
 impl InstalledApp {

@@ -291,6 +291,7 @@ impl SearchWindowCursor {
     ///   `<= window_min_stars` (deduplication by `owner/repo` removes boundary overlap).
     /// - If a full 1000-result window did not decrease the upper star bound (`min >= prev`),
     ///   exhaust disjoint creation-time ranges before lowering the star bound.
+    #[allow(clippy::too_many_arguments)]
     pub fn advance_search_page(
         &mut self,
         filter: &CatalogFilter,
@@ -399,9 +400,11 @@ mod tests {
         // and stay <= 4 boolean operators (OR / -).
         for plat in ["all", "linux", "windows", "macos", "android"] {
             for cat in ["all", "ai", "dev", "privacy", "network", "media", "reading", "social", "utils"] {
-                let mut cf = CatalogFilter::default();
-                cf.platform = plat.into();
-                cf.category = cat.into();
+                let cf = CatalogFilter {
+                    platform: plat.into(),
+                    category: cat.into(),
+                    ..Default::default()
+                };
                 let p = build_github_search_plan(&cf, false, None).unwrap();
                 assert!(
                     !p.query.contains('(') && !p.query.contains(')'),
@@ -505,8 +508,10 @@ mod tests {
 
     #[test]
     fn cursor_stops_cleanly_at_zero_and_below_min_threshold() {
-        let mut f = CatalogFilter::default();
-        f.query = "tiny-tool".into();
+        let f = CatalogFilter {
+            query: "tiny-tool".into(),
+            ..Default::default()
+        };
 
         // Live search stalled at 0 stars -> must stop
         let mut cur = SearchWindowCursor {

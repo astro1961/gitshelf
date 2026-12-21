@@ -1,16 +1,18 @@
 use anyhow::{Result, anyhow};
 use reqwest::Client;
-use std::collections::hash_map::DefaultHasher;
+use std::collections::HashMap;
 use std::fs;
-use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::SystemTime;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+use tokio::sync::Notify;
 
 const MAX_IMAGE_BYTES: usize = 12 * 1024 * 1024;
 const MAX_DISK_CACHE_BYTES: u64 = 150 * 1024 * 1024;
 const TARGET_DISK_CACHE_BYTES: u64 = 120 * 1024 * 1024;
+const NEGATIVE_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
+const MAX_NEGATIVE_ENTRIES: usize = 512;
 
 #[derive(Debug, Clone)]
 pub struct DecodedRgba {
@@ -35,6 +37,9 @@ pub struct ImageCache {
     http: Client,
     dir: PathBuf,
     writes_since_prune: Arc<AtomicUsize>,
+    tmp_seq: Arc<AtomicU64>,
+    in_flight: Arc<Mutex<HashMap<String, Arc<Notify>>>>,
+    failed: Arc<Mutex<HashMap<String, Instant>>>,
 }
 
 impl ImageCache {
@@ -43,8 +48,12 @@ impl ImageCache {
             .unwrap_or_else(|| PathBuf::from("/tmp"))
             .join("gitshelf")
             .join("images");
+        Self::with_dir(dir)
+    }
+
+    pub fn with_dir(dir: PathBuf) -> Result<Self> {
         fs::create_dir_all(&dir)?;
-        let http = crate::shared_http()?;
+        let http = crate::http::image_client()?;
         let dir_bg = dir.clone();
         std::thread::spawn(move || {
             let _ = prune_disk_cache(&dir_bg, MAX_DISK_CACHE_BYTES, TARGET_DISK_CACHE_BYTES);
@@ -53,77 +62,198 @@ impl ImageCache {
             http,
             dir,
             writes_since_prune: Arc::new(AtomicUsize::new(0)),
+            tmp_seq: Arc::new(AtomicU64::new(1)),
+            in_flight: Arc::new(Mutex::new(HashMap::new())),
+            failed: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
-    pub async fn fetch_rgba(&self, url: &str, max_dim: u32) -> Result<DecodedRgba> {
-        let path = self.cache_path(url);
-        let raw_bytes = if path.exists() {
-            let p = path.clone();
-            tokio::task::spawn_blocking(move || -> Result<Vec<u8>> {
-                let meta = fs::metadata(&p)?;
-                if meta.len() as usize > MAX_IMAGE_BYTES {
-                    return Err(anyhow!("Cached image too large ({} bytes)", meta.len()));
-                }
-                Ok(fs::read(&p)?)
-            })
-            .await
-            .map_err(|e| anyhow!("cache read task failed: {e}"))??
-        } else {
-            let mut resp = self
-                .http
-                .get(url).timeout(std::time::Duration::from_secs(15))
-                .header("User-Agent", "gitshelf/0.1.0")
-                .send()
-                .await?;
-            if !resp.status().is_success() {
-                return Err(anyhow!("Image HTTP {}", resp.status()));
-            }
-            if let Some(len) = resp.content_length()
-                && len as usize > MAX_IMAGE_BYTES
-            {
-                return Err(anyhow!("Image too large ({len} bytes)"));
-            }
-            let mut bytes = Vec::new();
-            while let Some(chunk) = resp.chunk().await? {
-                if bytes.len().saturating_add(chunk.len()) > MAX_IMAGE_BYTES {
-                    return Err(anyhow!("Image exceeded max size limit"));
-                }
-                bytes.extend_from_slice(&chunk);
-            }
-            let write_path = path.clone();
-            let write_bytes = bytes.clone();
-            let dir_for_prune = self.dir.clone();
-            let should_prune = self.writes_since_prune.fetch_add(1, Ordering::Relaxed) % 64 == 63;
-            let _ = tokio::task::spawn_blocking(move || {
-                let _ = fs::write(&write_path, &write_bytes);
-                if should_prune {
-                    let _ = prune_disk_cache(
-                        &dir_for_prune,
-                        MAX_DISK_CACHE_BYTES,
-                        TARGET_DISK_CACHE_BYTES,
-                    );
-                }
-            })
-            .await;
-            bytes
-        };
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
 
-        // Offload CPU-heavy PNG/JPEG/WebP/SVG decoding & resizing off Tokio's async I/O threads
+    pub fn cache_path(&self, url: &str) -> PathBuf {
+        let hash = crate::http::stable_hash_hex(&[url]);
+        self.dir.join(format!("{hash}.img"))
+    }
+
+    pub fn disk_size_bytes(&self) -> u64 {
+        fs::read_dir(&self.dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| e.metadata().ok())
+            .filter(|m| m.is_file())
+            .map(|m| m.len())
+            .sum()
+    }
+
+    pub fn clear_disk_cache(&self) -> Result<()> {
+        self.failed.lock().unwrap().clear();
+        for entry in fs::read_dir(&self.dir)?.flatten() {
+            let path = entry.path();
+            if entry.metadata().is_ok_and(|m| m.is_file()) {
+                let _ = fs::remove_file(&path);
+            }
+        }
+        Ok(())
+    }
+
+    fn is_negatively_cached(&self, url: &str) -> bool {
+        let mut map = self.failed.lock().unwrap();
+        if let Some(ts) = map.get(url).copied() {
+            if ts.elapsed() < NEGATIVE_CACHE_TTL {
+                return true;
+            }
+            map.remove(url);
+        }
+        false
+    }
+
+    fn record_failure(&self, url: &str) {
+        let mut map = self.failed.lock().unwrap();
+        if map.len() >= MAX_NEGATIVE_ENTRIES {
+            let now = Instant::now();
+            map.retain(|_, ts| now.saturating_duration_since(*ts) < NEGATIVE_CACHE_TTL);
+            if map.len() >= MAX_NEGATIVE_ENTRIES {
+                map.clear();
+            }
+        }
+        map.insert(url.to_string(), Instant::now());
+    }
+
+    /// Fetches, caches (atomically on disk with in-flight deduplication and 404 negative cache),
+    /// and decodes an image off the async runtime.
+    pub async fn fetch_rgba(&self, url: &str, max_dim: u32) -> Result<DecodedRgba> {
+        let raw_bytes = self.fetch_raw_bytes(url).await?;
         tokio::task::spawn_blocking(move || decode_image_bytes(&raw_bytes, max_dim))
             .await
             .map_err(|e| anyhow!("image decode task failed: {e}"))?
     }
 
-    fn cache_path(&self, url: &str) -> PathBuf {
-        let mut h = DefaultHasher::new();
-        url.hash(&mut h);
-        self.dir.join(format!("{:016x}.img", h.finish()))
+    /// Returns raw encoded bytes from disk cache or network (useful for saving app icons).
+    pub async fn fetch_raw_bytes(&self, url: &str) -> Result<Vec<u8>> {
+        if self.is_negatively_cached(url) {
+            return Err(anyhow!("Image recently failed (negative cache)"));
+        }
+        let path = self.cache_path(url);
+
+        loop {
+            if path.exists() {
+                let p = path.clone();
+                if let Ok(bytes) = tokio::task::spawn_blocking(move || -> Result<Vec<u8>> {
+                    let meta = fs::metadata(&p)?;
+                    if meta.len() as usize > MAX_IMAGE_BYTES {
+                        return Err(anyhow!("Cached image too large ({} bytes)", meta.len()));
+                    }
+                    Ok(fs::read(&p)?)
+                })
+                .await
+                .map_err(|e| anyhow!("cache read task failed: {e}"))?
+                {
+                    return Ok(bytes);
+                }
+            }
+
+            // Coalesce concurrent requests for the same URL
+            let wait_notify = {
+                let mut inflight = self.in_flight.lock().unwrap();
+                if let Some(existing) = inflight.get(url) {
+                    Some(existing.clone())
+                } else {
+                    inflight.insert(url.to_string(), Arc::new(Notify::new()));
+                    None
+                }
+            };
+
+            if let Some(notify) = wait_notify {
+                notify.notified().await;
+                if self.is_negatively_cached(url) {
+                    return Err(anyhow!("Image download failed"));
+                }
+                continue;
+            }
+
+            // We own the in-flight slot; ensure waiters are always woken on drop/exit
+            struct InFlightGuard {
+                url: String,
+                map: Arc<Mutex<HashMap<String, Arc<Notify>>>>,
+            }
+            impl Drop for InFlightGuard {
+                fn drop(&mut self) {
+                    if let Some(n) = self.map.lock().unwrap().remove(&self.url) {
+                        n.notify_waiters();
+                    }
+                }
+            }
+            let _guard = InFlightGuard {
+                url: url.to_string(),
+                map: self.in_flight.clone(),
+            };
+
+            let fetched = self.download_bytes(url).await;
+            match fetched {
+                Ok(bytes) => {
+                    let write_path = path.clone();
+                    let write_bytes = bytes.clone();
+                    let dir_for_prune = self.dir.clone();
+                    let seq = self.tmp_seq.fetch_add(1, Ordering::Relaxed);
+                    let should_prune =
+                        self.writes_since_prune.fetch_add(1, Ordering::Relaxed) % 64 == 63;
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let tmp = write_path.with_extension(format!(
+                            "tmp.{}.{seq}",
+                            std::process::id()
+                        ));
+                        if fs::write(&tmp, &write_bytes).is_ok() {
+                            if fs::rename(&tmp, &write_path).is_err() {
+                                let _ = fs::remove_file(&tmp);
+                            }
+                        } else {
+                            let _ = fs::remove_file(&tmp);
+                        }
+                        if should_prune {
+                            let _ = prune_disk_cache(
+                                &dir_for_prune,
+                                MAX_DISK_CACHE_BYTES,
+                                TARGET_DISK_CACHE_BYTES,
+                            );
+                        }
+                    })
+                    .await;
+                    return Ok(bytes);
+                }
+                Err(err) => {
+                    self.record_failure(url);
+                    return Err(err);
+                }
+            }
+        }
+    }
+
+    async fn download_bytes(&self, url: &str) -> Result<Vec<u8>> {
+        let mut resp = self.http.get(url).send().await?;
+        if !resp.status().is_success() {
+            return Err(anyhow!("Image HTTP {}", resp.status()));
+        }
+        if let Some(len) = resp.content_length()
+            && len as usize > MAX_IMAGE_BYTES
+        {
+            return Err(anyhow!("Image too large ({len} bytes)"));
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = resp.chunk().await? {
+            if bytes.len().saturating_add(chunk.len()) > MAX_IMAGE_BYTES {
+                return Err(anyhow!("Image exceeded max size limit"));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes)
     }
 }
 
 pub fn decode_image_bytes(bytes: &[u8], max_dim: u32) -> Result<DecodedRgba> {
-    // Check if SVG
     let head = std::str::from_utf8(&bytes[..bytes.len().min(256)]).unwrap_or("");
     if head.trim_start().starts_with("<svg") || head.contains("<svg") {
         return render_svg_bytes(bytes, max_dim);
@@ -201,6 +331,8 @@ pub fn prune_disk_cache(dir: &Path, max_bytes: u64, target_bytes: u64) -> Result
 mod tests {
     use super::*;
     use tempfile::TempDir;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     #[test]
     fn prunes_oldest_disk_cache_files_when_exceeding_limit() {
@@ -210,7 +342,6 @@ mod tests {
             fs::write(&p, vec![i as u8; 1000]).unwrap();
             std::thread::sleep(std::time::Duration::from_millis(15));
         }
-        // Total 5000 bytes, cap 3500, target 2500 -> should evict oldest 3 files (leaving 2000 bytes)
         let removed = prune_disk_cache(dir.path(), 3500, 2500).unwrap();
         assert_eq!(removed, 3);
         assert!(!dir.path().join("img_0.img").exists());
@@ -218,5 +349,48 @@ mod tests {
         assert!(!dir.path().join("img_2.img").exists());
         assert!(dir.path().join("img_3.img").exists());
         assert!(dir.path().join("img_4.img").exists());
+    }
+
+    #[tokio::test]
+    async fn deduplicates_concurrent_downloads_and_negative_caches_404() {
+        let server = MockServer::start().await;
+        let dir = TempDir::new().unwrap();
+        let cache = ImageCache::with_dir(dir.path().to_path_buf()).unwrap();
+
+        let svg = b"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'><rect width='16' height='16' fill='red'/></svg>";
+        Mock::given(method("GET"))
+            .and(path("/ok.svg"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(Duration::from_millis(40))
+                    .set_body_bytes(svg.as_slice()),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let ok_url = format!("{}/ok.svg", server.uri());
+        let (r1, r2, r3) = tokio::join!(
+            cache.fetch_rgba(&ok_url, 64),
+            cache.fetch_rgba(&ok_url, 64),
+            cache.fetch_rgba(&ok_url, 64)
+        );
+        assert!(r1.is_ok() && r2.is_ok() && r3.is_ok());
+        assert!(cache.disk_size_bytes() > 0);
+
+        Mock::given(method("GET"))
+            .and(path("/missing.png"))
+            .respond_with(ResponseTemplate::new(404))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bad_url = format!("{}/missing.png", server.uri());
+        assert!(cache.fetch_rgba(&bad_url, 64).await.is_err());
+        // Second attempt must hit negative cache without a network request
+        assert!(cache.fetch_rgba(&bad_url, 64).await.is_err());
+
+        cache.clear_disk_cache().unwrap();
+        assert_eq!(cache.disk_size_bytes(), 0);
     }
 }

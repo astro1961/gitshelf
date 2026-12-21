@@ -4,15 +4,40 @@ use comrak::{Arena, Options, parse_document};
 use scraper::{ElementRef, Html, Selector};
 use std::collections::HashSet;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepoSourceKind {
+    GitHub,
+    GitLab,
+    Forgejo,
+    Flathub,
+    Aur,
+}
+
 #[derive(Debug, Clone)]
 pub struct RepoContext {
     pub owner: String,
     pub repo: String,
     pub branch: String,
+    pub source: RepoSourceKind,
 }
 
 impl RepoContext {
     pub fn new(owner: &str, repo: &str, branch: &str) -> Self {
+        let source = if owner == crate::sources::FLATHUB {
+            RepoSourceKind::Flathub
+        } else if owner == crate::aur::AUR {
+            RepoSourceKind::Aur
+        } else if owner.starts_with("gitlab.com/") {
+            RepoSourceKind::GitLab
+        } else if owner.contains('/') {
+            RepoSourceKind::Forgejo
+        } else {
+            RepoSourceKind::GitHub
+        };
+        Self::with_source(owner, repo, branch, source)
+    }
+
+    pub fn with_source(owner: &str, repo: &str, branch: &str, source: RepoSourceKind) -> Self {
         Self {
             owner: owner.to_string(),
             repo: repo.to_string(),
@@ -21,6 +46,7 @@ impl RepoContext {
             } else {
                 branch.to_string()
             },
+            source,
         }
     }
 
@@ -52,16 +78,18 @@ impl RepoContext {
         let rel = trimmed
             .trim_start_matches("./")
             .trim_start_matches('/');
-        if crate::gitlab::GitLab::for_owner(&self.owner).is_some() {
-            return format!("https://{}/{}/-/raw/{}/{}", self.owner, self.repo, self.branch, rel);
+        match self.source {
+            RepoSourceKind::GitLab => {
+                format!("https://{}/{}/-/raw/{}/{}", self.owner, self.repo, self.branch, rel)
+            }
+            RepoSourceKind::Forgejo => {
+                format!("https://{}/{}/raw/branch/{}/{}", self.owner, self.repo, self.branch, rel)
+            }
+            _ => format!(
+                "https://raw.githubusercontent.com/{}/{}/{}/{}",
+                self.owner, self.repo, self.branch, rel
+            ),
         }
-        if self.owner.contains('/') {
-            return format!("https://{}/{}/raw/branch/{}/{}", self.owner, self.repo, self.branch, rel);
-        }
-        format!(
-            "https://raw.githubusercontent.com/{}/{}/{}/{}",
-            self.owner, self.repo, self.branch, rel
-        )
     }
 }
 

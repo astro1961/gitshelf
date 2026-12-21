@@ -2,10 +2,9 @@ use crate::config::{TranslateProviderKind, TranslationConfig};
 use crate::db::StoreDb;
 use crate::models::{ReadmeBlock, ReadmeBlockKind};
 use anyhow::{Context, Result, anyhow};
+use futures_util::stream::{self, StreamExt};
 use reqwest::Client;
 use serde_json::{Value, json};
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
 
 #[derive(Clone)]
 pub struct TranslateEngine {
@@ -53,27 +52,37 @@ impl TranslateEngine {
         let sources: Vec<String> = slots.iter().map(|(_, _, t)| t.clone()).collect();
         let cache_key = compute_cache_key(repo_key, cfg, &sources);
 
-        let translated_texts = if let Some(cached) = self.db.get_translation_cache(&cache_key)? {
+        let translated_texts = if let Some(cached) = self
+            .db
+            .get_translation_cache_async(cache_key.clone())
+            .await?
+        {
             if cached.len() == sources.len() {
                 cached
             } else {
                 let fresh = self.translate_batch(&sources, cfg).await?;
-                let _ = self.db.put_translation_cache(
-                    &cache_key,
-                    cfg.provider.as_id(),
-                    &cfg.target_lang,
-                    &fresh,
-                );
+                let _ = self
+                    .db
+                    .put_translation_cache_async(
+                        cache_key,
+                        cfg.provider.as_id().to_string(),
+                        cfg.target_lang.clone(),
+                        fresh.clone(),
+                    )
+                    .await;
                 fresh
             }
         } else {
             let fresh = self.translate_batch(&sources, cfg).await?;
-            let _ = self.db.put_translation_cache(
-                &cache_key,
-                cfg.provider.as_id(),
-                &cfg.target_lang,
-                &fresh,
-            );
+            let _ = self
+                .db
+                .put_translation_cache_async(
+                    cache_key,
+                    cfg.provider.as_id().to_string(),
+                    cfg.target_lang.clone(),
+                    fresh.clone(),
+                )
+                .await;
             fresh
         };
 
@@ -200,47 +209,121 @@ impl TranslateEngine {
                 .collect());
         }
 
-        // Free Google Translate endpoint (same strategy as Komi Store)
+        // Free Google Translate endpoint: pack short blocks into ~1400-char batches
+        // with bounded concurrency (4) and automatic fallback to per-item translation.
         let endpoint = if cfg.endpoint.trim().is_empty() {
-            TranslateProviderKind::Google.default_endpoint()
+            TranslateProviderKind::Google.default_endpoint().to_string()
         } else {
-            cfg.endpoint.trim()
+            cfg.endpoint.trim().to_string()
         };
+        const SEP: &str = "\n[[[GITSHELF_SEP_9182]]]\n";
+        const MAX_BATCH_CHARS: usize = 1400;
 
-        let mut out = Vec::with_capacity(texts.len());
-        for text in texts {
-            let resp = self
-                .http
-                .get(endpoint).timeout(std::time::Duration::from_secs(25))
-                .query(&[
-                    ("client", "gtx"),
-                    ("sl", "auto"),
-                    ("tl", cfg.target_lang.as_str()),
-                    ("dt", "t"),
-                    ("q", text.as_str()),
-                ])
-                .send()
-                .await
-                .context("ошибка сети Google Translate")?;
-            if !resp.status().is_success() {
-                return Err(anyhow!("Google Translate вернул HTTP {}", resp.status()));
+        let mut groups: Vec<Vec<(usize, String)>> = Vec::new();
+        let mut current: Vec<(usize, String)> = Vec::new();
+        let mut current_len = 0usize;
+        for (idx, text) in texts.iter().enumerate() {
+            let add_len = text.len() + SEP.len();
+            if !current.is_empty() && current_len + add_len > MAX_BATCH_CHARS {
+                groups.push(std::mem::take(&mut current));
+                current_len = 0;
             }
-            let v: Value = resp.json().await?;
-            let mut combined = String::new();
-            if let Some(sentences) = v.get(0).and_then(|s| s.as_array()) {
-                for seg in sentences {
-                    if let Some(piece) = seg.get(0).and_then(|p| p.as_str()) {
-                        combined.push_str(piece);
+            current.push((idx, text.clone()));
+            current_len += add_len;
+        }
+        if !current.is_empty() {
+            groups.push(current);
+        }
+
+        let target_lang = cfg.target_lang.clone();
+        let mut out = vec![String::new(); texts.len()];
+        let results: Vec<Result<Vec<(usize, String)>>> = stream::iter(groups)
+            .map(|group| {
+                let ep = endpoint.clone();
+                let tl = target_lang.clone();
+                async move {
+                    if group.len() == 1 {
+                        let (idx, text) = &group[0];
+                        let tr = self.google_gtx_single(&ep, &tl, text).await?;
+                        return Ok(vec![(*idx, tr)]);
+                    }
+                    let combined = group
+                        .iter()
+                        .map(|(_, t)| t.as_str())
+                        .collect::<Vec<_>>()
+                        .join(SEP);
+                    let tr_combined = self.google_gtx_single(&ep, &tl, &combined).await?;
+                    let parts: Vec<&str> = tr_combined.split("[[[GITSHELF_SEP_9182]]]").collect();
+                    if parts.len() == group.len() {
+                        Ok(group
+                            .iter()
+                            .zip(parts)
+                            .map(|((idx, orig), p)| {
+                                let cleaned = p.trim();
+                                (
+                                    *idx,
+                                    if cleaned.is_empty() {
+                                        orig.clone()
+                                    } else {
+                                        cleaned.to_string()
+                                    },
+                                )
+                            })
+                            .collect())
+                    } else {
+                        let mut fallback = Vec::with_capacity(group.len());
+                        for (idx, text) in group {
+                            let tr = self.google_gtx_single(&ep, &tl, &text).await?;
+                            fallback.push((idx, tr));
+                        }
+                        Ok(fallback)
                     }
                 }
+            })
+            .buffer_unordered(4)
+            .collect()
+            .await;
+
+        for group_res in results {
+            for (idx, translated) in group_res? {
+                out[idx] = translated;
             }
-            out.push(if combined.is_empty() {
-                text.clone()
-            } else {
-                combined
-            });
         }
         Ok(out)
+    }
+
+    async fn google_gtx_single(&self, endpoint: &str, target_lang: &str, text: &str) -> Result<String> {
+        let resp = self
+            .http
+            .get(endpoint)
+            .timeout(std::time::Duration::from_secs(25))
+            .query(&[
+                ("client", "gtx"),
+                ("sl", "auto"),
+                ("tl", target_lang),
+                ("dt", "t"),
+                ("q", text),
+            ])
+            .send()
+            .await
+            .context("ошибка сети Google Translate")?;
+        if !resp.status().is_success() {
+            return Err(anyhow!("Google Translate вернул HTTP {}", resp.status()));
+        }
+        let v: Value = resp.json().await?;
+        let mut combined = String::new();
+        if let Some(sentences) = v.get(0).and_then(|s| s.as_array()) {
+            for seg in sentences {
+                if let Some(piece) = seg.get(0).and_then(|p| p.as_str()) {
+                    combined.push_str(piece);
+                }
+            }
+        }
+        Ok(if combined.is_empty() {
+            text.to_string()
+        } else {
+            combined
+        })
     }
 
     async fn translate_libre(
@@ -420,17 +503,20 @@ impl TranslateEngine {
 }
 
 fn compute_cache_key(repo_key: &str, cfg: &TranslationConfig, sources: &[String]) -> String {
-    let mut h = DefaultHasher::new();
-    repo_key.hash(&mut h);
-    cfg.provider.as_id().hash(&mut h);
-    cfg.target_lang.hash(&mut h);
-    sources.hash(&mut h);
+    let mut parts: Vec<&str> = Vec::with_capacity(sources.len() + 3);
+    parts.push(repo_key);
+    parts.push(cfg.provider.as_id());
+    parts.push(&cfg.target_lang);
+    for s in sources {
+        parts.push(s.as_str());
+    }
+    let digest = crate::http::stable_hash_hex(&parts);
     format!(
-        "{}:{}:{}:{:x}",
+        "{}:{}:{}:{}",
         repo_key,
         cfg.provider.as_id(),
         cfg.target_lang,
-        h.finish()
+        &digest[..16]
     )
 }
 
@@ -517,5 +603,36 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(tr1, tr2);
+    }
+
+    #[tokio::test]
+    async fn free_google_translate_batches_multiple_blocks_into_one_request() {
+        let server = MockServer::start().await;
+        let dir = TempDir::new().unwrap();
+        let db = StoreDb::open(&dir.path().join("tr_google.db")).unwrap();
+        let engine = TranslateEngine::new(db).unwrap();
+
+        Mock::given(method("GET"))
+            .and(path("/translate_a/single"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([[
+                ["Первый блок\n[[[GITSHELF_SEP_9182]]]\nВторой блок\n[[[GITSHELF_SEP_9182]]]\nТретий блок", "orig"]
+            ]])))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let cfg = TranslationConfig {
+            provider: TranslateProviderKind::Google,
+            target_lang: "ru".into(),
+            api_key: String::new(),
+            endpoint: format!("{}/translate_a/single", server.uri()),
+            ..Default::default()
+        };
+
+        let out = engine
+            .translate_batch(&["First".into(), "Second".into(), "Third".into()], &cfg)
+            .await
+            .unwrap();
+        assert_eq!(out, vec!["Первый блок", "Второй блок", "Третий блок"]);
     }
 }

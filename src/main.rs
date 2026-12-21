@@ -434,19 +434,21 @@ fn apply_readme_image_ui(win: &MainWindow, url: &str, decoded: Option<&DecodedRg
     let img_state = if decoded.is_some() { 1 } else { 2 };
 
     for idx in 0..vec_model.row_count() {
-        if let Some(mut row) = vec_model.row_data(idx) {
-            if row.kind == "image" && row.url.as_str() == url {
-                if let Some(ref img) = slint_img {
-                    row.img = img.clone();
-                }
-                row.img_state = img_state;
-                row.img_height = img_height;
-                vec_model.set_row_data(idx, row);
+        if let Some(mut row) = vec_model.row_data(idx)
+            && row.kind == "image"
+            && row.url.as_str() == url
+        {
+            if let Some(ref img) = slint_img {
+                row.img = img.clone();
             }
+            row.img_state = img_state;
+            row.img_height = img_height;
+            vec_model.set_row_data(idx, row);
         }
     }
 }
 
+#[derive(Default)]
 struct FeedState {
     generation: u64,
     cursor: SearchWindowCursor,
@@ -457,22 +459,6 @@ struct FeedState {
     remote_apps: Vec<AppSummary>,
     seen_keys: HashSet<String>,
     scroll_reset_seq: i32,
-}
-
-impl Default for FeedState {
-    fn default() -> Self {
-        Self {
-            generation: 0,
-            cursor: SearchWindowCursor::default(),
-            live_search: false,
-            loading_more: false,
-            load_error: None,
-            notice: String::new(),
-            remote_apps: Vec::new(),
-            seen_keys: HashSet::new(),
-            scroll_reset_seq: 0,
-        }
-    }
 }
 
 #[derive(Clone)]
@@ -689,7 +675,11 @@ impl AppState {
                                 owner: owner.into(),
                                 repo: repo.into(),
                                 name: inst.name.clone(),
-                                description: format!("Установлено: {}", inst.exec_path),
+                                description: if !inst.description.is_empty() {
+                                    inst.description.clone()
+                                } else {
+                                    format!("Установлено: {}", inst.exec_path)
+                                },
                                 category: "utils".into(),
                                 platforms: vec!["linux".into()],
                                 stars: 0,
@@ -702,7 +692,7 @@ impl AppState {
                                 pushed_at: inst.installed_at.clone(),
                                 default_branch: "main".into(),
                                 is_new: false,
-                                avatar_url: String::new(),
+                                avatar_url: inst.avatar_url.clone(),
                             }
                         }
                     })
@@ -1499,6 +1489,8 @@ fn run_headless_screenshot(out_path: &str, view: &str) -> Result<()> {
             files: vec![],
             installed_at: "2026-12-12T10:00:00Z".into(),
             latest_available: "v1.3.0".into(),
+            description: String::new(),
+            avatar_url: String::new(),
         },
     );
     state.installed_map.insert(
@@ -1515,6 +1507,8 @@ fn run_headless_screenshot(out_path: &str, view: &str) -> Result<()> {
             files: vec![],
             installed_at: "2026-12-01T10:00:00Z".into(),
             latest_available: "v1.17.0".into(),
+            description: String::new(),
+            avatar_url: String::new(),
         },
     );
 

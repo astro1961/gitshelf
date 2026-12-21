@@ -376,7 +376,10 @@ impl GitHubClient {
             gh_sort, per_page, page, filter_non_apps as u8, query
         );
         if use_cache
-            && let Ok(Some(cached_json)) = self.db.get_search_cache(&cache_key, SEARCH_CACHE_TTL_SECS)
+            && let Ok(Some(cached_json)) = self
+                .db
+                .get_search_cache_async(cache_key.clone(), SEARCH_CACHE_TTL_SECS)
+                .await
             && let Ok(cached_page) = serde_json::from_str::<PagedRepos>(&cached_json)
         {
             return Ok(cached_page);
@@ -453,14 +456,14 @@ impl GitHubClient {
             min_stars,
         };
         if let Ok(json) = serde_json::to_string(&paged) {
-            let _ = self.db.put_search_cache(&cache_key, &json);
+            let _ = self.db.put_search_cache_async(cache_key, json).await;
         }
         Ok(paged)
     }
 
     pub async fn fetch_repository(&self, owner: &str, repo: &str) -> Result<AppSummary> {
         let full = format!("{owner}/{repo}");
-        let cached = self.db.get_repo_cache(&full).ok().flatten();
+        let cached = self.db.get_repo_cache_async(full.clone()).await.ok().flatten();
         let url = format!("{}/repos/{}/{}", self.api_base, owner, repo);
 
         let mut req = self.apply_headers(self.http.get(url), "application/vnd.github+json");
@@ -492,13 +495,13 @@ impl GitHubClient {
             .map(|s| s.to_string());
         let gh: GhRepo = resp.json().await?;
         let summary: AppSummary = gh.into();
-        let _ = self.db.put_repo_cache(&summary, etag.as_deref());
+        let _ = self.db.put_repo_cache_async(summary.clone(), etag).await;
         Ok(summary)
     }
 
     pub async fn fetch_releases(&self, owner: &str, repo: &str) -> Result<Vec<ReleaseInfo>> {
         let full = format!("{owner}/{repo}");
-        let cached = self.db.get_releases_cache(&full).ok().flatten();
+        let cached = self.db.get_releases_cache_async(full.clone()).await.ok().flatten();
         let url = format!("{}/repos/{}/{}/releases?per_page=15", self.api_base, owner, repo);
 
         let mut req = self.apply_headers(self.http.get(url), "application/vnd.github+json");
@@ -534,7 +537,10 @@ impl GitHubClient {
             .filter(|r| !r.draft)
             .map(Into::into)
             .collect();
-        let _ = self.db.put_releases_cache(&full, &releases, etag.as_deref());
+        let _ = self
+            .db
+            .put_releases_cache_async(full, releases.clone(), etag)
+            .await;
         Ok(releases)
     }
 
@@ -545,7 +551,7 @@ impl GitHubClient {
         default_branch: &str,
     ) -> Result<String> {
         let full = format!("{owner}/{repo}");
-        let cached = self.db.get_readme_cache(&full).ok().flatten();
+        let cached = self.db.get_readme_cache_async(full.clone()).await.ok().flatten();
         let url = format!("{}/repos/{}/{}/readme", self.api_base, owner, repo);
 
         let mut req = self.apply_headers(self.http.get(url), "application/vnd.github.raw+json");
@@ -578,7 +584,8 @@ impl GitHubClient {
         let raw_md = resp.text().await?;
         let _ = self
             .db
-            .put_readme_cache(&full, &raw_md, default_branch, etag.as_deref());
+            .put_readme_cache_async(full, raw_md.clone(), default_branch.to_string(), etag)
+            .await;
         Ok(raw_md)
     }
 

@@ -42,7 +42,7 @@ pub struct InstallProgress {
 #[derive(Debug, Clone)]
 pub enum InstallOutcome {
     /// Installed and tracked by GitShelf (`installed_apps`).
-    Installed(InstalledApp),
+    Installed(Box<InstalledApp>),
     /// Downloaded to `~/Downloads` for manual system package installation (not saved in `installed_apps`).
     DownloadedWithHint { path: PathBuf, hint_cmd: String },
 }
@@ -278,7 +278,7 @@ impl AppInstaller {
             cfg,
         )?;
 
-        Ok(InstallOutcome::Installed(installed))
+        Ok(InstallOutcome::Installed(Box::new(installed)))
     }
 
     /// Downloads any release asset directly into `~/Downloads/<filename>` (for Windows/macOS/Android/non-native files).
@@ -580,6 +580,8 @@ impl AppInstaller {
                 files: tracked_files.clone(),
                 installed_at: chrono::Utc::now().to_rfc3339(),
                 latest_available: version.to_string(),
+                description: app.description.clone(),
+                avatar_url: app.effective_avatar_url(),
             };
             self.db.upsert_installed(&installed)?;
             Ok(installed)
@@ -698,6 +700,8 @@ impl AppInstaller {
             files: Vec::new(),
             installed_at: chrono::Utc::now().to_rfc3339(),
             latest_available: version.to_string(),
+            description: app.description.clone(),
+            avatar_url: app.effective_avatar_url(),
         };
         self.db.upsert_installed(&installed)?;
         Ok(installed)
