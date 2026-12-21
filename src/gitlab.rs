@@ -236,7 +236,9 @@ impl GitLab {
             host: host.into(),
             api: format!("{api_root}/projects"),
             api_root,
-            token: token.filter(|t| !t.trim().is_empty()),
+            token: token
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty()),
         })
     }
 
@@ -294,6 +296,11 @@ impl GitLab {
         } else {
             host.trim()
         };
+        // Refresh expiring OAuth2 tokens in `glab` if applicable before reading the token.
+        let _ = Command::new("glab")
+            .args(["auth", "status", "--hostname", target_host])
+            .output()
+            .await;
         let output = Command::new("glab")
             .args(["config", "get", "token", "--host", target_host])
             .output()
@@ -314,7 +321,9 @@ impl GitLab {
 
     fn apply_auth(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         if let Some(ref tok) = self.token {
-            req.header("PRIVATE-TOKEN", tok.as_str())
+            // `Authorization: Bearer` works for both GitLab PATs (`glpat-...`) and OAuth2 tokens
+            // imported from `glab auth login` (whereas `PRIVATE-TOKEN` rejects OAuth2 with 401).
+            req.header("Authorization", format!("Bearer {tok}"))
         } else {
             req
         }
@@ -345,10 +354,30 @@ impl GitLab {
             .send()
             .await?;
         if !resp.status().is_success() {
+            let status = resp.status();
+            let detail = resp
+                .json::<serde_json::Value>()
+                .await
+                .ok()
+                .and_then(|v| {
+                    v.get("error_description")
+                        .or_else(|| v.get("message"))
+                        .and_then(|s| s.as_str())
+                        .map(|s| s.trim().to_string())
+                })
+                .filter(|s| !s.is_empty());
+            if let Some(detail) = detail {
+                return Err(anyhow!(
+                    "Ошибка авторизации GitLab {} (HTTP {}): {}",
+                    self.host,
+                    status,
+                    detail
+                ));
+            }
             return Err(anyhow!(
                 "Недействительный токен GitLab {} (HTTP {})",
                 self.host,
-                resp.status()
+                status
             ));
         }
         let user: GlUser = resp.json().await?;
@@ -902,7 +931,7 @@ mod tests {
 
         Mock::given(method("GET"))
             .and(path("/api/v4/user"))
-            .and(header("PRIVATE-TOKEN", "glpat-secret"))
+            .and(header("Authorization", "Bearer glpat-secret"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "username": "astro",
                 "name": "Astro",
@@ -919,7 +948,7 @@ mod tests {
 
         Mock::given(method("POST"))
             .and(path("/api/v4/projects/team%2Fapp/star"))
-            .and(header("PRIVATE-TOKEN", "glpat-secret"))
+            .and(header("Authorization", "Bearer glpat-secret"))
             .respond_with(ResponseTemplate::new(201))
             .expect(1)
             .mount(&server)
@@ -997,6 +1026,31 @@ mod tests {
             GitLab::normalize_host("https://git.company.io/").unwrap(),
             "git.company.io"
         );
+    }
+
+    #[tokio::test]
+    async fn fetch_profile_surfaces_granular_scope_error_detail() {
+        let server = MockServer::start().await;
+        let lab = GitLab {
+            host: "gitlab.com".into(),
+            api_root: format!("{}/api/v4", server.uri()),
+            api: format!("{}/api/v4/projects", server.uri()),
+            token: Some("oauth-or-pat".into()),
+        };
+        Mock::given(method("GET"))
+            .and(path("/api/v4/user"))
+            .and(header("Authorization", "Bearer oauth-or-pat"))
+            .respond_with(ResponseTemplate::new(403).set_body_json(json!({
+                "error": "insufficient_granular_scope",
+                "error_description": "requires [User: Read]"
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let err = lab.fetch_profile().await.unwrap_err().to_string();
+        assert!(err.contains("403"), "unexpected error: {err}");
+        assert!(err.contains("requires [User: Read]"), "unexpected error: {err}");
     }
 
     #[tokio::test]

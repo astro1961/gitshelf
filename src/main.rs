@@ -1430,7 +1430,7 @@ fn main() -> Result<()> {
                     if GitLab::for_owner_with_config(&app.owner, &s.config).is_some() {
                         s.config
                             .effective_gitlab_token(host)
-                            .map(|t| ("PRIVATE-TOKEN".to_string(), t))
+                            .map(|t| ("Authorization".to_string(), format!("Bearer {t}")))
                     } else {
                         s.config
                             .effective_forge_token(host)
