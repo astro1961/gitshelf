@@ -779,13 +779,15 @@ impl AppInstaller {
                     let _ = fs::remove_dir_all(&backup_dir);
                 }
                 for old_file in &old_files {
-                    if !installed.files.iter().any(|nf| nf == old_file) {
-                        remove_owned_path_safe(
+                    if !installed.files.iter().any(|nf| nf == old_file)
+                        && let Err(err) = remove_owned_path_safe(
                             Path::new(old_file),
                             &self.paths.apps_root,
                             &self.paths.applications_dir,
                             &self.paths.icons_dir,
-                        );
+                        )
+                    {
+                        tracing::warn!("Не удалось удалить устаревший файл {old_file}: {err}");
                     }
                 }
                 // Clean up an empty legacy app directory after migrating to a unique hashed slug
@@ -1034,13 +1036,18 @@ impl AppInstaller {
             return Ok(());
         }
 
+        let mut remaining_files = Vec::new();
+        let mut removal_errors = Vec::new();
         for f in &app.files {
-            remove_owned_path_safe(
+            if let Err(err) = remove_owned_path_safe(
                 Path::new(f),
                 &self.paths.apps_root,
                 &self.paths.applications_dir,
                 &self.paths.icons_dir,
-            );
+            ) {
+                remaining_files.push(f.clone());
+                removal_errors.push(format!("{f}: {err}"));
+            }
         }
         let other_apps: Vec<InstalledApp> = self
             .db
@@ -1068,13 +1075,34 @@ impl AppInstaller {
                     || other.files.iter().any(|f| Path::new(f).starts_with(&dir))
             });
             if shared_with_other {
-                let _ = fs::remove_dir(&dir);
+                match fs::remove_dir(&dir) {
+                    Ok(()) => {}
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            io::ErrorKind::NotFound | io::ErrorKind::DirectoryNotEmpty
+                        ) => {}
+                    Err(e) => removal_errors.push(format!("{}: {e}", dir.display())),
+                }
             } else {
-                let _ = fs::remove_dir_all(&dir);
+                match fs::remove_dir_all(&dir) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                    Err(e) => removal_errors.push(format!("{}: {e}", dir.display())),
+                }
             }
         }
-        self.db.remove_installed(full_name)?;
         refresh_desktop_db(&self.paths.applications_dir);
+        if !removal_errors.is_empty() {
+            let mut updated = app.clone();
+            updated.files = remaining_files;
+            let _ = self.db.upsert_installed(&updated);
+            return Err(anyhow!(
+                "Не удалось полностью удалить файлы приложения (запись сохранена в БД): {}",
+                removal_errors.join("; ")
+            ));
+        }
+        self.db.remove_installed(full_name)?;
         Ok(())
     }
 
@@ -1540,9 +1568,18 @@ fn remove_owned_path_safe(
     apps_root: &Path,
     applications_dir: &Path,
     icons_dir: &Path,
-) {
-    let Ok(meta) = fs::symlink_metadata(path) else {
-        return;
+) -> Result<()> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    let ignore_not_found = |res: io::Result<()>| -> Result<()> {
+        match res {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.into()),
+        }
     };
     if meta.file_type().is_symlink() {
         let owned = fs::read_link(path)
@@ -1555,17 +1592,16 @@ fn remove_owned_path_safe(
             })
             .unwrap_or(false);
         if owned {
-            let _ = fs::remove_file(path);
+            return ignore_not_found(fs::remove_file(path));
         }
-        return;
+        return Ok(());
     }
     if path.starts_with(apps_root) {
-        if meta.is_dir() {
-            let _ = fs::remove_dir_all(path);
+        return if meta.is_dir() {
+            ignore_not_found(fs::remove_dir_all(path))
         } else {
-            let _ = fs::remove_file(path);
-        }
-        return;
+            ignore_not_found(fs::remove_file(path))
+        };
     }
     if path.starts_with(applications_dir)
         && path
@@ -1573,14 +1609,12 @@ fn remove_owned_path_safe(
             .map(|n| n.to_string_lossy().starts_with("gitshelf-"))
             .unwrap_or(false)
     {
-        let _ = fs::remove_file(path);
-        return;
+        return ignore_not_found(fs::remove_file(path));
     }
-    if path.starts_with(icons_dir)
-        && path.extension().is_some_and(|ext| ext == "png")
-    {
-        let _ = fs::remove_file(path);
+    if path.starts_with(icons_dir) && path.extension().is_some_and(|ext| ext == "png") {
+        return ignore_not_found(fs::remove_file(path));
     }
+    Ok(())
 }
 
 fn app_dir_from_exec(exec_path: &str, apps_root: &Path) -> Option<PathBuf> {
@@ -2429,5 +2463,56 @@ IsRuntime=true
         assert_eq!(saved2, dl_dir.join("app-1.0 (2).pkg.tar.zst"));
         assert_eq!(fs::read(&saved1).unwrap(), b"NEW_DOWNLOAD");
         assert_eq!(fs::read(&saved2).unwrap(), b"NEW_DOWNLOAD");
+    }
+
+    #[test]
+    fn uninstall_propagates_removal_errors_and_preserves_db_record() {
+        let dir = TempDir::new().unwrap();
+        let db = StoreDb::open(&dir.path().join("inst.db")).unwrap();
+        let paths = InstallPaths {
+            apps_root: dir.path().join("apps"),
+            bin_dir: dir.path().join("bin"),
+            applications_dir: dir.path().join("applications"),
+            icons_dir: dir.path().join("icons"),
+        };
+        let installer = AppInstaller::new(db.clone(), paths.clone()).unwrap();
+        let src_bin = dir.path().join("locked-bin");
+        fs::write(&src_bin, fs::read("/bin/true").unwrap()).unwrap();
+        let ranked = RankedAsset {
+            asset: ReleaseAsset {
+                id: 1,
+                name: "locked-bin".into(),
+                size: 100,
+                download_count: 1,
+                browser_download_url: String::new(),
+                content_type: String::new(),
+            },
+            kind: AssetKind::Binary,
+            score: 120,
+            arch_tag: "x86_64".into(),
+            badge: "BIN".into(),
+            recommended: true,
+            compatible_linux: true,
+        };
+        let app = sample_app();
+        let app_dir = paths.apps_root.join(app_slug(&app.owner, &app.repo, "__"));
+        let inst = installer
+            .install_downloaded_file(&app, "v1.0.0", &ranked, &src_bin, &app_dir, &InstallConfig::default())
+            .unwrap();
+
+        fs::set_permissions(&app_dir, fs::Permissions::from_mode(0o555)).unwrap();
+        fs::set_permissions(&paths.apps_root, fs::Permissions::from_mode(0o555)).unwrap();
+
+        let err = installer.uninstall(&app.full_name()).unwrap_err();
+        assert!(err.to_string().contains("Не удалось полностью удалить"));
+        assert!(db.get_installed(&app.full_name()).unwrap().is_some());
+        assert!(Path::new(&inst.exec_path).exists());
+
+        fs::set_permissions(&paths.apps_root, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&app_dir, fs::Permissions::from_mode(0o755)).unwrap();
+
+        installer.uninstall(&app.full_name()).unwrap();
+        assert!(db.get_installed(&app.full_name()).unwrap().is_none());
+        assert!(!Path::new(&inst.exec_path).exists());
     }
 }
