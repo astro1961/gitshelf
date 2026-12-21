@@ -58,6 +58,34 @@ Split the monolithic `src/main.rs` into focused, independently testable modules:
 
 ---
 
+## Launch & Marketing
+
+### 1. Pre-Launch Packaging & Storefront
+- [ ] Complete UI/UX design polish pass before public announcement.
+- [ ] Publish `v0.2.0` GitHub Release via GitHub Actions with `.AppImage` and `.tar.gz` artifacts.
+- [ ] Publish `gitshelf-bin` (and `gitshelf`) to AUR for 1-command installation (`paru -S gitshelf-bin` / `yay -S gitshelf-bin`).
+- [ ] Record a 20–30s demo video/GIF showcasing multi-source browsing (GitHub, GitLab, Codeberg, Flathub, AUR), 1-click install, README translation and live Omarchy theme switching.
+- [ ] Refresh `README.md` with clear positioning ("Native Rust + Slint app store for Linux, no Electron"), hero media, 1-command install and comparison table.
+- [ ] (Optional) Launch a lightweight GitHub Pages landing page and submit Flatpak manifest to Flathub for organic discovery.
+
+### 2. Wave 1 — Soft Launch (Core Community)
+- [ ] Share in Omarchy community (Discord / GitHub Discussions / `omarchy-pkgs`).
+- [ ] Submit to Slint Showcase / Slint Discord.
+- [ ] Post to `r/archlinux`, `r/hyprland` and `r/unixporn` (post-design polish) to gather early bug reports and polish rough edges.
+
+### 3. Wave 2 — Broad Developer & Linux Launch (EN)
+- [ ] Post `Show HN` on Hacker News highlighting native Rust + Slint (no Electron), multi-forge support (self-hosted GitLab & Forgejo/Gitea), ETag caching and FUSE2 fallback.
+- [ ] Post Show & Tell with demo video to `r/linux`, `r/rust`, `r/selfhosted` and Lemmy (`!linux`, `!selfhosted`).
+- [ ] Submit a PR to **This Week in Rust** (*Updates from Rust Community*).
+- [ ] Send concise release tips (link + 3 screenshots + demo clip) to Linux media & YouTube news roundups (Linuxiac, OMG! Linux, It's FOSS, 9to5Linux, GamingOnLinux, The Linux Experiment, Brodie Robertson).
+
+### 4. Wave 3 — RU Tech Community & Ongoing Cadence
+- [ ] Publish a deep-dive technical & product article on **Habr** (architecture, Rust + Slint vs Electron, README AST parser, installer safety, multi-forge auth).
+- [ ] Submit release announcement to **OpenNET** and relevant Linux / Arch / Rust Telegram communities.
+- [ ] Maintain regular release highlights every 2–3 weeks with short visual clips of new features.
+
+---
+
 ## Performance improvements (implemented)
 
 - [x] Disabled unused comrak default features.
