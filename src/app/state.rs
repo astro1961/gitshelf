@@ -630,8 +630,23 @@ pub fn apply_catalog_snapshot_ui(
     if let Some((loader, _)) = icons {
         loader.set_catalog_index(&snap.items);
     }
-    win.set_catalog_items(ModelRc::from(Rc::new(VecModel::from(snap.items))));
-    win.set_catalog_grid_rows(ModelRc::from(Rc::new(VecModel::from(snap.grid_rows))));
+    let keep_scroll = snap.scroll_reset_seq == win.get_catalog_scroll_reset();
+    if keep_scroll
+        && let (Some(vec_items), Some(vec_rows)) = (
+            win.get_catalog_items()
+                .as_any()
+                .downcast_ref::<VecModel<UiAppItem>>(),
+            win.get_catalog_grid_rows()
+                .as_any()
+                .downcast_ref::<VecModel<UiAppGridRow>>(),
+        )
+    {
+        vec_items.set_vec(snap.items);
+        vec_rows.set_vec(snap.grid_rows);
+    } else {
+        win.set_catalog_items(ModelRc::from(Rc::new(VecModel::from(snap.items))));
+        win.set_catalog_grid_rows(ModelRc::from(Rc::new(VecModel::from(snap.grid_rows))));
+    }
     win.set_catalog_scroll_reset(snap.scroll_reset_seq);
     apply_feed_flags_ui(win, &snap.flags);
     win.set_new_count(snap.new_count);

@@ -738,9 +738,13 @@ fn main() -> Result<()> {
                                     if s.feed.generation != feed_gen {
                                         return;
                                     }
-                                    let incremental = page > 1
-                                        || matches!(s.filter.nav_section.as_str(), "aur" | "flathub");
-                                    if incremental && w.get_catalog_items().row_count() > 0 {
+                                    // Only AUR & Flathub preserve strict server/local page order without global re-sorting.
+                                    // All repository catalogs (GitHub, GitLab, Forgejo, Starred) re-sort globally (e.g. TOP).
+                                    let append_only = matches!(
+                                        s.filter.nav_section.as_str(),
+                                        "aur" | "flathub"
+                                    );
+                                    if append_only && w.get_catalog_items().row_count() > 0 {
                                         let start = w.get_catalog_items().row_count();
                                         let mut missing = Vec::new();
                                         let batch = visible_added.iter().enumerate().map(|(i, app)| {
@@ -759,7 +763,6 @@ fn main() -> Result<()> {
                                         append_catalog_batch_ui(&w, batch, &flags, &ic_ui);
                                         ic_ui.prefetch(&rt_ui, w.as_weak(), missing);
                                     } else {
-                                        // First page merges with seed cards and sorts cleanly.
                                         let snap = snapshot_catalog_ui(&s, Some(&ic_ui));
                                         drop(s);
                                         apply_catalog_snapshot_ui(&w, snap, Some((&ic_ui, &rt_ui)));

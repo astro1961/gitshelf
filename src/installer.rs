@@ -496,19 +496,33 @@ impl AppInstaller {
                 let mut stream = resp.bytes_stream();
                 let mut downloaded = 0u64;
                 let mut last_reported = 0u64;
+                let mut last_report_at = std::time::Instant::now();
+                const PROGRESS_INTERVAL: std::time::Duration = std::time::Duration::from_millis(40);
 
                 while let Some(chunk) = stream.next().await {
                     let bytes = chunk?;
                     file.write_all(&bytes).await?;
                     downloaded += bytes.len() as u64;
-                    if downloaded.saturating_sub(last_reported) >= 65_536 || downloaded == total {
+                    let is_done = total > 0 && downloaded >= total;
+                    let should_emit = is_done
+                        || (downloaded.saturating_sub(last_reported) >= 65_536
+                            && last_report_at.elapsed() >= PROGRESS_INTERVAL);
+                    if should_emit {
                         last_reported = downloaded;
+                        last_report_at = std::time::Instant::now();
                         on_progress(InstallProgress {
                             downloaded,
                             total,
                             stage: "Скачивание…".into(),
                         });
                     }
+                }
+                if downloaded != last_reported {
+                    on_progress(InstallProgress {
+                        downloaded,
+                        total: if total > 0 { total } else { downloaded },
+                        stage: "Скачивание…".into(),
+                    });
                 }
                 file.flush().await?;
                 if cancel.is_cancelled() {
