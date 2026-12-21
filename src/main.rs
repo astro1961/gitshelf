@@ -527,7 +527,13 @@ fn main() -> Result<()> {
                             Flathub.search(&filter, &cursor, live_search).await
                         } else if nav == "gitlab" {
                             match GitLab::from_config(&cfg_snap) {
-                                Ok(lab) => lab.search(&filter, &cursor, live_search).await,
+                                Ok(lab) => lab
+                                    .catalog_page(&db, &filter, &cursor, force_refresh)
+                                    .await
+                                    .map(|(page, info)| {
+                                        notice = info;
+                                        (page, false)
+                                    }),
                                 Err(err) => Err(err),
                             }
                         } else if nav == "forge" {
@@ -1173,8 +1179,8 @@ fn main() -> Result<()> {
             let gh_inner = gh_c.clone();
             let w_inner = w_weak.clone();
             rt_c.spawn(async move {
-                let res = if GitLab::for_owner_with_config(&owner, &cfg_snap).is_some() {
-                    Err(anyhow::anyhow!("Звёзды GitLab будут подключены в следующем обновлении"))
+                let res = if let Some(lab) = GitLab::for_owner_with_config(&owner, &cfg_snap) {
+                    lab.set_starred(&owner, &repo, target_star).await
                 } else if owner.contains('/') {
                     match Forge::for_owner_with_config(&owner, &cfg_snap) {
                         Ok(forge) => forge.set_starred(&owner, &repo, target_star).await,
@@ -1337,11 +1343,15 @@ fn main() -> Result<()> {
                         .effective_github_token()
                         .map(|t| ("Authorization".to_string(), format!("Bearer {t}")))
                 } else if let Some((host, _)) = app.owner.split_once('/') {
-                    s.config
-                        .forge_tokens
-                        .get(host)
-                        .filter(|t| !t.is_empty())
-                        .map(|t| ("Authorization".to_string(), format!("token {t}")))
+                    if GitLab::for_owner_with_config(&app.owner, &s.config).is_some() {
+                        s.config
+                            .effective_gitlab_token(host)
+                            .map(|t| ("PRIVATE-TOKEN".to_string(), t))
+                    } else {
+                        s.config
+                            .effective_forge_token(host)
+                            .map(|t| ("Authorization".to_string(), format!("token {t}")))
+                    }
                 } else {
                     None
                 };

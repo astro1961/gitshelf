@@ -408,7 +408,7 @@ export component MainWindow inherits Window {
                             }
                         }
 
-                        if root.active-nav == "forge" && !root.detail-open && root.catalog-notice != "" : HorizontalLayout {
+                        if (root.active-nav == "forge" || root.active-nav == "gitlab") && !root.detail-open && root.catalog-notice != "" : HorizontalLayout {
                             padding-left: 16px;
                             padding-right: 16px;
                             padding-bottom: 8px;

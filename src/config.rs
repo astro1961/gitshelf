@@ -172,6 +172,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub forge_tokens: std::collections::BTreeMap<String, String>,
     #[serde(default)]
+    pub gitlab_tokens: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
     pub github_token: String,
     #[serde(default)]
     pub github_client_id: String,
@@ -232,6 +234,62 @@ impl AppConfig {
             let trimmed = env_tok.trim();
             if !trimmed.is_empty() {
                 return Some(trimmed.to_string());
+            }
+        }
+        None
+    }
+
+    pub fn effective_gitlab_host(&self) -> String {
+        let h = self.gitlab_host.trim();
+        if h.is_empty() {
+            "gitlab.com".to_string()
+        } else {
+            h.to_string()
+        }
+    }
+
+    pub fn effective_gitlab_token(&self, host: &str) -> Option<String> {
+        if let Some(tok) = self.gitlab_tokens.get(host) {
+            let trimmed = tok.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+        if host == self.effective_gitlab_host()
+            && let Ok(env_tok) = std::env::var("GITLAB_TOKEN")
+        {
+            let trimmed = env_tok.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+        None
+    }
+
+    pub fn effective_forge_host(&self) -> String {
+        let h = self.forge_host.trim();
+        if h.is_empty() {
+            "codeberg.org".to_string()
+        } else {
+            h.to_string()
+        }
+    }
+
+    pub fn effective_forge_token(&self, host: &str) -> Option<String> {
+        if let Some(tok) = self.forge_tokens.get(host) {
+            let trimmed = tok.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+        if host == self.effective_forge_host() {
+            for var in ["FORGE_TOKEN", "CODEBERG_TOKEN"] {
+                if let Ok(env_tok) = std::env::var(var) {
+                    let trimmed = env_tok.trim();
+                    if !trimmed.is_empty() {
+                        return Some(trimmed.to_string());
+                    }
+                }
             }
         }
         None

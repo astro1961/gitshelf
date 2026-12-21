@@ -136,8 +136,8 @@ export component DetailView inherits Rectangle {
 
                             Rectangle { horizontal-stretch: 1; }
 
-                            // Interactive GitHub Star Button
-                            if !root.gitlab && !root.aur && root.owner != "flathub.org": PxChip {
+                            // Interactive Star Button (GitHub, GitLab, Codeberg/Forgejo)
+                            if !root.aur && root.owner != "flathub.org": PxChip {
                                 label: root.star-busy
                                     ? "★ …"
                                     : (root.starred ? ("★ STARRED · " + root.stars-text) : ("☆ STAR · " + root.stars-text));
@@ -156,7 +156,7 @@ export component DetailView inherits Rectangle {
                             }
 
                             PxChip {
-                                label: root.aur ? "↗ AUR" : root.owner == "flathub.org" ? "↗ FLATHUB" : root.forge ? "↗ ПРОЕКТ" : "↗ GITHUB";
+                                label: root.aur ? "↗ AUR" : root.owner == "flathub.org" ? "↗ FLATHUB" : root.gitlab ? "↗ GITLAB" : root.forge ? "↗ ПРОЕКТ" : "↗ GITHUB";
                                 clickable: true;
                                 y: (parent.height - self.height) / 2;
                                 clicked => { root.open-github(); }
