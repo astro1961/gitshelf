@@ -418,11 +418,25 @@ impl AppInstaller {
                 .unwrap_or_else(|| PathBuf::from("."))
                 .join("Downloads")
         });
-        fs::create_dir_all(&downloads_dir)?;
+        self.download_asset_to_dir(&downloads_dir, ranked, auth_header, cancel, on_progress)
+            .await
+    }
+
+    pub async fn download_asset_to_dir<F>(
+        &self,
+        target_dir: &Path,
+        ranked: &RankedAsset,
+        auth_header: Option<(String, String)>,
+        cancel: CancellationToken,
+        on_progress: F,
+    ) -> Result<PathBuf>
+    where
+        F: Fn(InstallProgress) + Send + Sync + 'static,
+    {
+        fs::create_dir_all(target_dir)?;
 
         let clean_name = sanitize_filename(&ranked.asset.name);
-        let part_path = downloads_dir.join(format!("{clean_name}.{}.part", unique_temp_tag()));
-        let final_path = downloads_dir.join(&clean_name);
+        let part_path = target_dir.join(format!("{clean_name}.{}.part", unique_temp_tag()));
 
         on_progress(InstallProgress {
             downloaded: 0,
@@ -445,8 +459,7 @@ impl AppInstaller {
             return Err(anyhow!("Скачивание отменено пользователем"));
         }
 
-        fs::rename(&part_path, &final_path)?;
-        Ok(final_path)
+        commit_part_file_without_overwrite(&part_path, target_dir, &clean_name)
     }
 
     async fn download_file<F>(
@@ -1619,6 +1632,86 @@ fn sanitize_slug(s: &str) -> String {
         .collect()
 }
 
+fn split_compound_filename(name: &str) -> (&str, &str) {
+    let lower = name.to_ascii_lowercase();
+    for suffix in [
+        ".pkg.tar.zst",
+        ".pkg.tar.xz",
+        ".pkg.tar.gz",
+        ".tar.zst",
+        ".tar.xz",
+        ".tar.gz",
+        ".tar.bz2",
+    ] {
+        if lower.ends_with(suffix) && name.len() > suffix.len() {
+            let split = name.len() - suffix.len();
+            return (&name[..split], &name[split..]);
+        }
+    }
+    if let Some(dot) = name.rfind('.')
+        && dot > 0
+    {
+        return (&name[..dot], &name[dot..]);
+    }
+    (name, "")
+}
+
+/// Atomically moves `part_path` into `dir` under `clean_name` (or `stem (N).ext`),
+/// guaranteeing an existing file in `dir` is never overwritten.
+fn commit_part_file_without_overwrite(
+    part_path: &Path,
+    dir: &Path,
+    clean_name: &str,
+) -> Result<PathBuf> {
+    let (stem, ext) = split_compound_filename(clean_name);
+    for idx in 0..=9_999u32 {
+        let candidate_name = if idx == 0 {
+            clean_name.to_string()
+        } else {
+            format!("{stem} ({idx}){ext}")
+        };
+        let candidate = dir.join(&candidate_name);
+        match fs::hard_link(part_path, &candidate) {
+            Ok(()) => {
+                let _ = fs::remove_file(part_path);
+                return Ok(candidate);
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(_) => {
+                // Filesystem may not support hard links (e.g. FAT32/exFAT/FUSE):
+                // fall back to atomic O_EXCL create_new + copy.
+                match fs::File::create_new(&candidate) {
+                    Ok(mut dst) => {
+                        let copy_res = (|| -> io::Result<()> {
+                            let mut src = fs::File::open(part_path)?;
+                            io::copy(&mut src, &mut dst)?;
+                            dst.sync_all()?;
+                            Ok(())
+                        })();
+                        if let Err(err) = copy_res {
+                            let _ = fs::remove_file(&candidate);
+                            let _ = fs::remove_file(part_path);
+                            return Err(err.into());
+                        }
+                        let _ = fs::remove_file(part_path);
+                        return Ok(candidate);
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => {
+                        let _ = fs::remove_file(part_path);
+                        return Err(e.into());
+                    }
+                }
+            }
+        }
+    }
+    let _ = fs::remove_file(part_path);
+    Err(anyhow!(
+        "Не удалось подобрать свободное имя файла для '{clean_name}' в {}",
+        dir.display()
+    ))
+}
+
 fn sanitize_filename(s: &str) -> String {
     s.chars()
         .map(|c| {
@@ -2283,5 +2376,58 @@ IsRuntime=true
             )
             .unwrap_err();
         assert!(err.to_string().contains("Конфликт"), "unexpected err: {err}");
+    }
+
+    #[tokio::test]
+    async fn downloads_without_overwriting_existing_file_and_preserves_compound_ext() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/pkg.pkg.tar.zst"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"NEW_DOWNLOAD".as_slice()))
+            .mount(&server)
+            .await;
+
+        let dir = TempDir::new().unwrap();
+        let dl_dir = dir.path().join("Downloads");
+        fs::create_dir_all(&dl_dir).unwrap();
+        let existing = dl_dir.join("app-1.0.pkg.tar.zst");
+        fs::write(&existing, b"EXISTING_USER_FILE").unwrap();
+
+        let db = StoreDb::open(&dir.path().join("inst.db")).unwrap();
+        let installer = AppInstaller::new(db, InstallPaths::default_user()).unwrap();
+        let ranked = RankedAsset {
+            asset: ReleaseAsset {
+                id: 1,
+                name: "app-1.0.pkg.tar.zst".into(),
+                size: 12,
+                download_count: 1,
+                browser_download_url: format!("{}/pkg.pkg.tar.zst", server.uri()),
+                content_type: String::new(),
+            },
+            kind: AssetKind::ArchPackage,
+            score: 120,
+            arch_tag: "x86_64".into(),
+            badge: "PKG".into(),
+            recommended: false,
+            compatible_linux: true,
+        };
+
+        let saved1 = installer
+            .download_asset_to_dir(&dl_dir, &ranked, None, CancellationToken::new(), |_| {})
+            .await
+            .unwrap();
+        let saved2 = installer
+            .download_asset_to_dir(&dl_dir, &ranked, None, CancellationToken::new(), |_| {})
+            .await
+            .unwrap();
+
+        assert_eq!(fs::read(&existing).unwrap(), b"EXISTING_USER_FILE");
+        assert_eq!(saved1, dl_dir.join("app-1.0 (1).pkg.tar.zst"));
+        assert_eq!(saved2, dl_dir.join("app-1.0 (2).pkg.tar.zst"));
+        assert_eq!(fs::read(&saved1).unwrap(), b"NEW_DOWNLOAD");
+        assert_eq!(fs::read(&saved2).unwrap(), b"NEW_DOWNLOAD");
     }
 }
