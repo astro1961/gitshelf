@@ -67,10 +67,17 @@ export component MainWindow inherits Window {
     in-out property <bool> searching: false;
     in-out property <int> new-count: 0;
 
-    // Auth profile
+    // Auth profiles (GitHub, GitLab, Codeberg / Forgejo)
     in-out property <bool> authenticated: false;
     in-out property <string> profile-login: "Гость";
     in-out property <string> profile-initials: "GH";
+    in-out property <string> accounts-summary: "○ Гость (войти)";
+    in-out property <bool> gh-authenticated: false;
+    in-out property <string> gh-login: "";
+    in-out property <bool> gitlab-authenticated: false;
+    in-out property <string> gitlab-login: "";
+    in-out property <bool> forge-authenticated: false;
+    in-out property <string> forge-login: "";
 
     // Catalog model
     in-out property <[UiAppItem]> catalog-items;
@@ -142,13 +149,23 @@ export component MainWindow inherits Window {
     in-out property <string> set-tr-target-lang: "ru";
     in-out property <string> set-tr-endpoint: "";
     in-out property <string> set-tr-model: "gpt-4o-mini";
+    in-out property <string> set-tr-folder-id: "";
     in-out property <bool> set-tr-auto: false;
     in-out property <bool> set-tr-protect-code: true;
     in-out property <string> set-tr-test-result: "";
     in-out property <int> touchpad-speed: 100;
     callback change-touchpad-speed(int);
     in-out property <string> forge-host: "";
+    in-out property <string> set-forge-token: "";
     callback apply-forge-host(string);
+    callback verify-forge-token();
+    callback logout-forge();
+    in-out property <string> gitlab-host: "";
+    in-out property <string> set-gitlab-token: "";
+    callback apply-gitlab-host(string);
+    callback import-glab-cli();
+    callback verify-gitlab-token();
+    callback logout-gitlab();
     in-out property <string> set-gh-token: "";
     in-out property <string> set-gh-client-id: "";
     in-out property <string> set-device-code: "";
@@ -157,6 +174,9 @@ export component MainWindow inherits Window {
     in-out property <bool> set-inst-desktop: true;
     in-out property <bool> set-inst-symlink: true;
     in-out property <bool> set-inst-hide-foreign: true;
+    in-out property <int> set-sync-updates-mins: 30;
+    in-out property <int> set-sync-news-mins: 60;
+    callback set-sync-intervals(int, int);
 
     // Callbacks wired to Rust AppController
     callback toggle-sidebar();
@@ -275,6 +295,7 @@ export component MainWindow inherits Window {
                         authenticated: root.authenticated;
                         profile-login: root.profile-login;
                         profile-initials: root.profile-initials;
+                        accounts-summary: root.accounts-summary;
 
                         toggle-collapse => { root.toggle-sidebar(); }
                         select-nav(n) => { root.select-nav(n); }
@@ -337,38 +358,12 @@ export component MainWindow inherits Window {
                                     color: Palette.bright-fg;
                                     vertical-alignment: center;
                                 }
-                                HorizontalLayout {
-                                    alignment: end;
-                                    spacing: 6px;
-                                    Text {
-                                        text: "Прокрутка трекпада";
-                                        font-size: 12px;
-                                        color: Palette.fg;
-                                        vertical-alignment: center;
-                                    }
-                                    PxButton {
-                                        label: "−";
-                                        enabled: root.touchpad-speed > 40;
-                                        clicked => { root.change-touchpad-speed(root.touchpad-speed - 20); }
-                                    }
-                                    Text {
-                                        width: 56px;
-                                        text: root.touchpad-speed + "%";
-                                        color: Palette.accent;
-                                        font-weight: 800;
-                                        font-size: 13px;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-                                    PxButton {
-                                        label: "+";
-                                        enabled: root.touchpad-speed < 300;
-                                        clicked => { root.change-touchpad-speed(root.touchpad-speed + 20); }
-                                    }
-                                    PxButton {
-                                        label: "Сброс 100%";
-                                        clicked => { root.change-touchpad-speed(100); }
-                                    }
+                                Text {
+                                    text: "Токены хранятся локально в ~/.config/gitshelf/config.toml (chmod 0600)";
+                                    font-family: Palette.font-family;
+                                    font-size: 10.5px;
+                                    color: Palette.dark-fg;
+                                    vertical-alignment: center;
                                 }
                             }
                         }
@@ -433,24 +428,37 @@ export component MainWindow inherits Window {
                                 tr-target-lang <=> root.set-tr-target-lang;
                                 tr-endpoint <=> root.set-tr-endpoint;
                                 tr-model <=> root.set-tr-model;
+                                tr-folder-id <=> root.set-tr-folder-id;
                                 tr-auto <=> root.set-tr-auto;
                                 tr-protect-code <=> root.set-tr-protect-code;
                                 tr-test-result: root.set-tr-test-result;
 
-                                forge-host: root.forge-host;
-                                apply-forge-host(host) => { root.apply-forge-host(host); }
                                 gh-token <=> root.set-gh-token;
                                 gh-client-id <=> root.set-gh-client-id;
-                                gh-authenticated: root.authenticated;
-                                gh-login: root.profile-login;
+                                gh-authenticated: root.gh-authenticated;
+                                gh-login: root.gh-login;
                                 gh-rate-text: root.rate-limit-text;
                                 device-code-text: root.set-device-code;
                                 device-uri-text: root.set-device-uri;
-                                cache-size-text: root.set-cache-size;
+
+                                gitlab-host <=> root.gitlab-host;
+                                gitlab-token <=> root.set-gitlab-token;
+                                gitlab-authenticated: root.gitlab-authenticated;
+                                gitlab-login: root.gitlab-login;
+
+                                forge-host <=> root.forge-host;
+                                forge-token <=> root.set-forge-token;
+                                forge-authenticated: root.forge-authenticated;
+                                forge-login: root.forge-login;
 
                                 inst-desktop <=> root.set-inst-desktop;
                                 inst-symlink <=> root.set-inst-symlink;
                                 inst-hide-foreign <=> root.set-inst-hide-foreign;
+                                sync-updates-mins <=> root.set-sync-updates-mins;
+                                sync-news-mins <=> root.set-sync-news-mins;
+
+                                touchpad-speed: root.touchpad-speed;
+                                cache-size-text: root.set-cache-size;
 
                                 select-provider(p) => { root.select-provider(p); }
                                 save-settings => { root.save-settings(); }
@@ -460,6 +468,15 @@ export component MainWindow inherits Window {
                                 open-device-url => { root.open-device-url(); }
                                 verify-gh-token => { root.verify-gh-token(); }
                                 logout-gh => { root.logout-gh(); }
+                                apply-gitlab-host(h) => { root.apply-gitlab-host(h); }
+                                import-glab-cli => { root.import-glab-cli(); }
+                                verify-gitlab-token => { root.verify-gitlab-token(); }
+                                logout-gitlab => { root.logout-gitlab(); }
+                                apply-forge-host(host) => { root.apply-forge-host(host); }
+                                verify-forge-token => { root.verify-forge-token(); }
+                                logout-forge => { root.logout-forge(); }
+                                set-sync-intervals(u, n) => { root.set-sync-intervals(u, n); }
+                                change-touchpad-speed(s) => { root.change-touchpad-speed(s); }
                                 clear-cache => { root.clear-cache(); }
                             }
 

@@ -4,7 +4,7 @@ use crate::{
     catalog::{CatalogFilter, SearchWindowCursor},
     config::AppConfig,
     github::{PagedRepos, infer_category, infer_format_tag, infer_platforms},
-    models::{AppSummary, ReleaseAsset, ReleaseInfo},
+    models::{AppSummary, AuthProfile, ReleaseAsset, ReleaseInfo},
     sources::{Details, SourceProvider},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -67,11 +67,101 @@ impl Forge {
         Ok(Self {
             base: format!("https://{host}/api/v1"),
             host: host.into(),
-            token: cfg
-                .forge_tokens
-                .get(host)
-                .filter(|s| !s.is_empty())
-                .cloned(),
+            token: cfg.effective_forge_token(host),
+        })
+    }
+    pub fn with_token(host: &str, token: Option<String>) -> Result<Self> {
+        let h = if host.trim().is_empty() {
+            CODEBERG
+        } else {
+            host.trim()
+        };
+        let mut cfg = AppConfig::default();
+        if let Some(tok) = token.filter(|t| !t.trim().is_empty()) {
+            cfg.forge_tokens.insert(h.to_string(), tok);
+        }
+        Self::new(h, &cfg)
+    }
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+    pub fn has_token(&self) -> bool {
+        self.token.is_some()
+    }
+    fn apply_auth(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        if let Some(ref token) = self.token {
+            req.header("Authorization", format!("token {token}"))
+        } else {
+            req
+        }
+    }
+    pub async fn fetch_profile(&self) -> Result<AuthProfile> {
+        if self.token.is_none() {
+            return Ok(AuthProfile::default());
+        }
+        #[derive(Deserialize)]
+        struct ForgeUser {
+            login: String,
+            full_name: Option<String>,
+            avatar_url: Option<String>,
+        }
+        let resp = self
+            .apply_auth(crate::shared_http()?.get(format!("{}/user", self.base)))
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            anyhow::bail!(
+                "Недействительный токен {} (HTTP {})",
+                self.host,
+                resp.status()
+            );
+        }
+        let user: ForgeUser = resp.json().await?;
+        Ok(AuthProfile {
+            authenticated: true,
+            login: user.login,
+            name: user.full_name.unwrap_or_default(),
+            avatar_url: user.avatar_url.unwrap_or_default(),
+            rate_remaining: 0,
+            rate_limit: 0,
+        })
+    }
+    pub async fn fetch_user_starred_page(&self, page: u32, per_page: u32) -> Result<PagedRepos> {
+        if self.token.is_none() {
+            return Ok(PagedRepos {
+                items: Vec::new(),
+                total_count: Some(0),
+                raw_count: 0,
+                has_next_page: false,
+                min_stars: None,
+            });
+        }
+        let page = page.max(1);
+        let limit = per_page.clamp(1, 50);
+        let resp = self
+            .apply_auth(crate::shared_http()?.get(format!("{}/user/starred", self.base)))
+            .query(&[
+                ("page", &page.to_string()),
+                ("limit", &limit.to_string()),
+            ])
+            .send()
+            .await?
+            .error_for_status()?;
+        let repos: Vec<Repo> = resp.json().await?;
+        let raw_count = repos.len();
+        let has_next_page = raw_count >= limit as usize;
+        let mut items = Vec::with_capacity(raw_count);
+        for repo in repos {
+            if let Ok(summary) = repo.summary(&self.host) {
+                items.push(summary);
+            }
+        }
+        Ok(PagedRepos {
+            items,
+            total_count: None,
+            raw_count,
+            has_next_page,
+            min_stars: None,
         })
     }
     pub fn for_owner(owner: &str) -> Result<Self> {
@@ -102,27 +192,34 @@ impl Forge {
     }
 
     async fn repository(&self, path: &str) -> Result<Repo> {
-        Ok(crate::shared_http()?.get(format!("{}/repos/{path}", self.base))
-            .send().await?.error_for_status()?.json().await?)
+        Ok(self
+            .apply_auth(crate::shared_http()?.get(format!("{}/repos/{path}", self.base)))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?)
     }
 
     async fn star(&self, path: &str, change: Option<bool>) -> Result<bool> {
-        let Some(token) = &self.token else {
+        if self.token.is_none() {
             ensure!(
                 change.is_none(),
-                "Добавьте токен для {} в [forge_tokens] в config.toml",
+                "Войдите в {} в настройках (вкладка «Аккаунты»)",
                 self.host
             );
             return Ok(false);
-        };
+        }
         let method = match change {
             None => Method::GET,
             Some(true) => Method::PUT,
             Some(false) => Method::DELETE,
         };
-        let resp = crate::shared_http()?
-            .request(method, format!("{}/user/starred/{path}", self.base))
-            .header("Authorization", format!("token {token}"))
+        let resp = self
+            .apply_auth(
+                crate::shared_http()?
+                    .request(method, format!("{}/user/starred/{path}", self.base)),
+            )
             .send()
             .await?;
         if resp.status() == StatusCode::NOT_FOUND && change.is_none() {
@@ -137,8 +234,10 @@ impl Forge {
     }
     pub async fn releases(&self, owner: &str, repo: &str) -> Result<Vec<ReleaseInfo>> {
         let path = self.path(owner, repo)?;
-        let mut releases: Vec<ReleaseInfo> = crate::shared_http()?
-            .get(format!("{}/repos/{path}/releases?limit=30", self.base))
+        let mut releases: Vec<ReleaseInfo> = self
+            .apply_auth(
+                crate::shared_http()?.get(format!("{}/repos/{path}/releases?limit=30", self.base)),
+            )
             .send()
             .await?
             .error_for_status()?
@@ -153,8 +252,10 @@ impl Forge {
     }
     async fn readme(&self, path: &str) -> Result<String> {
         for name in ["README.md", "README", "README.rst"] {
-            let resp = crate::shared_http()?
-                .get(format!("{}/repos/{path}/raw/{name}", self.base))
+            let resp = self
+                .apply_auth(
+                    crate::shared_http()?.get(format!("{}/repos/{path}/raw/{name}", self.base)),
+                )
                 .send()
                 .await?;
             if resp.status() == StatusCode::NOT_FOUND {
@@ -284,8 +385,8 @@ impl SourceProvider for Forge {
             } else {
                 "stars"
             };
-            let resp = client
-                .get(format!("{}/repos/search", self.base))
+            let resp = self
+                .apply_auth(client.get(format!("{}/repos/search", self.base)))
                 .query(&[
                     ("q", q),
                     ("limit", &LIMIT.to_string()),
@@ -406,6 +507,7 @@ mod tests {
         let item = json!({"name":"demo","owner":{"login":"alice"},"stars_count":42});
         Mock::given(method("GET"))
             .and(path("/api/v1/repos/search"))
+            .and(header("Authorization", "token test"))
             .and(query_param("page", "1"))
             .respond_with(
                 ResponseTemplate::new(200)
@@ -414,6 +516,15 @@ mod tests {
             )
             .mount(&server)
             .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/user"))
+            .and(header("Authorization", "token test"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"login":"alice","full_name":"Alice"})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let prof = forge.fetch_profile().await.unwrap();
+        assert!(prof.authenticated && prof.login == "alice");
         let (p, stars) = forge
             .search(
                 &CatalogFilter::default(),

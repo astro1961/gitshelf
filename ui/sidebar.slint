@@ -159,6 +159,7 @@ export component Sidebar inherits Rectangle {
     in property <bool> authenticated: false;
     in property <string> profile-login: "Гость";
     in property <string> profile-initials: "GH";
+    in property <string> accounts-summary: "○ Гость (войти)";
 
     in-out property <bool> platforms-open: true;
     in-out property <bool> categories-open: true;
@@ -427,7 +428,7 @@ export component Sidebar inherits Rectangle {
                     spacing: 1px;
 
                     Text {
-                        text: root.authenticated ? ("@" + root.profile-login) : "Войти в GitHub";
+                        text: root.authenticated ? ("@" + root.profile-login) : "Аккаунты сервисов";
                         font-family: Palette.font-family;
                         font-size: 11.5px;
                         font-weight: 800;
@@ -435,7 +436,7 @@ export component Sidebar inherits Rectangle {
                         overflow: elide;
                     }
                     Text {
-                        text: root.authenticated ? "● GH CONNECTED" : "○ 60 req/h (гость)";
+                        text: root.accounts-summary;
                         font-family: Palette.font-family;
                         font-size: 9.5px;
                         font-weight: 700;

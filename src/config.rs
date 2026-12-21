@@ -327,4 +327,34 @@ mod tests {
         cfg.save_to(&path).unwrap();
         assert_eq!(AppConfig::load_from(&path).unwrap().ui.touchpad_speed, 120);
     }
+
+    #[test]
+    fn migrates_legacy_config_and_persists_multi_service_tokens_and_sync() {
+        let mut cfg: AppConfig = toml::from_str("github_token = 'ghp_old'\n").unwrap();
+        assert_eq!(cfg.sync.updates_interval_mins, 30);
+        assert_eq!(cfg.sync.news_interval_mins, 60);
+        assert_eq!(cfg.effective_gitlab_host(), "gitlab.com");
+        assert_eq!(cfg.effective_forge_host(), "codeberg.org");
+
+        cfg.gitlab_host = "git.company.io".into();
+        cfg.gitlab_tokens
+            .insert("git.company.io".into(), "glpat-123".into());
+        cfg.forge_tokens
+            .insert("codeberg.org".into(), "cb-456".into());
+        cfg.sync.updates_interval_mins = 15;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        cfg.save_to(&path).unwrap();
+        let loaded = AppConfig::load_from(&path).unwrap();
+        assert_eq!(
+            loaded.effective_gitlab_token("git.company.io").as_deref(),
+            Some("glpat-123")
+        );
+        assert_eq!(
+            loaded.effective_forge_token("codeberg.org").as_deref(),
+            Some("cb-456")
+        );
+        assert_eq!(loaded.sync.updates_interval_mins, 15);
+    }
 }

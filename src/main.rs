@@ -13,7 +13,8 @@ use app::state::{
 };
 use app::{
     ToastLevel, ToastManager, apply_theme_to_window, copy_to_clipboard, open_external_url,
-    sync_settings_to_ui, total_cache_size_text,
+    sync_settings_to_ui, total_cache_size_text, update_accounts_summary_ui,
+    update_waybar_provider_badge,
 };
 use gitshelf::aur::{self, AUR, Aur};
 use gitshelf::catalog::{SEARCH_PER_PAGE, filter_catalog, merge_unique_apps};
@@ -166,34 +167,50 @@ fn main() -> Result<()> {
         win.as_weak(),
     );
 
-    // Background startup: verify GitHub profile (if token present)
+    // Background startup: verify GitHub, GitLab & Forgejo profiles in parallel
     {
         let gh_c = gh.clone();
+        let cfg_startup = state.lock().unwrap().config.clone();
         let weak = win.as_weak();
         rt.spawn(async move {
-            if let Ok(prof) = gh_c.fetch_profile().await {
-                let initials: String = prof
-                    .login
-                    .chars()
-                    .take(2)
-                    .collect::<String>()
-                    .to_uppercase();
-                let w = weak.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(win) = w.upgrade() {
-                        win.set_authenticated(prof.authenticated);
-                        if prof.authenticated {
-                            win.set_profile_login(prof.login.into());
-                            win.set_profile_initials(
-                                if initials.is_empty() { "GH".into() } else { initials.into() },
-                            );
-                        }
+            let gl_client = GitLab::from_config(&cfg_startup).ok();
+            let fg_client = Forge::from_config(&cfg_startup).ok();
+            let (gh_res, gl_res, fg_res) = tokio::join!(
+                gh_c.fetch_profile(),
+                async {
+                    match gl_client {
+                        Some(ref gl) if gl.has_token() => gl.fetch_profile().await.ok(),
+                        _ => None,
+                    }
+                },
+                async {
+                    match fg_client {
+                        Some(ref fg) if fg.has_token() => fg.fetch_profile().await.ok(),
+                        _ => None,
+                    }
+                }
+            );
+            let w = weak.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(win) = w.upgrade() {
+                    if let Ok(prof) = gh_res {
+                        win.set_gh_authenticated(prof.authenticated);
+                        win.set_gh_login(prof.login.into());
                         win.set_rate_limit_text(
                             format!("GH API {}/{}", prof.rate_remaining, prof.rate_limit).into(),
                         );
                     }
-                });
-            }
+                    if let Some(prof) = gl_res {
+                        win.set_gitlab_authenticated(prof.authenticated);
+                        win.set_gitlab_login(prof.login.into());
+                    }
+                    if let Some(prof) = fg_res {
+                        win.set_forge_authenticated(prof.authenticated);
+                        win.set_forge_login(prof.login.into());
+                    }
+                    update_accounts_summary_ui(&win);
+                }
+            });
         });
     }
 
@@ -516,10 +533,68 @@ fn main() -> Result<()> {
 
                     let mut notice = String::new();
                     let (res, supports_star_cursor) = if nav == "starred" {
-                        (
-                            gh_c.fetch_user_starred_page(page, SEARCH_PER_PAGE).await,
-                            false,
-                        )
+                        if page == 1 {
+                            let gl_opt = GitLab::from_config(&cfg_snap)
+                                .ok()
+                                .filter(GitLab::has_token);
+                            let fg_opt = Forge::from_config(&cfg_snap)
+                                .ok()
+                                .filter(Forge::has_token);
+                            let (gh_res, gl_res, fg_res) = tokio::join!(
+                                gh_c.fetch_user_starred_page(1, SEARCH_PER_PAGE),
+                                async {
+                                    match gl_opt {
+                                        Some(ref gl) => gl.fetch_user_starred_page(1, 50).await.ok(),
+                                        None => None,
+                                    }
+                                },
+                                async {
+                                    match fg_opt {
+                                        Some(ref fg) => fg.fetch_user_starred_page(1, 50).await.ok(),
+                                        None => None,
+                                    }
+                                }
+                            );
+                            let merged = match gh_res {
+                                Ok(mut paged) => {
+                                    if let Some(gl) = gl_res {
+                                        paged.raw_count += gl.raw_count;
+                                        paged.items.extend(gl.items);
+                                    }
+                                    if let Some(fg) = fg_res {
+                                        paged.raw_count += fg.raw_count;
+                                        paged.items.extend(fg.items);
+                                    }
+                                    Ok(paged)
+                                }
+                                Err(err) => {
+                                    let mut fallback = Vec::new();
+                                    if let Some(gl) = gl_res {
+                                        fallback.extend(gl.items);
+                                    }
+                                    if let Some(fg) = fg_res {
+                                        fallback.extend(fg.items);
+                                    }
+                                    if fallback.is_empty() {
+                                        Err(err)
+                                    } else {
+                                        Ok(gitshelf::github::PagedRepos {
+                                            raw_count: fallback.len(),
+                                            items: fallback,
+                                            total_count: None,
+                                            has_next_page: false,
+                                            min_stars: None,
+                                        })
+                                    }
+                                }
+                            };
+                            (merged, false)
+                        } else {
+                            (
+                                gh_c.fetch_user_starred_page(page, SEARCH_PER_PAGE).await,
+                                false,
+                            )
+                        }
                     } else {
                         let result = if nav == "aur" {
                             aur.search(&filter, &cursor, live_search).await
@@ -683,11 +758,11 @@ fn main() -> Result<()> {
                                         apply_catalog_snapshot_ui(&w, snap, Some((&ic_ui, &rt_ui)));
                                     }
                                     w.set_searching(false);
-                                    w.set_rate_limit_text(format!("GH API {rem}/{lim}").into());
+                                    update_waybar_provider_badge(&w, &nav, (rem, lim));
                                     w.set_status_text("READY".into());
                                     if show_starred_guest_hint && !w.get_authenticated() {
                                         w.set_toast_message(
-                                            "Войдите в GitHub в настройках, чтобы видеть ваши звёзды"
+                                            "Войдите в GitHub, GitLab или Codeberg в настройках, чтобы видеть ваши звёзды"
                                                 .into(),
                                         );
                                     }
@@ -759,6 +834,7 @@ fn main() -> Result<()> {
     // Navigation section switch
     {
         let db = db.clone();
+        let gh_c = gh.clone();
         let st = state.clone();
         let ic = icon_loader.clone();
         let rt_c = rt.clone();
@@ -768,6 +844,7 @@ fn main() -> Result<()> {
             let nav_str = nav.to_string();
             let should_fetch = if let Some(w) = w_weak.upgrade() {
                 w.set_active_nav(nav.clone());
+                update_waybar_provider_badge(&w, &nav_str, gh_c.rate_limit());
                 if nav_str == "settings" {
                     w.set_detail_open(false);
                     return;
@@ -1932,6 +2009,9 @@ fn main() -> Result<()> {
     }
     {
         let state = state.clone();
+        let db_c = db.clone();
+        let img_c = image_cache.clone();
+        let toast_c = toast.clone();
         let weak = win.as_weak();
         win.on_apply_forge_host(move |input| {
             let Some(w) = weak.upgrade() else { return };
@@ -1940,15 +2020,249 @@ fn main() -> Result<()> {
                 let mut cfg = s.config.clone();
                 cfg.forge_host = host.clone();
                 cfg.save()?;
-                s.config = cfg;
-                Ok(host)
+                s.config = cfg.clone();
+                Ok((host, cfg))
             });
             match result {
-                Ok(host) => {
-                    w.set_forge_host(host.into());
-                    w.invoke_select_nav("forge".into());
+                Ok((host, cfg)) => {
+                    sync_settings_to_ui(&w, &cfg, &db_c, Some(&img_c));
+                    w.set_forge_authenticated(false);
+                    w.set_forge_login("".into());
+                    update_accounts_summary_ui(&w);
+                    let label = if host.is_empty() { "codeberg.org".to_string() } else { host };
+                    toast_c.show(&w, format!("Сервер Forgejo/Gitea: {label}"), ToastLevel::Success);
                 }
-                Err(err) => w.set_toast_message(format!("Ошибка сервера: {err}").into()),
+                Err(err) => toast_c.show(&w, format!("Ошибка сервера: {err}"), ToastLevel::Error),
+            }
+        });
+    }
+    {
+        let state = state.clone();
+        let db_c = db.clone();
+        let img_c = image_cache.clone();
+        let toast_c = toast.clone();
+        let weak = win.as_weak();
+        win.on_apply_gitlab_host(move |input| {
+            let Some(w) = weak.upgrade() else { return };
+            let result = GitLab::normalize_host(&input).and_then(|host| {
+                let mut s = state.lock().unwrap();
+                let mut cfg = s.config.clone();
+                cfg.gitlab_host = host.clone();
+                cfg.save()?;
+                s.config = cfg.clone();
+                Ok((host, cfg))
+            });
+            match result {
+                Ok((host, cfg)) => {
+                    sync_settings_to_ui(&w, &cfg, &db_c, Some(&img_c));
+                    w.set_gitlab_authenticated(false);
+                    w.set_gitlab_login("".into());
+                    update_accounts_summary_ui(&w);
+                    let label = if host.is_empty() { "gitlab.com".to_string() } else { host };
+                    toast_c.show(&w, format!("Сервер GitLab: {label}"), ToastLevel::Success);
+                }
+                Err(err) => toast_c.show(&w, format!("Ошибка сервера GitLab: {err}"), ToastLevel::Error),
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let rt_c = rt.clone();
+        let toast_c = toast.clone();
+        let w_weak = win.as_weak();
+        win.on_import_glab_cli(move || {
+            let host = st.lock().unwrap().config.effective_gitlab_host();
+            let st_inner = st.clone();
+            let toast_inner = toast_c.clone();
+            let w_inner = w_weak.clone();
+            rt_c.spawn(async move {
+                let res = match GitLab::import_from_glab_cli(&host).await {
+                    Ok(tok) => match GitLab::with_token(&host, Some(tok.clone())) {
+                        Ok(lab) => match lab.fetch_profile().await {
+                            Ok(prof) => {
+                                let mut s = st_inner.lock().unwrap();
+                                s.config.gitlab_tokens.insert(host.clone(), tok.clone());
+                                let _ = s.config.save();
+                                Ok((prof, tok))
+                            }
+                            Err(e) => Err(e),
+                        },
+                        Err(e) => Err(e),
+                    },
+                    Err(e) => Err(e),
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = w_inner.upgrade() {
+                        match res {
+                            Ok((prof, tok)) => {
+                                w.set_set_gitlab_token(tok.into());
+                                w.set_gitlab_authenticated(true);
+                                w.set_gitlab_login(prof.login.clone().into());
+                                update_accounts_summary_ui(&w);
+                                toast_inner.show(
+                                    &w,
+                                    format!("GitLab ({host}): вход выполнен @{}", prof.login),
+                                    ToastLevel::Success,
+                                );
+                            }
+                            Err(e) => toast_inner.show(&w, format!("{e}"), ToastLevel::Error),
+                        }
+                    }
+                });
+            });
+        });
+    }
+    {
+        let st = state.clone();
+        let rt_c = rt.clone();
+        let toast_c = toast.clone();
+        let w_weak = win.as_weak();
+        win.on_verify_gitlab_token(move || {
+            let (host, token) = {
+                let s = st.lock().unwrap();
+                let tok = w_weak
+                    .upgrade()
+                    .map(|w| w.get_set_gitlab_token().to_string())
+                    .unwrap_or_default();
+                (s.config.effective_gitlab_host(), tok)
+            };
+            let st_inner = st.clone();
+            let toast_inner = toast_c.clone();
+            let w_inner = w_weak.clone();
+            rt_c.spawn(async move {
+                let res = match GitLab::with_token(&host, Some(token.clone())) {
+                    Ok(lab) => lab.fetch_profile().await,
+                    Err(e) => Err(e),
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = w_inner.upgrade() {
+                        match res {
+                            Ok(prof) if prof.authenticated => {
+                                let mut s = st_inner.lock().unwrap();
+                                s.config.gitlab_tokens.insert(host.clone(), token);
+                                let _ = s.config.save();
+                                w.set_gitlab_authenticated(true);
+                                w.set_gitlab_login(prof.login.clone().into());
+                                update_accounts_summary_ui(&w);
+                                toast_inner.show(
+                                    &w,
+                                    format!("GitLab ({host}) подтверждён: @{}", prof.login),
+                                    ToastLevel::Success,
+                                );
+                            }
+                            Ok(_) => toast_inner.show(&w, "Токен GitLab пустой", ToastLevel::Warn),
+                            Err(e) => toast_inner.show(&w, format!("{e}"), ToastLevel::Error),
+                        }
+                    }
+                });
+            });
+        });
+    }
+    {
+        let st = state.clone();
+        let toast_c = toast.clone();
+        let w_weak = win.as_weak();
+        win.on_logout_gitlab(move || {
+            let host = {
+                let mut s = st.lock().unwrap();
+                let h = s.config.effective_gitlab_host();
+                s.config.gitlab_tokens.remove(&h);
+                let _ = s.config.save();
+                h
+            };
+            if let Some(w) = w_weak.upgrade() {
+                w.set_gitlab_authenticated(false);
+                w.set_gitlab_login("".into());
+                w.set_set_gitlab_token("".into());
+                update_accounts_summary_ui(&w);
+                toast_c.show(&w, format!("Выход из GitLab ({host}) выполнен"), ToastLevel::Info);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let rt_c = rt.clone();
+        let toast_c = toast.clone();
+        let w_weak = win.as_weak();
+        win.on_verify_forge_token(move || {
+            let (host, token) = {
+                let s = st.lock().unwrap();
+                let tok = w_weak
+                    .upgrade()
+                    .map(|w| w.get_set_forge_token().to_string())
+                    .unwrap_or_default();
+                (s.config.effective_forge_host(), tok)
+            };
+            let st_inner = st.clone();
+            let toast_inner = toast_c.clone();
+            let w_inner = w_weak.clone();
+            rt_c.spawn(async move {
+                let res = match Forge::with_token(&host, Some(token.clone())) {
+                    Ok(fg) => fg.fetch_profile().await,
+                    Err(e) => Err(e),
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = w_inner.upgrade() {
+                        match res {
+                            Ok(prof) if prof.authenticated => {
+                                let mut s = st_inner.lock().unwrap();
+                                s.config.forge_tokens.insert(host.clone(), token);
+                                let _ = s.config.save();
+                                w.set_forge_authenticated(true);
+                                w.set_forge_login(prof.login.clone().into());
+                                update_accounts_summary_ui(&w);
+                                toast_inner.show(
+                                    &w,
+                                    format!("{host} подтверждён: @{}", prof.login),
+                                    ToastLevel::Success,
+                                );
+                            }
+                            Ok(_) => toast_inner.show(&w, "Токен пустой", ToastLevel::Warn),
+                            Err(e) => toast_inner.show(&w, format!("{e}"), ToastLevel::Error),
+                        }
+                    }
+                });
+            });
+        });
+    }
+    {
+        let st = state.clone();
+        let toast_c = toast.clone();
+        let w_weak = win.as_weak();
+        win.on_logout_forge(move || {
+            let host = {
+                let mut s = st.lock().unwrap();
+                let h = s.config.effective_forge_host();
+                s.config.forge_tokens.remove(&h);
+                let _ = s.config.save();
+                h
+            };
+            if let Some(w) = w_weak.upgrade() {
+                w.set_forge_authenticated(false);
+                w.set_forge_login("".into());
+                w.set_set_forge_token("".into());
+                update_accounts_summary_ui(&w);
+                toast_c.show(&w, format!("Выход из {host} выполнен"), ToastLevel::Info);
+            }
+        });
+    }
+    {
+        let st = state.clone();
+        let toast_c = toast.clone();
+        let w_weak = win.as_weak();
+        win.on_set_sync_intervals(move |upd_mins, news_mins| {
+            let upd = upd_mins.max(0) as u32;
+            let news = news_mins.max(0) as u32;
+            {
+                let mut s = st.lock().unwrap();
+                s.config.sync.updates_interval_mins = upd;
+                s.config.sync.news_interval_mins = news;
+                let _ = s.config.save();
+            }
+            if let Some(w) = w_weak.upgrade() {
+                w.set_set_sync_updates_mins(upd as i32);
+                w.set_set_sync_news_mins(news as i32);
+                toast_c.show(&w, "Интервалы синхронизации обновлены", ToastLevel::Success);
             }
         });
     }
@@ -1985,6 +2299,7 @@ fn main() -> Result<()> {
                 s.config.translation.target_lang = w.get_set_tr_target_lang().to_string();
                 s.config.translation.endpoint = w.get_set_tr_endpoint().to_string();
                 s.config.translation.model = w.get_set_tr_model().to_string();
+                s.config.translation.folder_id = w.get_set_tr_folder_id().to_string();
                 s.config.translation.auto_translate = w.get_set_tr_auto();
                 s.config.translation.protect_code_blocks = w.get_set_tr_protect_code();
                 s.config.github_client_id = w.get_set_gh_client_id().to_string();
@@ -2012,6 +2327,7 @@ fn main() -> Result<()> {
                 s.config.translation.target_lang = w.get_set_tr_target_lang().to_string();
                 s.config.translation.endpoint = w.get_set_tr_endpoint().to_string();
                 s.config.translation.model = w.get_set_tr_model().to_string();
+                s.config.translation.folder_id = w.get_set_tr_folder_id().to_string();
                 let _ = s.config.save();
                 w.set_set_tr_test_result("Тестирование…".into());
                 s.config.translation.clone()
@@ -2065,10 +2381,9 @@ fn main() -> Result<()> {
                     if let Some(w) = w_inner.upgrade() {
                         match res {
                             Ok(prof) => {
-                                let init: String = prof.login.chars().take(2).collect::<String>().to_uppercase();
-                                w.set_authenticated(true);
-                                w.set_profile_login(prof.login.clone().into());
-                                w.set_profile_initials(init.into());
+                                w.set_gh_authenticated(true);
+                                w.set_gh_login(prof.login.clone().into());
+                                update_accounts_summary_ui(&w);
                                 w.set_rate_limit_text(
                                     format!("GH API {}/{}", prof.rate_remaining, prof.rate_limit).into(),
                                 );
@@ -2107,10 +2422,9 @@ fn main() -> Result<()> {
                                 s.config.github_token = token;
                                 s.feed.load_error = None;
                                 let _ = s.config.save();
-                                let init: String = prof.login.chars().take(2).collect::<String>().to_uppercase();
-                                w.set_authenticated(true);
-                                w.set_profile_login(prof.login.clone().into());
-                                w.set_profile_initials(init.into());
+                                w.set_gh_authenticated(true);
+                                w.set_gh_login(prof.login.clone().into());
+                                update_accounts_summary_ui(&w);
                                 w.set_rate_limit_text(
                                     format!("GH API {}/{}", prof.rate_remaining, prof.rate_limit).into(),
                                 );
@@ -2180,10 +2494,9 @@ fn main() -> Result<()> {
                                         let w2 = w_inner.clone();
                                         let _ = slint::invoke_from_event_loop(move || {
                                             if let Some(w) = w2.upgrade() {
-                                                let init: String = prof.login.chars().take(2).collect::<String>().to_uppercase();
-                                                w.set_authenticated(true);
-                                                w.set_profile_login(prof.login.clone().into());
-                                                w.set_profile_initials(init.into());
+                                                w.set_gh_authenticated(true);
+                                                w.set_gh_login(prof.login.clone().into());
+                                                update_accounts_summary_ui(&w);
                                                 w.set_set_device_code("".into());
                                                 w.set_toast_message(format!("Device Flow успешен: @{}", prof.login).into());
                                             }
@@ -2242,10 +2555,10 @@ fn main() -> Result<()> {
                 let _ = s.config.save();
             }
             if let Some(w) = w_weak.upgrade() {
-                w.set_authenticated(false);
-                w.set_profile_login("Гость".into());
-                w.set_profile_initials("GH".into());
+                w.set_gh_authenticated(false);
+                w.set_gh_login("".into());
                 w.set_set_gh_token("".into());
+                update_accounts_summary_ui(&w);
                 w.set_rate_limit_text("GH API 60/60".into());
                 w.set_toast_message("Выход из GitHub выполнен".into());
             }
