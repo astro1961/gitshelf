@@ -1,5 +1,5 @@
 import { ListView } from "std-widgets.slint";
-import { Palette, UiAppItem, UiAppGridRow } from "theme.slint";
+import { ClipboardBridge, Palette, UiAppItem, UiAppGridRow } from "theme.slint";
 import { PxIcon, PxIconButton, PxChip, PxSpriteTile } from "components.slint";
 
 component AppGridCard inherits Rectangle {
@@ -451,7 +451,9 @@ export component TopBar inherits Rectangle {
         }
 
         // Search input box
-        Rectangle {
+        search-box := Rectangle {
+            private property <string> paste-before: "";
+            private property <string> paste-clip: "";
             horizontal-stretch: 1;
             max-width: 440px;
             height: 32px;
@@ -459,6 +461,11 @@ export component TopBar inherits Rectangle {
             background: Palette.darker-bg;
             border-width: 2px;
             border-color: search-inp.has-focus ? Palette.accent : Palette.muted;
+
+            TouchArea {
+                mouse-cursor: MouseCursor.text;
+                clicked => { search-inp.focus(); }
+            }
 
             HorizontalLayout {
                 padding-left: 9px;
@@ -472,32 +479,70 @@ export component TopBar inherits Rectangle {
                     y: (parent.height - self.height) / 2;
                 }
 
-                Rectangle {
+                FocusScope {
                     horizontal-stretch: 1;
-                    clip: true;
 
-                    if root.search-query == "" : Text {
-                        text: root.aur ? "Поиск пакетов AUR (Enter)…" : root.page-title == "FLATHUB" ? "Поиск приложений Flathub…" : "Поиск репозитория или owner/repo (Enter)…";
-                        font-family: Palette.font-family;
-                        font-size: 11.5px;
-                        color: Palette.dark-fg;
-                        vertical-alignment: center;
-                        width: parent.width;
-                        height: parent.height;
+                    capture-key-pressed(event) => {
+                        if ((event.modifiers.control
+                                && (event.text == "v" || event.text == "V" || event.text == "м" || event.text == "М"))
+                            || (event.modifiers.shift && event.text == Key.Insert))
+                        {
+                            search-box.paste-before = root.search-query;
+                            search-inp.paste();
+                            if (root.search-query == search-box.paste-before) {
+                                search-box.paste-clip = ClipboardBridge.read-text();
+                                if (search-box.paste-clip != "") {
+                                    root.search-query = root.search-query + search-box.paste-clip;
+                                    root.search-edited(root.search-query);
+                                }
+                            }
+                            return accept;
+                        }
+                        if (event.modifiers.control && !event.modifiers.shift) {
+                            if (event.text == "ф" || event.text == "Ф") {
+                                search-inp.select-all();
+                                return accept;
+                            }
+                            if (event.text == "с" || event.text == "С") {
+                                search-inp.copy();
+                                return accept;
+                            }
+                            if (event.text == "ч" || event.text == "Ч") {
+                                search-inp.cut();
+                                return accept;
+                            }
+                        }
+                        return reject;
                     }
 
-                    search-inp := TextInput {
-                        text <=> root.search-query;
-                        font-family: Palette.font-family;
-                        font-size: 11.5px;
-                        color: Palette.bright-fg;
-                        selection-background-color: Palette.accent;
-                        selection-foreground-color: Palette.accent-fg;
-                        vertical-alignment: center;
+                    Rectangle {
                         width: parent.width;
                         height: parent.height;
-                        edited => { root.search-edited(self.text); }
-                        accepted => { root.search-submitted(self.text); }
+                        clip: true;
+
+                        if root.search-query == "" : Text {
+                            text: root.aur ? "Поиск пакетов AUR (Enter)…" : root.page-title == "FLATHUB" ? "Поиск приложений Flathub…" : "Поиск репозитория или owner/repo (Enter)…";
+                            font-family: Palette.font-family;
+                            font-size: 11.5px;
+                            color: Palette.dark-fg;
+                            vertical-alignment: center;
+                            width: parent.width;
+                            height: parent.height;
+                        }
+
+                        search-inp := TextInput {
+                            text <=> root.search-query;
+                            font-family: Palette.font-family;
+                            font-size: 11.5px;
+                            color: Palette.bright-fg;
+                            selection-background-color: Palette.accent;
+                            selection-foreground-color: Palette.accent-fg;
+                            vertical-alignment: center;
+                            width: parent.width;
+                            height: parent.height;
+                            edited => { root.search-edited(self.text); }
+                            accepted => { root.search-submitted(self.text); }
+                        }
                     }
                 }
 

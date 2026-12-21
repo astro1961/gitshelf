@@ -242,6 +242,7 @@ export component SettingsView inherits Rectangle {
                                             text <=> root.gh-token;
                                             password: true;
                                             placeholder: "ghp_… или github_pat_…";
+                                            accepted(_) => { root.verify-gh-token(); }
                                         }
                                         PxButton {
                                             label: "ПРОВЕРИТЬ";
@@ -326,7 +327,7 @@ export component SettingsView inherits Rectangle {
                             }
 
                             Text {
-                                text: "Токен (scope `read_api` или `api`) открывает приватные проекты, Generic Packages, звёзды и снимает лимиты поиска.";
+                                text: "Для API нужен Personal Access Token (Preferences → Access Tokens, scope `read_api` или `api`) либо `glab auth login` — SSH-ключи работают только для git.";
                                 font-family: Palette.font-family;
                                 font-size: 11px;
                                 color: Palette.dark-fg;
@@ -364,6 +365,7 @@ export component SettingsView inherits Rectangle {
                                             text <=> root.gitlab-token;
                                             password: true;
                                             placeholder: "glpat-…";
+                                            accepted(_) => { root.verify-gitlab-token(); }
                                         }
                                         PxButton {
                                             label: "ПРОВЕРИТЬ";
@@ -426,7 +428,7 @@ export component SettingsView inherits Rectangle {
                             }
 
                             Text {
-                                text: "Токен привязывается к выбранному серверу, используется во всех запросах (снимает HTTP 429) и включает звёзды.";
+                                text: "Для API нужен Access Token (Settings → Applications → Generate Token) — SSH-ключи работают только для git. Токен снимает HTTP 429 и включает звёзды.";
                                 font-family: Palette.font-family;
                                 font-size: 11px;
                                 color: Palette.dark-fg;
@@ -464,6 +466,7 @@ export component SettingsView inherits Rectangle {
                                             text <=> root.forge-token;
                                             password: true;
                                             placeholder: "Токен из Settings → Applications";
+                                            accepted(_) => { root.verify-forge-token(); }
                                         }
                                         PxButton {
                                             label: "ПРОВЕРИТЬ";

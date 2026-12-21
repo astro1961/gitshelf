@@ -13,7 +13,7 @@ use app::state::{
 };
 use app::{
     ToastLevel, ToastManager, apply_theme_to_window, copy_to_clipboard, open_external_url,
-    sync_settings_to_ui, total_cache_size_text, update_accounts_summary_ui,
+    read_from_clipboard, sync_settings_to_ui, total_cache_size_text, update_accounts_summary_ui,
     update_waybar_provider_badge,
 };
 use gitshelf::aur::{self, AUR, Aur};
@@ -154,6 +154,13 @@ fn main() -> Result<()> {
         win.set_view_mode(view_mode.into());
         sync_settings_to_ui(&win, &cfg_snap, &db, Some(&image_cache));
         apply_catalog_snapshot_ui(&win, cat_snap, Some((&icon_loader, &rt)));
+    }
+
+    // Native Linux clipboard bridge (wl-paste / wl-copy / xclip fallback for Wayland & RU layout)
+    {
+        let cb = win.global::<ClipboardBridge>();
+        cb.on_read_text(|| read_from_clipboard().into());
+        cb.on_write_text(|text| copy_to_clipboard(text.as_str()));
     }
 
     // Periodic background sync (installed app updates + news)
@@ -2122,7 +2129,7 @@ fn main() -> Result<()> {
                 let s = st.lock().unwrap();
                 let tok = w_weak
                     .upgrade()
-                    .map(|w| w.get_set_gitlab_token().to_string())
+                    .map(|w| w.get_set_gitlab_token().to_string().trim().to_string())
                     .unwrap_or_default();
                 (s.config.effective_gitlab_host(), tok)
             };
@@ -2189,7 +2196,7 @@ fn main() -> Result<()> {
                 let s = st.lock().unwrap();
                 let tok = w_weak
                     .upgrade()
-                    .map(|w| w.get_set_forge_token().to_string())
+                    .map(|w| w.get_set_forge_token().to_string().trim().to_string())
                     .unwrap_or_default();
                 (s.config.effective_forge_host(), tok)
             };

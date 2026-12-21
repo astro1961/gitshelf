@@ -1,4 +1,4 @@
-import { Palette } from "theme.slint";
+import { ClipboardBridge, Palette } from "theme.slint";
 
 export component PxIcon inherits Image {
     in property <color> tint: Palette.fg;
@@ -178,7 +178,11 @@ export component PxInput inherits Rectangle {
     in-out property <string> text;
     in property <string> placeholder: "";
     in property <bool> password: false;
+    in property <bool> show-paste: false;
     in property <length> px-height: 34px;
+    private property <bool> reveal-password: false;
+    private property <string> paste-before: "";
+    private property <string> paste-clip: "";
     callback accepted(string);
     callback edited(string);
 
@@ -187,38 +191,143 @@ export component PxInput inherits Rectangle {
     border-width: 2px;
     border-color: inp.has-focus ? Palette.accent : Palette.muted;
 
+    TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => { inp.focus(); }
+    }
+
     HorizontalLayout {
         padding-left: 10px;
-        padding-right: 10px;
+        padding-right: (root.password || root.show-paste) ? 6px : 10px;
+        spacing: 6px;
         alignment: stretch;
 
-        Rectangle {
+        FocusScope {
             horizontal-stretch: 1;
-            clip: true;
 
-            if root.text == "" : Text {
-                text: root.placeholder;
-                font-family: Palette.font-family;
-                font-size: 11.5px;
-                color: Palette.dark-fg;
-                vertical-alignment: center;
-                height: parent.height;
-                width: parent.width;
+            capture-key-pressed(event) => {
+                if ((event.modifiers.control
+                        && (event.text == "v" || event.text == "V" || event.text == "м" || event.text == "М"))
+                    || (event.modifiers.shift && event.text == Key.Insert))
+                {
+                    root.paste-before = root.text;
+                    inp.paste();
+                    if (root.text == root.paste-before) {
+                        root.paste-clip = ClipboardBridge.read-text();
+                        if (root.paste-clip != "") {
+                            if (root.password) {
+                                root.text = root.paste-clip;
+                            } else {
+                                root.text = root.text + root.paste-clip;
+                            }
+                            root.edited(root.text);
+                        }
+                    }
+                    return accept;
+                }
+                if (event.modifiers.control && !event.modifiers.shift) {
+                    if (event.text == "ф" || event.text == "Ф") {
+                        inp.select-all();
+                        return accept;
+                    }
+                    if ((event.text == "с" || event.text == "С") && (!root.password || root.reveal-password)) {
+                        inp.copy();
+                        return accept;
+                    }
+                    if ((event.text == "ч" || event.text == "Ч") && (!root.password || root.reveal-password)) {
+                        inp.cut();
+                        return accept;
+                    }
+                }
+                return reject;
             }
 
-            inp := TextInput {
-                text <=> root.text;
-                font-family: Palette.font-family;
-                font-size: 11.5px;
-                color: Palette.bright-fg;
-                selection-background-color: Palette.accent;
-                selection-foreground-color: Palette.accent-fg;
-                input-type: root.password ? InputType.password : InputType.text;
-                vertical-alignment: center;
+            Rectangle {
                 width: parent.width;
                 height: parent.height;
-                accepted => { root.accepted(self.text); }
-                edited => { root.edited(self.text); }
+                clip: true;
+
+                if root.text == "" : Text {
+                    text: root.placeholder;
+                    font-family: root.password ? Palette.font-mono : Palette.font-family;
+                    font-size: 11.5px;
+                    color: Palette.dark-fg;
+                    vertical-alignment: center;
+                    height: parent.height;
+                    width: parent.width;
+                    overflow: elide;
+                }
+
+                inp := TextInput {
+                    text <=> root.text;
+                    font-family: root.password ? Palette.font-mono : Palette.font-family;
+                    font-size: 11.5px;
+                    color: Palette.bright-fg;
+                    selection-background-color: Palette.accent;
+                    selection-foreground-color: Palette.accent-fg;
+                    input-type: (root.password && !root.reveal-password) ? InputType.password : InputType.text;
+                    vertical-alignment: center;
+                    width: parent.width;
+                    height: parent.height;
+                    accepted => { root.accepted(self.text); }
+                    edited => { root.edited(self.text); }
+                }
+            }
+        }
+
+        if root.password : Rectangle {
+            width: 22px;
+            height: 22px;
+            y: (parent.height - self.height) / 2;
+            background: eye-ta.has-hover ? Palette.lighter-bg : transparent;
+            border-width: 1px;
+            border-color: eye-ta.has-hover ? Palette.muted : transparent;
+
+            PxIcon {
+                source: root.reveal-password
+                    ? @image-url("../assets/icons/eye_off.svg")
+                    : @image-url("../assets/icons/eye.svg");
+                icon-size: 14px;
+                tint: eye-ta.has-hover ? Palette.bright-fg : Palette.dark-fg;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+            }
+
+            eye-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.reveal-password = !root.reveal-password;
+                    inp.focus();
+                }
+            }
+        }
+
+        if root.password || root.show-paste : Rectangle {
+            width: 22px;
+            height: 22px;
+            y: (parent.height - self.height) / 2;
+            background: paste-ta.has-hover ? Palette.lighter-bg : transparent;
+            border-width: 1px;
+            border-color: paste-ta.has-hover ? Palette.accent : transparent;
+
+            PxIcon {
+                source: @image-url("../assets/icons/paste.svg");
+                icon-size: 14px;
+                tint: paste-ta.has-hover ? Palette.accent : Palette.dark-fg;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+            }
+
+            paste-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.paste-clip = ClipboardBridge.read-text();
+                    if (root.paste-clip != "") {
+                        root.text = root.paste-clip;
+                        root.edited(root.text);
+                    }
+                    inp.focus();
+                }
             }
         }
     }

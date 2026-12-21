@@ -37,6 +37,11 @@ export struct UiReadmeBlock {
     img_height: int,
 }
 
+export global ClipboardBridge {
+    callback read-text() -> string;
+    callback write-text(string);
+}
+
 export global Palette {
     in-out property <string> theme-name: "CATPPUCCIN-MOCHA";
     in-out property <bool> is-light: false;

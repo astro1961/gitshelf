@@ -236,3 +236,42 @@ pub fn copy_to_clipboard(text: &str) {
         }
     }
 }
+
+pub fn sanitize_single_line_paste(raw: &str) -> String {
+    raw.trim_matches(|c| matches!(c, '\r' | '\n'))
+        .replace(['\r', '\n'], "")
+}
+
+pub fn read_from_clipboard() -> String {
+    for (cmd, args) in [
+        ("wl-paste", &["--no-newline"][..]),
+        ("wl-paste", &[][..]),
+        ("xclip", &["-o", "-selection", "clipboard"][..]),
+        ("xsel", &["--clipboard", "--output"][..]),
+    ] {
+        if let Ok(out) = std::process::Command::new(cmd).args(args).output()
+            && out.status.success()
+        {
+            let text = sanitize_single_line_paste(&String::from_utf8_lossy(&out.stdout));
+            if !text.is_empty() {
+                return text;
+            }
+        }
+    }
+    String::new()
+}
+
+#[cfg(test)]
+mod clipboard_tests {
+    use super::sanitize_single_line_paste;
+
+    #[test]
+    fn sanitizes_newlines_from_clipboard_paste() {
+        assert_eq!(sanitize_single_line_paste("glpat-abc123\n"), "glpat-abc123");
+        assert_eq!(
+            sanitize_single_line_paste("\r\ntoken-part1\ntoken-part2\r\n"),
+            "token-part1token-part2"
+        );
+        assert_eq!(sanitize_single_line_paste("rust cli tool\n"), "rust cli tool");
+    }
+}
