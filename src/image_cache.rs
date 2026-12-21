@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
-use tokio::sync::Notify;
+use tokio::sync::watch;
 
 const MAX_IMAGE_BYTES: usize = 12 * 1024 * 1024;
 const MAX_DISK_CACHE_BYTES: u64 = 150 * 1024 * 1024;
@@ -38,7 +38,7 @@ pub struct ImageCache {
     dir: PathBuf,
     writes_since_prune: Arc<AtomicUsize>,
     tmp_seq: Arc<AtomicU64>,
-    in_flight: Arc<Mutex<HashMap<String, Arc<Notify>>>>,
+    in_flight: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
     failed: Arc<Mutex<HashMap<String, Instant>>>,
 }
 
@@ -156,19 +156,21 @@ impl ImageCache {
                 }
             }
 
-            // Coalesce concurrent requests for the same URL
-            let wait_notify = {
+            // Coalesce concurrent requests for the same URL using a `watch` channel so
+            // waiters subscribed under the lock can never miss a completion signal.
+            let wait_rx = {
                 let mut inflight = self.in_flight.lock().unwrap();
                 if let Some(existing) = inflight.get(url) {
-                    Some(existing.clone())
+                    Some(existing.subscribe())
                 } else {
-                    inflight.insert(url.to_string(), Arc::new(Notify::new()));
+                    let (tx, _rx) = watch::channel(false);
+                    inflight.insert(url.to_string(), tx);
                     None
                 }
             };
 
-            if let Some(notify) = wait_notify {
-                notify.notified().await;
+            if let Some(mut rx) = wait_rx {
+                let _ = rx.wait_for(|done| *done).await;
                 if self.is_negatively_cached(url) {
                     return Err(anyhow!("Image download failed"));
                 }
@@ -178,12 +180,12 @@ impl ImageCache {
             // We own the in-flight slot; ensure waiters are always woken on drop/exit
             struct InFlightGuard {
                 url: String,
-                map: Arc<Mutex<HashMap<String, Arc<Notify>>>>,
+                map: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
             }
             impl Drop for InFlightGuard {
                 fn drop(&mut self) {
-                    if let Some(n) = self.map.lock().unwrap().remove(&self.url) {
-                        n.notify_waiters();
+                    if let Some(tx) = self.map.lock().unwrap().remove(&self.url) {
+                        let _ = tx.send(true);
                     }
                 }
             }
@@ -392,5 +394,27 @@ mod tests {
 
         cache.clear_disk_cache().unwrap();
         assert_eq!(cache.disk_size_bytes(), 0);
+    }
+
+    #[tokio::test]
+    async fn in_flight_waiter_never_hangs_if_owner_finishes_before_await() {
+        let dir = TempDir::new().unwrap();
+        let cache = ImageCache::with_dir(dir.path().to_path_buf()).unwrap();
+        let url = "https://example.test/race.png";
+
+        // Simulate owner inserting in-flight slot, waiter subscribing under lock,
+        // and owner completing & dropping the sender BEFORE waiter awaits.
+        let (tx, _rx) = watch::channel(false);
+        cache.in_flight.lock().unwrap().insert(url.to_string(), tx);
+        let mut waiter_rx = cache.in_flight.lock().unwrap().get(url).unwrap().subscribe();
+        if let Some(owner_tx) = cache.in_flight.lock().unwrap().remove(url) {
+            let _ = owner_tx.send(true);
+        }
+
+        let res = tokio::time::timeout(Duration::from_millis(100), async move {
+            let _ = waiter_rx.wait_for(|done| *done).await;
+        })
+        .await;
+        assert!(res.is_ok(), "waiter hung after owner completed before await");
     }
 }
