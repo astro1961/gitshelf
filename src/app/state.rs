@@ -34,6 +34,7 @@ pub struct FeedState {
     pub generation: u64,
     pub cursor: SearchWindowCursor,
     pub live_search: bool,
+    pub force_refresh: bool,
     pub loading_more: bool,
     pub load_error: Option<String>,
     pub notice: String,
@@ -190,6 +191,7 @@ impl AppState {
     pub fn reset_feed(&mut self, live_search: bool) {
         self.feed.generation = self.feed.generation.wrapping_add(1);
         self.feed.live_search = live_search;
+        self.feed.force_refresh = false;
         self.feed.loading_more = false;
         self.feed.load_error = None;
         self.feed.notice.clear();

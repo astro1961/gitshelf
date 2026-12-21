@@ -418,8 +418,9 @@ impl StoreDb {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
         let notify = match batch {
-            NewsBatch::Seed => true,
-            NewsBatch::ViewedPage => false,
+            // Static seed catalog establishes an initial seen baseline without
+            // creating fake unread notifications on first launch.
+            NewsBatch::Seed | NewsBatch::ViewedPage => false,
             NewsBatch::Refresh => {
                 // The empty key cannot be a repository. The first successful
                 // request establishes a baseline even if it returned no apps.

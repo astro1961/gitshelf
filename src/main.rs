@@ -12,8 +12,8 @@ use app::state::{
     to_ui_app_item, update_selected_asset_cta,
 };
 use app::{
-    apply_theme_to_window, copy_to_clipboard, open_external_url, sync_settings_to_ui,
-    total_cache_size_text,
+    ToastLevel, ToastManager, apply_theme_to_window, copy_to_clipboard, open_external_url,
+    sync_settings_to_ui, total_cache_size_text,
 };
 use gitshelf::aur::{self, AUR, Aur};
 use gitshelf::catalog::{SEARCH_PER_PAGE, filter_catalog, merge_unique_apps};
@@ -85,6 +85,7 @@ fn main() -> Result<()> {
     let image_cache = ImageCache::new()?;
     let icon_loader = IconLoader::new(image_cache.clone());
     let readme_images = ReadmeImageLoader::new(image_cache.clone(), rt.handle().clone());
+    let toast = ToastManager::new();
 
     // Prune expired SQLite cache entries in the background on startup
     {
@@ -154,54 +155,20 @@ fn main() -> Result<()> {
         apply_catalog_snapshot_ui(&win, cat_snap, Some((&icon_loader, &rt)));
     }
 
-    // One independent refresh at startup and on each manual check. Read the
-    // count on the UI thread so an earlier request cannot undo a later visit.
-    let refresh_news = {
-        let gh = gh.clone();
-        let db = db.clone();
-        let state = state.clone();
-        let icons = icon_loader.clone();
-        let weak = win.as_weak();
-        let runtime = rt.clone();
-        move || {
-            let (gh, db, state) = (gh.clone(), db.clone(), state.clone());
-            let (icons, weak, rt) = (icons.clone(), weak.clone(), runtime.clone());
-            runtime.spawn(async move {
-                if let Err(err) = gh.refresh_news().await {
-                    tracing::warn!("Не удалось проверить новинки: {err}");
-                    return;
-                }
-                let _ = slint::invoke_from_event_loop(move || {
-                    let Some(w) = weak.upgrade() else { return };
-                    let viewing = w.get_active_nav() == "new";
-                    let mut s = state.lock().unwrap();
-                    let before = s.feed.remote_apps.len();
-                    if let Err(err) = s.sync_news(&db, viewing) {
-                        tracing::warn!("Не удалось прочитать новинки: {err}");
-                        return;
-                    }
-                    let count = s.unread_new;
-                    let snapshot = (viewing && s.feed.remote_apps.len() != before)
-                        .then(|| snapshot_catalog_ui(&s, Some(&icons)));
-                    drop(s);
-                    if let Some(snapshot) = snapshot {
-                        apply_catalog_snapshot_ui(&w, snapshot, Some((&icons, &rt)));
-                    } else {
-                        w.set_new_count(count);
-                    }
-                });
-            });
-        }
-    };
-    refresh_news();
+    // Periodic background sync (installed app updates + news)
+    app::sync::spawn_background_sync(
+        gh.clone(),
+        db.clone(),
+        state.clone(),
+        icon_loader.clone(),
+        rt.clone(),
+        toast.clone(),
+        win.as_weak(),
+    );
 
-    // Background startup: verify GitHub profile (if token present) & check updates
+    // Background startup: verify GitHub profile (if token present)
     {
         let gh_c = gh.clone();
-        let db_c = db.clone();
-        let st_c = state.clone();
-        let ic_c = icon_loader.clone();
-        let rt_c = rt.clone();
         let weak = win.as_weak();
         rt.spawn(async move {
             if let Ok(prof) = gh_c.fetch_profile().await {
@@ -224,27 +191,6 @@ fn main() -> Result<()> {
                         win.set_rate_limit_text(
                             format!("GH API {}/{}", prof.rate_remaining, prof.rate_limit).into(),
                         );
-                    }
-                });
-            }
-            if let Ok(upd) = gh_c.check_updates_for_installed().await {
-                if let Ok(list) = db_c.list_installed() {
-                    let mut st = st_c.lock().unwrap();
-                    st.installed_map = list
-                        .into_iter()
-                        .map(|a| (a.full_name.to_lowercase(), a))
-                        .collect();
-                }
-                let st_ref = st_c.clone();
-                let ic_ref = ic_c.clone();
-                let rt_ref = rt_c.clone();
-                let w = weak.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(win) = w.upgrade() {
-                        refresh_catalog_badges_from_state(&win, &st_ref, &ic_ref, &rt_ref);
-                        if upd > 0 {
-                            win.set_toast_message(format!("Доступно обновлений: {upd}").into());
-                        }
                     }
                 });
             }
@@ -552,7 +498,7 @@ fn main() -> Result<()> {
             rt.spawn(async move {
                 const MAX_EMPTY_HOPS: u8 = 3;
                 for hop in 0..MAX_EMPTY_HOPS {
-                    let (nav, filter, page, cursor, live_search, cfg_snap) = {
+                    let (nav, filter, page, cursor, live_search, force_refresh, cfg_snap) = {
                         let s = st_c.lock().unwrap();
                         if s.feed.generation != feed_gen {
                             return;
@@ -563,6 +509,7 @@ fn main() -> Result<()> {
                             s.feed.cursor.next_page,
                             s.feed.cursor.clone(),
                             s.feed.live_search,
+                            s.feed.force_refresh,
                             s.config.clone(),
                         )
                     };
@@ -590,6 +537,20 @@ fn main() -> Result<()> {
                                     (page, false)
                                 }),
                                 Err(err) => Err(err),
+                            }
+                        } else if force_refresh && page == 1 {
+                            match cursor.search_plan(&filter, live_search) {
+                                Some(plan) => gh_c
+                                    .search_repositories_page_fresh(
+                                        &plan.query,
+                                        plan.sort,
+                                        cursor.next_page,
+                                        SEARCH_PER_PAGE,
+                                        plan.filter_non_apps,
+                                    )
+                                    .await
+                                    .map(|p| (p, plan.supports_star_cursor)),
+                                None => Err(anyhow::anyhow!("Нет следующей страницы")),
                             }
                         } else {
                             gh_c.search(&filter, &cursor, live_search).await
@@ -1834,16 +1795,16 @@ fn main() -> Result<()> {
     }
     win.on_open_url(move |u| open_external_url(&u));
 
-    // Check updates button
+    // Check updates button (manual refresh of updates + news)
     {
         let gh_c = gh.clone();
         let db_c = db.clone();
         let st_c = state.clone();
         let ic_c = icon_loader.clone();
         let rt_c = rt.clone();
+        let toast_c = toast.clone();
         let w_weak = win.as_weak();
         win.on_check_updates(move || {
-            refresh_news();
             if let Some(w) = w_weak.upgrade() {
                 w.set_status_text("CHECKING UPDATES…".into());
             }
@@ -1852,30 +1813,92 @@ fn main() -> Result<()> {
             let st_inner = st_c.clone();
             let ic_inner = ic_c.clone();
             let rt_inner = rt_c.clone();
+            let toast_inner = toast_c.clone();
             let w_inner = w_weak.clone();
             rt_c.spawn(async move {
-                let res = gh_inner.check_updates_for_installed().await;
-                if let Ok(list) = db_inner.list_installed() {
-                    st_inner.lock().unwrap().installed_map = list
-                        .into_iter()
-                        .map(|a| (a.full_name.to_lowercase(), a))
-                        .collect();
-                }
-                let st2 = st_inner.clone();
-                let ic2 = ic_inner.clone();
-                let rt2 = rt_inner.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(w) = w_inner.upgrade() {
-                        w.set_status_text("READY".into());
-                        refresh_catalog_badges_from_state(&w, &st2, &ic2, &rt2);
-                        match res {
-                            Ok(0) => w.set_toast_message("Все установленные приложения актуальны".into()),
-                            Ok(n) => w.set_toast_message(format!("Найдено обновлений: {n}").into()),
-                            Err(e) => w.set_toast_message(format!("Ошибка проверки: {e}").into()),
-                        }
-                    }
-                });
+                app::sync::run_news_refresh(
+                    &gh_inner,
+                    &db_inner,
+                    &st_inner,
+                    &ic_inner,
+                    &rt_inner,
+                    &w_inner,
+                )
+                .await;
+                app::sync::run_updates_check(
+                    &gh_inner,
+                    &db_inner,
+                    &st_inner,
+                    &ic_inner,
+                    &rt_inner,
+                    &toast_inner,
+                    &w_inner,
+                    true,
+                )
+                .await;
             });
+        });
+    }
+
+    // Waybar updates badge click: open Installed tab if updates exist, else run check
+    {
+        let w_weak = win.as_weak();
+        win.on_waybar_updates_clicked(move || {
+            if let Some(w) = w_weak.upgrade() {
+                if w.get_updates_count() > 0 {
+                    w.invoke_select_nav("installed".into());
+                } else {
+                    w.invoke_check_updates();
+                }
+            }
+        });
+    }
+
+    // Force-refresh current feed (bypassing search cache TTL)
+    {
+        let st = state.clone();
+        let ic = icon_loader.clone();
+        let rt_c = rt.clone();
+        let load_more = load_next_page.clone();
+        let toast_c = toast.clone();
+        let w_weak = win.as_weak();
+        win.on_refresh_feed(move || {
+            let Some(w) = w_weak.upgrade() else { return };
+            let nav = st.lock().unwrap().filter.nav_section.clone();
+            if nav == "installed" {
+                w.invoke_check_updates();
+                return;
+            }
+            let snap = {
+                let mut s = st.lock().unwrap();
+                let keep_live = s.feed.live_search && !s.filter.query.trim().is_empty();
+                if nav == "starred" {
+                    s.reset_starred_feed();
+                } else {
+                    s.reset_feed(keep_live);
+                }
+                s.feed.force_refresh = true;
+                snapshot_catalog_ui(&s, Some(&ic))
+            };
+            apply_catalog_snapshot_ui(&w, snap, Some((&ic, &rt_c)));
+            toast_c.show(&w, "Обновление ленты…", ToastLevel::Info);
+            load_more();
+        });
+    }
+
+    // Force-refresh open detail card
+    {
+        let loader = load_app_detail.clone();
+        let toast_c = toast.clone();
+        let w_weak = win.as_weak();
+        win.on_refresh_detail(move || {
+            if let Some(w) = w_weak.upgrade() {
+                let full = w.get_selected_full_name().to_string();
+                if !full.is_empty() {
+                    toast_c.show(&w, "Обновление карточки…", ToastLevel::Info);
+                    loader(full);
+                }
+            }
         });
     }
 
@@ -2252,10 +2275,11 @@ fn main() -> Result<()> {
 
     // Dismiss toast
     {
+        let toast_c = toast.clone();
         let w_weak = win.as_weak();
         win.on_dismiss_toast(move || {
             if let Some(w) = w_weak.upgrade() {
-                w.set_toast_message("".into());
+                toast_c.dismiss(&w);
             }
         });
     }
@@ -2360,9 +2384,8 @@ mod engine_tests {
         };
         let db = StoreDb::open(&path).unwrap();
         let mut state = start(&db);
-        let initial_count = state.seed_apps.iter().filter(|a| a.is_new).count() as i32;
-        assert!(initial_count > 0);
-        assert_eq!(snapshot_catalog_ui(&state, None).new_count, initial_count);
+        // Static seed catalog establishes baseline without fake unread badges
+        assert_eq!(snapshot_catalog_ui(&state, None).new_count, 0);
         visit(&mut state, &db);
         assert!(!state.visible_apps().is_empty());
         db.clear_caches().unwrap();

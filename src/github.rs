@@ -334,6 +334,18 @@ impl GitHubClient {
         self.search_page(query, sort, page, per_page, filter_non_apps, true).await
     }
 
+    pub async fn search_repositories_page_fresh(
+        &self,
+        query: &str,
+        sort: &str,
+        page: u32,
+        per_page: u32,
+        filter_non_apps: bool,
+    ) -> Result<PagedRepos> {
+        self.search_page(query, sort, page, per_page, filter_non_apps, false)
+            .await
+    }
+
     pub async fn refresh_news(&self) -> Result<()> {
         use crate::catalog::{CatalogFilter, SEARCH_PER_PAGE, build_github_search_plan};
         let filter = CatalogFilter { nav_section: "new".into(), ..Default::default() };
@@ -590,35 +602,73 @@ impl GitHubClient {
     }
 
     pub async fn check_updates_for_installed(&self) -> Result<usize> {
-        let installed = self.db.list_installed()?;
-        let mut updates = 0usize;
-        for app in installed {
-            if let Some(id) = app.full_name.strip_prefix("flathub.org/") {
-                if let Ok(version) = crate::sources::latest(id).await {
-                    self.db.set_latest_available(&app.full_name, &version)?;
-                    updates += usize::from(version != app.version);
+        let cfg = crate::config::AppConfig::load();
+        self.check_updates_for_installed_with_config(&cfg).await
+    }
+
+    pub async fn check_updates_for_installed_with_config(
+        &self,
+        cfg: &crate::config::AppConfig,
+    ) -> Result<usize> {
+        use futures_util::stream::{self, StreamExt};
+
+        let installed = self.db.list_installed_async().await?;
+        let results: Vec<usize> = stream::iter(installed)
+            .map(|app| async move {
+                if let Some(pkg) = app.full_name.strip_prefix("aur.archlinux.org/") {
+                    if let Ok(version) = crate::aur::latest_version(pkg).await {
+                        let _ = self
+                            .db
+                            .set_latest_available_async(app.full_name.clone(), version.clone())
+                            .await;
+                        return usize::from(version != app.version);
+                    }
+                    return 0;
                 }
-                continue;
-            }
-            let Some((owner, repo)) = app.full_name.rsplit_once('/') else { continue };
-            let releases = if let Some(lab) = crate::gitlab::GitLab::for_owner(owner) {
-                lab.releases(owner, repo).await
-            } else if owner.contains('/') {
-                let Ok(forge) = crate::forge::Forge::for_owner(owner) else { continue };
-                forge.releases(owner, repo).await
-            } else {
-                self.fetch_releases(owner, repo).await
-            };
-            if let Ok(releases) = releases
-                && let Some(latest) = releases.iter().find(|r| !r.prerelease).or_else(|| releases.first())
-            {
-                let _ = self.db.set_latest_available(&app.full_name, &latest.tag_name);
-                if latest.tag_name != app.version {
-                    updates += 1;
+                if let Some(id) = app.full_name.strip_prefix("flathub.org/") {
+                    if let Ok(version) = crate::sources::latest(id).await {
+                        let _ = self
+                            .db
+                            .set_latest_available_async(app.full_name.clone(), version.clone())
+                            .await;
+                        return usize::from(version != app.version);
+                    }
+                    return 0;
                 }
-            }
-        }
-        Ok(updates)
+                let Some((owner, repo)) = app.full_name.rsplit_once('/') else {
+                    return 0;
+                };
+                let releases = if let Some(lab) =
+                    crate::gitlab::GitLab::for_owner_with_config(owner, cfg)
+                {
+                    lab.releases(owner, repo).await
+                } else if owner.contains('/') {
+                    let Ok(forge) = crate::forge::Forge::for_owner_with_config(owner, cfg) else {
+                        return 0;
+                    };
+                    forge.releases(owner, repo).await
+                } else {
+                    self.fetch_releases(owner, repo).await
+                };
+                if let Ok(releases) = releases
+                    && let Some(latest) = releases
+                        .iter()
+                        .find(|r| !r.prerelease)
+                        .or_else(|| releases.first())
+                {
+                    let _ = self
+                        .db
+                        .set_latest_available_async(app.full_name.clone(), latest.tag_name.clone())
+                        .await;
+                    return usize::from(latest.tag_name != app.version);
+                }
+                0
+            })
+            .buffer_unordered(6)
+            .collect()
+            .await;
+
+        Ok(results.into_iter().sum())
     }
 }
 

@@ -2,6 +2,7 @@ pub mod icons;
 #[cfg(feature = "screenshots")]
 pub mod screenshot;
 pub mod state;
+pub mod sync;
 
 use crate::{MainWindow, Palette};
 use gitshelf::config::{AppConfig, TranslateProviderKind};
@@ -10,6 +11,52 @@ use gitshelf::image_cache::ImageCache;
 use gitshelf::models::format_bytes;
 use gitshelf::theme::OmarchyTheme;
 use slint::ComponentHandle;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToastLevel {
+    Info,
+    Success,
+    Warn,
+    Error,
+}
+
+impl ToastLevel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Info => "info",
+            Self::Success => "success",
+            Self::Warn => "warn",
+            Self::Error => "error",
+        }
+    }
+}
+
+/// Manages short auto-dismissing in-app toast notifications (backed by Slint's Timer).
+#[derive(Clone, Default)]
+pub struct ToastManager {
+    seq: Arc<AtomicU64>,
+}
+
+impl ToastManager {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn show(&self, win: &MainWindow, msg: impl Into<String>, level: ToastLevel) {
+        let my_seq = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
+        win.set_toast_level(level.as_str().into());
+        win.set_toast_message(msg.into().into());
+        win.set_toast_seq(my_seq as i32);
+    }
+
+    pub fn dismiss(&self, win: &MainWindow) {
+        self.seq.fetch_add(1, Ordering::SeqCst);
+        win.set_toast_message("".into());
+    }
+}
 
 pub fn apply_theme_to_window(win: &MainWindow, theme: &OmarchyTheme) {
     let p = win.global::<Palette>();

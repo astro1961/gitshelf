@@ -1,6 +1,6 @@
 import { ListView } from "std-widgets.slint";
 import { Palette, UiAppItem, UiAppGridRow } from "theme.slint";
-import { PxIcon, PxChip, PxSpriteTile } from "components.slint";
+import { PxIcon, PxIconButton, PxChip, PxSpriteTile } from "components.slint";
 
 component AppGridCard inherits Rectangle {
     in property <UiAppItem> item;
@@ -422,6 +422,7 @@ export component TopBar inherits Rectangle {
     callback search-submitted(string);
     callback cycle-sort();
     callback set-view-mode(string);
+    callback refresh-clicked();
 
     height: 52px;
     background: Palette.dark-bg;
@@ -537,6 +538,12 @@ export component TopBar inherits Rectangle {
         }
 
         Rectangle { horizontal-stretch: 1; }
+
+        PxIconButton {
+            icon: @image-url("../assets/icons/refresh.svg");
+            y: (parent.height - self.height) / 2;
+            clicked => { root.refresh-clicked(); }
+        }
 
         // Segmented Grid / List Switcher
         Rectangle {

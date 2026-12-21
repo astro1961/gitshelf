@@ -138,6 +138,31 @@ impl Default for UiConfig {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncConfig {
+    #[serde(default = "default_updates_interval_mins")]
+    pub updates_interval_mins: u32,
+    #[serde(default = "default_news_interval_mins")]
+    pub news_interval_mins: u32,
+}
+
+fn default_updates_interval_mins() -> u32 {
+    30
+}
+
+fn default_news_interval_mins() -> u32 {
+    60
+}
+
+impl Default for SyncConfig {
+    fn default() -> Self {
+        Self {
+            updates_interval_mins: default_updates_interval_mins(),
+            news_interval_mins: default_news_interval_mins(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AppConfig {
     #[serde(default)]
@@ -150,6 +175,8 @@ pub struct AppConfig {
     pub github_token: String,
     #[serde(default)]
     pub github_client_id: String,
+    #[serde(default)]
+    pub sync: SyncConfig,
     #[serde(default)]
     pub translation: TranslationConfig,
     #[serde(default)]

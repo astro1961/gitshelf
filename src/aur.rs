@@ -247,6 +247,14 @@ impl SourceProvider for Aur {
     }
 }
 
+pub async fn latest_version(name: &str) -> Result<String> {
+    let data = Aur::request(&[name], None).await?;
+    data.into_iter()
+        .find(|p| p.name == name)
+        .map(|p| p.version)
+        .context("Пакет AUR не найден")
+}
+
 fn helper() -> Option<&'static str> {
     ["paru", "yay"]
         .into_iter()

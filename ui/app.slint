@@ -24,6 +24,37 @@ export component MainWindow inherits Window {
     in-out property <string> rate-limit-text: "GH API 60/60";
     in-out property <string> status-text: "READY";
     in-out property <string> toast-message: "";
+    in-out property <string> toast-level: "info"; // info | success | warn | error
+    in-out property <int> toast-seq: 0;
+    in-out property <bool> notifications-open: false;
+    in-out property <string> last-sync-text: "Ещё не проверялось";
+
+    changed toast-message => {
+        if (root.toast-message != "") {
+            toast-timer.running = false;
+            toast-timer.interval = (root.toast-level == "error" || root.toast-level == "warn") ? 4500ms : 2600ms;
+            toast-timer.running = true;
+        } else {
+            toast-timer.running = false;
+        }
+    }
+
+    changed toast-seq => {
+        if (root.toast-message != "") {
+            toast-timer.running = false;
+            toast-timer.interval = (root.toast-level == "error" || root.toast-level == "warn") ? 4500ms : 2600ms;
+            toast-timer.running = true;
+        }
+    }
+
+    toast-timer := Timer {
+        interval: 2600ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.toast-message = "";
+        }
+    }
 
     in-out property <bool> sidebar-collapsed: false;
     in-out property <string> active-nav: "discover";
@@ -159,6 +190,9 @@ export component MainWindow inherits Window {
     callback open-install-guide();
     callback open-url(string);
     callback check-updates();
+    callback waybar-updates-clicked();
+    callback refresh-feed();
+    callback refresh-detail();
 
     callback select-provider(string);
     callback save-settings();
@@ -182,6 +216,10 @@ export component MainWindow inherits Window {
                     root.lightbox-open = false;
                     return accept;
                 }
+                if (root.notifications-open) {
+                    root.notifications-open = false;
+                    return accept;
+                }
                 if (root.active-nav == "settings") {
                     root.select-nav("discover");
                     return accept;
@@ -190,6 +228,14 @@ export component MainWindow inherits Window {
                     root.close-detail();
                     return accept;
                 }
+            }
+            if (event.text == Key.F5) {
+                if (root.detail-open) {
+                    root.refresh-detail();
+                } else if (root.active-nav != "settings") {
+                    root.refresh-feed();
+                }
+                return accept;
             }
             return reject;
         }
@@ -212,7 +258,7 @@ export component MainWindow inherits Window {
                     translator-badge: root.translator-badge;
                     rate-limit-text: root.rate-limit-text;
                     status-text: root.status-text;
-                    check-updates-clicked => { root.check-updates(); }
+                    check-updates-clicked => { root.waybar-updates-clicked(); }
                 }
 
                 HorizontalLayout {
@@ -236,7 +282,7 @@ export component MainWindow inherits Window {
                         select-category(c) => { root.select-category(c); }
                         open-settings => { root.select-nav("settings"); }
                         open-profile => { root.select-nav("settings"); }
-                        check-updates => { root.check-updates(); }
+                        check-updates => { root.notifications-open = !root.notifications-open; }
                     }
 
                     // Main right workspace
@@ -266,6 +312,13 @@ export component MainWindow inherits Window {
                             search-submitted(q) => { root.search-submitted(q); }
                             cycle-sort => { root.cycle-sort(); }
                             set-view-mode(m) => { root.set-view-mode(m); }
+                            refresh-clicked => {
+                                if (root.detail-open) {
+                                    root.refresh-detail();
+                                } else {
+                                    root.refresh-feed();
+                                }
+                            }
                         }
 
                         if root.active-nav == "settings" : Rectangle {
@@ -526,6 +579,7 @@ export component MainWindow inherits Window {
                                 copy-code(c) => { root.copy-code(c); }
                                 copy-install-command => { root.copy-install-command(); }
                                 open-install-guide => { root.open-install-guide(); }
+                                refresh-detail => { root.refresh-detail(); }
                                 open-url(u) => { root.open-url(u); }
                                 close-detail => { root.close-detail(); }
                                 expand-all-readme => { root.expand-all-readme(); }
@@ -540,7 +594,111 @@ export component MainWindow inherits Window {
                 }
             }
 
-            // Toast notification banner (bottom-right)
+            // Notifications summary popover (opened from Sidebar bell icon)
+            if root.notifications-open : Rectangle {
+                x: root.sidebar-collapsed ? 66px : 254px;
+                y: parent.height - self.height - 56px;
+                width: 310px;
+                background: Palette.darker-bg;
+                border-width: 2px;
+                border-color: Palette.accent;
+
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 10px;
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text {
+                            text: "УВЕДОМЛЕНИЯ И ОБНОВЛЕНИЯ";
+                            font-family: Palette.font-family;
+                            font-size: 11px;
+                            font-weight: 800;
+                            color: Palette.bright-fg;
+                            vertical-alignment: center;
+                        }
+                        TouchArea {
+                            width: 18px;
+                            mouse-cursor: pointer;
+                            clicked => { root.notifications-open = false; }
+                            Text {
+                                text: "✕";
+                                font-family: Palette.font-family;
+                                font-size: 11px;
+                                color: Palette.dark-fg;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                width: parent.width;
+                                height: parent.height;
+                            }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: Palette.muted; }
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text {
+                            text: root.updates-count > 0 ? ("Доступно обновлений: " + root.updates-count) : "Все приложения актуальны";
+                            font-family: Palette.font-family;
+                            font-size: 11.5px;
+                            color: root.updates-count > 0 ? Palette.yellow : Palette.green;
+                            vertical-alignment: center;
+                        }
+                        if root.updates-count > 0 : PxButton {
+                            label: "ОТКРЫТЬ";
+                            primary: true;
+                            px-height: 24px;
+                            clicked => {
+                                root.notifications-open = false;
+                                root.select-nav("installed");
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text {
+                            text: root.new-count > 0 ? ("Новых релизов: " + root.new-count) : "Новых релизов нет";
+                            font-family: Palette.font-family;
+                            font-size: 11.5px;
+                            color: root.new-count > 0 ? Palette.cyan : Palette.dark-fg;
+                            vertical-alignment: center;
+                        }
+                        if root.new-count > 0 : PxButton {
+                            label: "СМОТРЕТЬ";
+                            px-height: 24px;
+                            clicked => {
+                                root.notifications-open = false;
+                                root.select-nav("new");
+                            }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: Palette.muted; }
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text {
+                            text: root.last-sync-text;
+                            font-family: Palette.font-family;
+                            font-size: 10px;
+                            color: Palette.dark-fg;
+                            vertical-alignment: center;
+                        }
+                        PxButton {
+                            label: "↻ ПРОВЕРИТЬ";
+                            px-height: 26px;
+                            clicked => {
+                                root.notifications-open = false;
+                                root.check-updates();
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Short auto-hiding Toast notification banner (bottom-right)
             if root.toast-message != "" : Rectangle {
                 x: parent.width - self.width - 18px;
                 y: parent.height - self.height - 16px;
@@ -548,7 +706,11 @@ export component MainWindow inherits Window {
                 max-width: 560px;
                 background: Palette.darker-bg;
                 border-width: 2px;
-                border-color: Palette.accent;
+                border-color: root.toast-level == "error"
+                    ? Palette.red
+                    : (root.toast-level == "warn"
+                        ? Palette.yellow
+                        : (root.toast-level == "success" ? Palette.green : Palette.accent));
 
                 HorizontalLayout {
                     padding-left: 12px;

@@ -76,6 +76,7 @@ export component DetailView inherits Rectangle {
     callback copy-code(string);
     callback copy-install-command();
     callback open-install-guide();
+    callback refresh-detail();
     callback open-image(image, string);
     callback open-url(string);
     callback close-detail();
@@ -145,6 +146,13 @@ export component DetailView inherits Rectangle {
                                 clickable: !root.star-busy;
                                 y: (parent.height - self.height) / 2;
                                 clicked => { root.toggle-star(); }
+                            }
+
+                            PxChip {
+                                label: "↻";
+                                clickable: !root.readme-loading;
+                                y: (parent.height - self.height) / 2;
+                                clicked => { root.refresh-detail(); }
                             }
 
                             PxChip {
