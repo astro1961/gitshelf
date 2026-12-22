@@ -40,6 +40,74 @@ pub struct InstallProgress {
 }
 
 #[derive(Debug, Clone)]
+pub struct DownloadAuth {
+    pub header_name: String,
+    pub header_value: String,
+    pub allowed_origins: Vec<String>,
+}
+
+impl DownloadAuth {
+    pub fn new(
+        header_name: impl Into<String>,
+        header_value: impl Into<String>,
+        allowed_origins: Vec<String>,
+    ) -> Self {
+        Self {
+            header_name: header_name.into(),
+            header_value: header_value.into(),
+            allowed_origins,
+        }
+    }
+
+    pub fn github(token: &str) -> Self {
+        Self::new(
+            "Authorization",
+            format!("Bearer {token}"),
+            vec![
+                "https://github.com".to_string(),
+                "https://api.github.com".to_string(),
+            ],
+        )
+    }
+
+    pub fn gitlab(host: &str, token: &str) -> Self {
+        Self::new(
+            "Authorization",
+            format!("Bearer {token}"),
+            vec![format!("https://{host}")],
+        )
+    }
+
+    pub fn forge(host: &str, token: &str) -> Self {
+        Self::new(
+            "Authorization",
+            format!("token {token}"),
+            vec![format!("https://{host}")],
+        )
+    }
+
+    pub fn allows_url(&self, target: &url::Url) -> bool {
+        if !target.username().is_empty() || target.password().is_some() {
+            return false;
+        }
+        let Some(target_host) = target.host_str() else {
+            return false;
+        };
+        let target_port = target.port_or_known_default();
+        self.allowed_origins.iter().any(|origin| {
+            let Ok(parsed) = url::Url::parse(origin) else {
+                return false;
+            };
+            parsed.scheme().eq_ignore_ascii_case(target.scheme())
+                && parsed
+                    .host_str()
+                    .is_some_and(|h| h.eq_ignore_ascii_case(target_host))
+                && parsed.port_or_known_default() == target_port
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
 pub enum InstallOutcome {
     /// Installed and tracked by GitShelf (`installed_apps`).
     Installed(Box<InstalledApp>),
@@ -276,7 +344,7 @@ impl AppInstaller {
         version: &str,
         ranked: &RankedAsset,
         cfg: &InstallConfig,
-        auth_header: Option<(String, String)>,
+        auth_header: Option<DownloadAuth>,
         icon_bytes: Option<Vec<u8>>,
         cancel: CancellationToken,
         on_progress: F,
@@ -406,7 +474,7 @@ impl AppInstaller {
     pub async fn download_asset_with_auth<F>(
         &self,
         ranked: &RankedAsset,
-        auth_header: Option<(String, String)>,
+        auth_header: Option<DownloadAuth>,
         cancel: CancellationToken,
         on_progress: F,
     ) -> Result<PathBuf>
@@ -426,7 +494,7 @@ impl AppInstaller {
         &self,
         target_dir: &Path,
         ranked: &RankedAsset,
-        auth_header: Option<(String, String)>,
+        auth_header: Option<DownloadAuth>,
         cancel: CancellationToken,
         on_progress: F,
     ) -> Result<PathBuf>
@@ -467,7 +535,7 @@ impl AppInstaller {
         url: &str,
         dest: &Path,
         expected_size: u64,
-        auth_header: Option<&(String, String)>,
+        auth_header: Option<&DownloadAuth>,
         cancel: CancellationToken,
         on_progress: &F,
     ) -> Result<()>
@@ -479,14 +547,56 @@ impl AppInstaller {
             biased;
             _ = cancel.cancelled() => Err(anyhow!("Загрузка отменена")),
             result = async {
-                let mut req = self.http.get(url);
-                if let Some((name, val)) = auth_header {
-                    req = req.header(name.as_str(), val.as_str());
+                let mut current_url = url::Url::parse(url)
+                    .with_context(|| format!("некорректный URL загрузки: {url}"))?;
+                if !matches!(current_url.scheme(), "https" | "http") {
+                    return Err(anyhow!(
+                        "Неподдерживаемая схема URL загрузки: {}",
+                        current_url.scheme()
+                    ));
                 }
-                let resp = req
-                    .send()
-                    .await
-                    .context("ошибка загрузки файла релиза")?;
+
+                const MAX_REDIRECTS: usize = 10;
+                let mut resp_opt = None;
+                for _ in 0..=MAX_REDIRECTS {
+                    let mut req = self.http.get(current_url.clone());
+                    if let Some(auth) = auth_header
+                        && auth.allows_url(&current_url)
+                    {
+                        req = req.header(auth.header_name.as_str(), auth.header_value.as_str());
+                    }
+                    let resp = req
+                        .send()
+                        .await
+                        .context("ошибка загрузки файла релиза")?;
+                    if resp.status().is_redirection()
+                        && let Some(loc) = resp
+                            .headers()
+                            .get(reqwest::header::LOCATION)
+                            .and_then(|v| v.to_str().ok())
+                    {
+                        let next_url = current_url
+                            .join(loc)
+                            .with_context(|| format!("некорректный redirect Location: {loc}"))?;
+                        if !matches!(next_url.scheme(), "https" | "http") {
+                            return Err(anyhow!(
+                                "Запрещён редирект на схему {}",
+                                next_url.scheme()
+                            ));
+                        }
+                        if current_url.scheme() == "https" && next_url.scheme() != "https" {
+                            return Err(anyhow!(
+                                "Запрещено понижение протокола при редиректе (HTTPS → HTTP)"
+                            ));
+                        }
+                        current_url = next_url;
+                        continue;
+                    }
+                    resp_opt = Some(resp);
+                    break;
+                }
+                let resp = resp_opt
+                    .ok_or_else(|| anyhow!("Слишком много редиректов при скачивании (> {MAX_REDIRECTS})"))?;
                 if !resp.status().is_success() {
                     return Err(anyhow!("Сервер вернул HTTP {} при скачивании", resp.status()));
                 }
@@ -2525,5 +2635,133 @@ IsRuntime=true
         installer.uninstall(&app.full_name()).unwrap();
         assert!(db.get_installed(&app.full_name()).unwrap().is_none());
         assert!(!Path::new(&inst.exec_path).exists());
+    }
+
+    #[tokio::test]
+    async fn download_auth_only_sent_to_trusted_origin_and_stripped_on_external_redirect() {
+        use wiremock::matchers::{header, header_exists, method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let trusted = MockServer::start().await;
+        let external = MockServer::start().await;
+
+        // 1) Direct trusted download receives Authorization
+        Mock::given(method("GET"))
+            .and(path("/trusted-direct"))
+            .and(header("Authorization", "Bearer secret-tok"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"TRUSTED_OK".to_vec()))
+            .expect(1)
+            .mount(&trusted)
+            .await;
+
+        // 2) Trusted origin redirects to external origin -> external must NOT receive Authorization
+        Mock::given(method("GET"))
+            .and(path("/trusted-redirect"))
+            .and(header("Authorization", "Bearer secret-tok"))
+            .respond_with(
+                ResponseTemplate::new(302)
+                    .insert_header("Location", format!("{}/cdn-file", external.uri())),
+            )
+            .expect(1)
+            .mount(&trusted)
+            .await;
+
+        Mock::given(method("GET"))
+            .and(path("/cdn-file"))
+            .and(header_exists("Authorization"))
+            .respond_with(ResponseTemplate::new(500).set_body_string("LEAKED AUTH"))
+            .expect(0)
+            .mount(&external)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/cdn-file"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"CDN_OK".to_vec()))
+            .expect(1)
+            .mount(&external)
+            .await;
+
+        // 3) Direct external URL in release must NOT receive Authorization
+        Mock::given(method("GET"))
+            .and(path("/external-direct"))
+            .and(header_exists("Authorization"))
+            .respond_with(ResponseTemplate::new(500).set_body_string("LEAKED AUTH"))
+            .expect(0)
+            .mount(&external)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/external-direct"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"EXT_OK".to_vec()))
+            .expect(1)
+            .mount(&external)
+            .await;
+
+        let dir = TempDir::new().unwrap();
+        let db = StoreDb::open(&dir.path().join("inst.db")).unwrap();
+        let paths = InstallPaths {
+            apps_root: dir.path().join("apps"),
+            bin_dir: dir.path().join("bin"),
+            applications_dir: dir.path().join("applications"),
+            icons_dir: dir.path().join("icons"),
+        };
+        let installer = AppInstaller::new(db, paths).unwrap();
+        let auth = DownloadAuth::new(
+            "Authorization",
+            "Bearer secret-tok",
+            vec![trusted.uri()],
+        );
+
+        let dl = dir.path().join("dl");
+        let make_asset = |name: &str, url: String| RankedAsset {
+            asset: ReleaseAsset {
+                id: 1,
+                name: name.into(),
+                size: 0,
+                download_count: 1,
+                browser_download_url: url,
+                content_type: "application/octet-stream".into(),
+            },
+            kind: AssetKind::Binary,
+            score: 100,
+            arch_tag: "x86_64".into(),
+            badge: "BIN".into(),
+            recommended: true,
+            compatible_linux: true,
+        };
+
+        let p1 = installer
+            .download_asset_to_dir(
+                &dl,
+                &make_asset("a.bin", format!("{}/trusted-direct", trusted.uri())),
+                Some(auth.clone()),
+                CancellationToken::new(),
+                |_| {},
+            )
+            .await
+            .unwrap();
+        assert_eq!(fs::read(p1).unwrap(), b"TRUSTED_OK");
+
+        let p2 = installer
+            .download_asset_to_dir(
+                &dl,
+                &make_asset("b.bin", format!("{}/trusted-redirect", trusted.uri())),
+                Some(auth.clone()),
+                CancellationToken::new(),
+                |_| {},
+            )
+            .await
+            .unwrap();
+        assert_eq!(fs::read(p2).unwrap(), b"CDN_OK");
+
+        let p3 = installer
+            .download_asset_to_dir(
+                &dl,
+                &make_asset("c.bin", format!("{}/external-direct", external.uri())),
+                Some(auth),
+                CancellationToken::new(),
+                |_| {},
+            )
+            .await
+            .unwrap();
+        assert_eq!(fs::read(p3).unwrap(), b"EXT_OK");
     }
 }

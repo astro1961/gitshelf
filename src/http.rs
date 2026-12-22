@@ -24,6 +24,8 @@ pub fn api_client() -> Result<Client> {
 /// Shared HTTP client for streaming large release downloads.
 /// Uses connect + read idle timeouts instead of a total request cap so large
 /// AppImage/archive downloads do not abort on slower connections.
+/// Redirects are disabled here so the downloader can enforce per-origin
+/// authorization boundaries on every hop.
 pub fn download_client() -> Result<Client> {
     static CLIENT: OnceLock<Client> = OnceLock::new();
     if let Some(client) = CLIENT.get() {
@@ -35,6 +37,7 @@ pub fn download_client() -> Result<Client> {
         .read_timeout(Duration::from_secs(60))
         .pool_idle_timeout(Duration::from_secs(90))
         .tcp_keepalive(Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none())
         .build()?;
     Ok(CLIENT.get_or_init(|| client).clone())
 }

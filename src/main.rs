@@ -26,7 +26,7 @@ use gitshelf::gitlab::GitLab;
 use gitshelf::i18n::{Lang, LangPref};
 use gitshelf::image_cache::ImageCache;
 use gitshelf::installer::{
-    AppInstaller, InstallOutcome, InstallPaths, is_direct_managed_install,
+    AppInstaller, DownloadAuth, InstallOutcome, InstallPaths, is_direct_managed_install,
 };
 use gitshelf::models::{ReadmeDocument, format_compact_count};
 use gitshelf::readme_parser::{RepoContext, parse_readme};
@@ -165,6 +165,13 @@ fn main() -> Result<()> {
         sync_settings_to_ui(&win, &cfg_snap, &db, Some(&image_cache));
         update_accounts_summary_ui(&win, init_lang);
         apply_catalog_snapshot_ui(&win, cat_snap, Some((&icon_loader, &rt)));
+        if let Some(ref err) = cfg_snap.load_error {
+            toast.show(
+                &win,
+                format!("config.toml повреждён, автосохранение отключено: {err}"),
+                ToastLevel::Warn,
+            );
+        }
     }
 
     // Native Linux clipboard bridge (wl-paste / wl-copy / xclip fallback for Wayland & RU layout)
@@ -847,14 +854,21 @@ fn main() -> Result<()> {
     // Sidebar toggle
     {
         let st = state.clone();
+        let toast_c = toast.clone();
         let w_weak = win.as_weak();
         win.on_toggle_sidebar(move || {
             if let Some(w) = w_weak.upgrade() {
                 let next = !w.get_sidebar_collapsed();
                 w.set_sidebar_collapsed(next);
-                let mut s = st.lock().unwrap();
-                s.config.ui.sidebar_collapsed = next;
-                let _ = s.config.save();
+                let save_err = {
+                    let mut s = st.lock().unwrap();
+                    s.config.ui.sidebar_collapsed = next;
+                    s.config.save().err()
+                };
+                if let Some(err) = save_err {
+                    tracing::warn!("Failed saving sidebar state: {err}");
+                    toast_c.show(&w, format!("{err}"), ToastLevel::Warn);
+                }
             }
         });
     }
@@ -999,14 +1013,21 @@ fn main() -> Result<()> {
     // Grid / List switcher
     {
         let st = state.clone();
+        let toast_c = toast.clone();
         let w_weak = win.as_weak();
         win.on_set_view_mode(move |mode| {
             if let Some(w) = w_weak.upgrade() {
                 w.set_view_mode(mode.clone());
                 w.set_detail_open(false);
-                let mut s = st.lock().unwrap();
-                s.config.ui.view_mode = mode.to_string();
-                let _ = s.config.save();
+                let save_err = {
+                    let mut s = st.lock().unwrap();
+                    s.config.ui.view_mode = mode.to_string();
+                    s.config.save().err()
+                };
+                if let Some(err) = save_err {
+                    tracing::warn!("Failed saving view mode: {err}");
+                    toast_c.show(&w, format!("{err}"), ToastLevel::Warn);
+                }
             }
         });
     }
@@ -1458,16 +1479,16 @@ fn main() -> Result<()> {
                 let auth = if !app.owner.contains('/') && !matches!(app.owner.as_str(), FLATHUB | AUR) {
                     s.config
                         .effective_github_token()
-                        .map(|t| ("Authorization".to_string(), format!("Bearer {t}")))
+                        .map(|t| DownloadAuth::github(&t))
                 } else if let Some((host, _)) = app.owner.split_once('/') {
                     if GitLab::for_owner_with_config(&app.owner, &s.config).is_some() {
                         s.config
                             .effective_gitlab_token(host)
-                            .map(|t| ("Authorization".to_string(), format!("Bearer {t}")))
+                            .map(|t| DownloadAuth::gitlab(host, &t))
                     } else {
                         s.config
                             .effective_forge_token(host)
-                            .map(|t| ("Authorization".to_string(), format!("token {t}")))
+                            .map(|t| DownloadAuth::forge(host, &t))
                     }
                 } else {
                     None
@@ -2216,10 +2237,12 @@ fn main() -> Result<()> {
                     Ok(tok) => match GitLab::with_token(&host, Some(tok.clone())) {
                         Ok(lab) => match lab.fetch_profile().await {
                             Ok(prof) => {
-                                let mut s = st_inner.lock().unwrap();
-                                s.config.gitlab_tokens.insert(host.clone(), tok.clone());
-                                let _ = s.config.save();
-                                Ok((prof, tok))
+                                let save_err = {
+                                    let mut s = st_inner.lock().unwrap();
+                                    s.config.gitlab_tokens.insert(host.clone(), tok.clone());
+                                    s.config.save().err()
+                                };
+                                Ok((prof, tok, save_err))
                             }
                             Err(e) => Err(e),
                         },
@@ -2231,17 +2254,22 @@ fn main() -> Result<()> {
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(w) = w_inner.upgrade() {
                         match res {
-                            Ok((prof, tok)) => {
+                            Ok((prof, tok, save_err)) => {
                                 let lang = st_ui.lock().unwrap().lang();
                                 w.set_set_gitlab_token(tok.into());
                                 w.set_gitlab_authenticated(true);
                                 w.set_gitlab_login(prof.login.clone().into());
                                 update_accounts_summary_ui(&w, lang);
-                                toast_inner.show(
-                                    &w,
-                                    format!("GitLab ({host}): @{}", prof.login),
-                                    ToastLevel::Success,
-                                );
+                                if let Some(err) = save_err {
+                                    tracing::warn!("Failed saving GitLab token: {err}");
+                                    toast_inner.show(&w, format!("{err}"), ToastLevel::Warn);
+                                } else {
+                                    toast_inner.show(
+                                        &w,
+                                        format!("GitLab ({host}): @{}", prof.login),
+                                        ToastLevel::Success,
+                                    );
+                                }
                             }
                             Err(e) => toast_inner.show(&w, format!("{e}"), ToastLevel::Error),
                         }
@@ -2276,20 +2304,25 @@ fn main() -> Result<()> {
                     if let Some(w) = w_inner.upgrade() {
                         match res {
                             Ok(prof) if prof.authenticated => {
-                                let lang = {
+                                let (lang, save_err) = {
                                     let mut s = st_inner.lock().unwrap();
                                     s.config.gitlab_tokens.insert(host.clone(), token);
-                                    let _ = s.config.save();
-                                    s.lang()
+                                    let err = s.config.save().err();
+                                    (s.lang(), err)
                                 };
                                 w.set_gitlab_authenticated(true);
                                 w.set_gitlab_login(prof.login.clone().into());
                                 update_accounts_summary_ui(&w, lang);
-                                toast_inner.show(
-                                    &w,
-                                    format!("GitLab ({host}): @{}", prof.login),
-                                    ToastLevel::Success,
-                                );
+                                if let Some(err) = save_err {
+                                    tracing::warn!("Failed saving GitLab token: {err}");
+                                    toast_inner.show(&w, format!("{err}"), ToastLevel::Warn);
+                                } else {
+                                    toast_inner.show(
+                                        &w,
+                                        format!("GitLab ({host}): @{}", prof.login),
+                                        ToastLevel::Success,
+                                    );
+                                }
                             }
                             Ok(_) => toast_inner.show(&w, "GitLab token is empty", ToastLevel::Warn),
                             Err(e) => toast_inner.show(&w, format!("{e}"), ToastLevel::Error),
@@ -2304,19 +2337,24 @@ fn main() -> Result<()> {
         let toast_c = toast.clone();
         let w_weak = win.as_weak();
         win.on_logout_gitlab(move || {
-            let (host, lang) = {
+            let (host, lang, save_err) = {
                 let mut s = st.lock().unwrap();
                 let h = s.config.effective_gitlab_host();
                 s.config.gitlab_tokens.remove(&h);
-                let _ = s.config.save();
-                (h, s.lang())
+                let err = s.config.save().err();
+                (h, s.lang(), err)
             };
             if let Some(w) = w_weak.upgrade() {
                 w.set_gitlab_authenticated(false);
                 w.set_gitlab_login("".into());
                 w.set_set_gitlab_token("".into());
                 update_accounts_summary_ui(&w, lang);
-                toast_c.show(&w, format!("GitLab ({host}): {}", lang.ui().settings_logout), ToastLevel::Info);
+                if let Some(err) = save_err {
+                    tracing::warn!("Failed saving GitLab logout: {err}");
+                    toast_c.show(&w, format!("{err}"), ToastLevel::Warn);
+                } else {
+                    toast_c.show(&w, format!("GitLab ({host}): {}", lang.ui().settings_logout), ToastLevel::Info);
+                }
             }
         });
     }
@@ -2346,20 +2384,25 @@ fn main() -> Result<()> {
                     if let Some(w) = w_inner.upgrade() {
                         match res {
                             Ok(prof) if prof.authenticated => {
-                                let lang = {
+                                let (lang, save_err) = {
                                     let mut s = st_inner.lock().unwrap();
                                     s.config.forge_tokens.insert(host.clone(), token);
-                                    let _ = s.config.save();
-                                    s.lang()
+                                    let err = s.config.save().err();
+                                    (s.lang(), err)
                                 };
                                 w.set_forge_authenticated(true);
                                 w.set_forge_login(prof.login.clone().into());
                                 update_accounts_summary_ui(&w, lang);
-                                toast_inner.show(
-                                    &w,
-                                    format!("{host}: @{}", prof.login),
-                                    ToastLevel::Success,
-                                );
+                                if let Some(err) = save_err {
+                                    tracing::warn!("Failed saving Forge token: {err}");
+                                    toast_inner.show(&w, format!("{err}"), ToastLevel::Warn);
+                                } else {
+                                    toast_inner.show(
+                                        &w,
+                                        format!("{host}: @{}", prof.login),
+                                        ToastLevel::Success,
+                                    );
+                                }
                             }
                             Ok(_) => toast_inner.show(&w, "Token is empty", ToastLevel::Warn),
                             Err(e) => toast_inner.show(&w, format!("{e}"), ToastLevel::Error),
@@ -2374,19 +2417,24 @@ fn main() -> Result<()> {
         let toast_c = toast.clone();
         let w_weak = win.as_weak();
         win.on_logout_forge(move || {
-            let (host, lang) = {
+            let (host, lang, save_err) = {
                 let mut s = st.lock().unwrap();
                 let h = s.config.effective_forge_host();
                 s.config.forge_tokens.remove(&h);
-                let _ = s.config.save();
-                (h, s.lang())
+                let err = s.config.save().err();
+                (h, s.lang(), err)
             };
             if let Some(w) = w_weak.upgrade() {
                 w.set_forge_authenticated(false);
                 w.set_forge_login("".into());
                 w.set_set_forge_token("".into());
                 update_accounts_summary_ui(&w, lang);
-                toast_c.show(&w, format!("{host}: {}", lang.ui().settings_logout), ToastLevel::Info);
+                if let Some(err) = save_err {
+                    tracing::warn!("Failed saving Forge logout: {err}");
+                    toast_c.show(&w, format!("{err}"), ToastLevel::Warn);
+                } else {
+                    toast_c.show(&w, format!("{host}: {}", lang.ui().settings_logout), ToastLevel::Info);
+                }
             }
         });
     }
@@ -2397,17 +2445,22 @@ fn main() -> Result<()> {
         win.on_set_sync_intervals(move |upd_mins, news_mins| {
             let upd = upd_mins.max(0) as u32;
             let news = news_mins.max(0) as u32;
-            let msg = {
+            let (msg, save_err) = {
                 let mut s = st.lock().unwrap();
                 s.config.sync.updates_interval_mins = upd;
                 s.config.sync.news_interval_mins = news;
-                let _ = s.config.save();
-                s.lang().ui().toast_settings_saved
+                let err = s.config.save().err();
+                (s.lang().ui().toast_settings_saved, err)
             };
             if let Some(w) = w_weak.upgrade() {
                 w.set_set_sync_updates_mins(upd as i32);
                 w.set_set_sync_news_mins(news as i32);
-                toast_c.show(&w, msg, ToastLevel::Success);
+                if let Some(err) = save_err {
+                    tracing::warn!("Failed saving sync intervals: {err}");
+                    toast_c.show(&w, format!("{err}"), ToastLevel::Warn);
+                } else {
+                    toast_c.show(&w, msg, ToastLevel::Success);
+                }
             }
         });
     }
@@ -2415,17 +2468,25 @@ fn main() -> Result<()> {
         let st = state.clone();
         let db_c = db.clone();
         let img_c = image_cache.clone();
+        let toast_c = toast.clone();
         let w_weak = win.as_weak();
         win.on_select_provider(move |prov_id| {
             if let Some(w) = w_weak.upgrade() {
                 let kind = TranslateProviderKind::from_id(&prov_id);
                 w.set_set_tr_provider(kind.as_id().into());
                 w.set_set_tr_endpoint(kind.default_endpoint().into());
-                let mut s = st.lock().unwrap();
-                s.config.translation.provider = kind.clone();
-                s.config.translation.endpoint = kind.default_endpoint().into();
-                let _ = s.config.save();
-                sync_settings_to_ui(&w, &s.config, &db_c, Some(&img_c));
+                let (cfg_snap, save_err) = {
+                    let mut s = st.lock().unwrap();
+                    s.config.translation.provider = kind.clone();
+                    s.config.translation.endpoint = kind.default_endpoint().into();
+                    let err = s.config.save().err();
+                    (s.config.clone(), err)
+                };
+                sync_settings_to_ui(&w, &cfg_snap, &db_c, Some(&img_c));
+                if let Some(err) = save_err {
+                    tracing::warn!("Failed saving translator provider: {err}");
+                    toast_c.show(&w, format!("{err}"), ToastLevel::Warn);
+                }
             }
         });
     }
@@ -2434,26 +2495,39 @@ fn main() -> Result<()> {
         let st = state.clone();
         let db_c = db.clone();
         let img_c = image_cache.clone();
+        let toast_c = toast.clone();
         let w_weak = win.as_weak();
         win.on_save_settings(move || {
             if let Some(w) = w_weak.upgrade() {
-                let mut s = st.lock().unwrap();
-                s.config.translation.provider =
-                    TranslateProviderKind::from_id(&w.get_set_tr_provider());
-                s.config.translation.api_key = w.get_set_tr_api_key().to_string();
-                s.config.translation.target_lang = w.get_set_tr_target_lang().to_string();
-                s.config.translation.endpoint = w.get_set_tr_endpoint().to_string();
-                s.config.translation.model = w.get_set_tr_model().to_string();
-                s.config.translation.folder_id = w.get_set_tr_folder_id().to_string();
-                s.config.translation.auto_translate = w.get_set_tr_auto();
-                s.config.translation.protect_code_blocks = w.get_set_tr_protect_code();
-                s.config.github_client_id = w.get_set_gh_client_id().to_string();
-                s.config.install.create_desktop_entry = w.get_set_inst_desktop();
-                s.config.install.symlink_cli_binaries = w.get_set_inst_symlink();
-                s.config.install.hide_foreign_linux_pkgs = w.get_set_inst_hide_foreign();
-                let _ = s.config.save();
-                sync_settings_to_ui(&w, &s.config, &db_c, Some(&img_c));
-                w.set_toast_message(s.lang().ui().toast_settings_saved.into());
+                let (cfg_snap, saved_msg, save_err) = {
+                    let mut s = st.lock().unwrap();
+                    s.config.translation.provider =
+                        TranslateProviderKind::from_id(&w.get_set_tr_provider());
+                    s.config.translation.api_key = w.get_set_tr_api_key().to_string();
+                    s.config.translation.target_lang = w.get_set_tr_target_lang().to_string();
+                    s.config.translation.endpoint = w.get_set_tr_endpoint().to_string();
+                    s.config.translation.model = w.get_set_tr_model().to_string();
+                    s.config.translation.folder_id = w.get_set_tr_folder_id().to_string();
+                    s.config.translation.auto_translate = w.get_set_tr_auto();
+                    s.config.translation.protect_code_blocks = w.get_set_tr_protect_code();
+                    s.config.github_client_id = w.get_set_gh_client_id().to_string();
+                    s.config.install.create_desktop_entry = w.get_set_inst_desktop();
+                    s.config.install.symlink_cli_binaries = w.get_set_inst_symlink();
+                    s.config.install.hide_foreign_linux_pkgs = w.get_set_inst_hide_foreign();
+                    let err = s.config.save().err();
+                    (
+                        s.config.clone(),
+                        s.lang().ui().toast_settings_saved,
+                        err,
+                    )
+                };
+                sync_settings_to_ui(&w, &cfg_snap, &db_c, Some(&img_c));
+                if let Some(err) = save_err {
+                    tracing::warn!("Failed saving settings: {err}");
+                    toast_c.show(&w, format!("{err}"), ToastLevel::Error);
+                } else {
+                    toast_c.show(&w, saved_msg, ToastLevel::Success);
+                }
             }
         });
     }
@@ -2462,9 +2536,10 @@ fn main() -> Result<()> {
         let st = state.clone();
         let tr_c = translator.clone();
         let rt_c = rt.clone();
+        let toast_c = toast.clone();
         let w_weak = win.as_weak();
         win.on_test_translator(move || {
-            let cfg = if let Some(w) = w_weak.upgrade() {
+            let (cfg, save_err) = if let Some(w) = w_weak.upgrade() {
                 let mut s = st.lock().unwrap();
                 s.config.translation.provider =
                     TranslateProviderKind::from_id(&w.get_set_tr_provider());
@@ -2473,12 +2548,18 @@ fn main() -> Result<()> {
                 s.config.translation.endpoint = w.get_set_tr_endpoint().to_string();
                 s.config.translation.model = w.get_set_tr_model().to_string();
                 s.config.translation.folder_id = w.get_set_tr_folder_id().to_string();
-                let _ = s.config.save();
+                let err = s.config.save().err();
                 w.set_set_tr_test_result(s.lang().ui().action_loading.into());
-                s.config.translation.clone()
+                (s.config.translation.clone(), err)
             } else {
                 return;
             };
+            if let Some(err) = save_err
+                && let Some(w) = w_weak.upgrade()
+            {
+                tracing::warn!("Failed saving translator config before test: {err}");
+                toast_c.show(&w, format!("{err}"), ToastLevel::Warn);
+            }
             let tr_inner = tr_c.clone();
             let w_inner = w_weak.clone();
             rt_c.spawn(async move {
@@ -2511,11 +2592,13 @@ fn main() -> Result<()> {
                         gh_inner.set_token(Some(tok.clone()));
                         match gh_inner.fetch_profile().await {
                             Ok(prof) => {
-                                let mut s = st_inner.lock().unwrap();
-                                s.config.github_token = tok;
-                                s.feed.load_error = None;
-                                let _ = s.config.save();
-                                Ok(prof)
+                                let save_err = {
+                                    let mut s = st_inner.lock().unwrap();
+                                    s.config.github_token = tok;
+                                    s.feed.load_error = None;
+                                    s.config.save().err()
+                                };
+                                Ok((prof, save_err))
                             }
                             Err(e) => Err(e),
                         }
@@ -2526,7 +2609,7 @@ fn main() -> Result<()> {
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(w) = w_inner.upgrade() {
                         match res {
-                            Ok(prof) => {
+                            Ok((prof, save_err)) => {
                                 let lang = st_ui.lock().unwrap().lang();
                                 w.set_gh_authenticated(true);
                                 w.set_gh_login(prof.login.clone().into());
@@ -2534,7 +2617,12 @@ fn main() -> Result<()> {
                                 w.set_rate_limit_text(
                                     format!("GH API {}/{}", prof.rate_remaining, prof.rate_limit).into(),
                                 );
-                                w.set_toast_message(format!("GitHub: @{}", prof.login).into());
+                                if let Some(err) = save_err {
+                                    tracing::warn!("Failed saving GitHub CLI token: {err}");
+                                    w.set_toast_message(format!("{err}").into());
+                                } else {
+                                    w.set_toast_message(format!("GitHub: @{}", prof.login).into());
+                                }
                             }
                             Err(e) => w.set_toast_message(format!("{e}").into()),
                         }
@@ -2565,12 +2653,12 @@ fn main() -> Result<()> {
                     if let Some(w) = w_inner.upgrade() {
                         match res {
                             Ok(prof) if prof.authenticated => {
-                                let lang = {
+                                let (lang, save_err) = {
                                     let mut s = st_inner.lock().unwrap();
                                     s.config.github_token = token;
                                     s.feed.load_error = None;
-                                    let _ = s.config.save();
-                                    s.lang()
+                                    let err = s.config.save().err();
+                                    (s.lang(), err)
                                 };
                                 w.set_gh_authenticated(true);
                                 w.set_gh_login(prof.login.clone().into());
@@ -2578,7 +2666,12 @@ fn main() -> Result<()> {
                                 w.set_rate_limit_text(
                                     format!("GH API {}/{}", prof.rate_remaining, prof.rate_limit).into(),
                                 );
-                                w.set_toast_message(format!("GitHub: @{}", prof.login).into());
+                                if let Some(err) = save_err {
+                                    tracing::warn!("Failed saving GitHub token: {err}");
+                                    w.set_toast_message(format!("{err}").into());
+                                } else {
+                                    w.set_toast_message(format!("GitHub: @{}", prof.login).into());
+                                }
                             }
                             Ok(_) => w.set_toast_message("Token is empty".into()),
                             Err(e) => w.set_toast_message(format!("{e}").into()),
@@ -2596,14 +2689,21 @@ fn main() -> Result<()> {
         let rt_c = rt.clone();
         let w_weak = win.as_weak();
         win.on_start_device_flow(move || {
-            let client_id = {
+            let (client_id, save_err) = {
                 let mut s = st.lock().unwrap();
+                let mut err = None;
                 if let Some(w) = w_weak.upgrade() {
                     s.config.github_client_id = w.get_set_gh_client_id().to_string();
-                    let _ = s.config.save();
+                    err = s.config.save().err();
                 }
-                s.config.effective_client_id()
+                (s.config.effective_client_id(), err)
             };
+            if let Some(err) = save_err
+                && let Some(w) = w_weak.upgrade()
+            {
+                tracing::warn!("Failed saving GitHub Client ID: {err}");
+                w.set_toast_message(format!("{err}").into());
+            }
             let Some(cid) = client_id else {
                 if let Some(w) = w_weak.upgrade() {
                     w.set_toast_message(
@@ -2638,11 +2738,11 @@ fn main() -> Result<()> {
                                 Ok(Some(tok)) => {
                                     gh_inner.set_token(Some(tok.clone()));
                                     if let Ok(prof) = gh_inner.fetch_profile().await {
-                                        let lang = {
+                                        let (lang, save_err) = {
                                             let mut s = st_inner.lock().unwrap();
                                             s.config.github_token = tok;
-                                            let _ = s.config.save();
-                                            s.lang()
+                                            let err = s.config.save().err();
+                                            (s.lang(), err)
                                         };
                                         let w2 = w_inner.clone();
                                         let _ = slint::invoke_from_event_loop(move || {
@@ -2651,7 +2751,12 @@ fn main() -> Result<()> {
                                                 w.set_gh_login(prof.login.clone().into());
                                                 update_accounts_summary_ui(&w, lang);
                                                 w.set_set_device_code("".into());
-                                                w.set_toast_message(format!("GitHub Device Flow: @{}", prof.login).into());
+                                                if let Some(err) = save_err {
+                                                    tracing::warn!("Failed saving Device Flow token: {err}");
+                                                    w.set_toast_message(format!("{err}").into());
+                                                } else {
+                                                    w.set_toast_message(format!("GitHub Device Flow: @{}", prof.login).into());
+                                                }
                                             }
                                         });
                                     }
@@ -2702,11 +2807,11 @@ fn main() -> Result<()> {
         let w_weak = win.as_weak();
         win.on_logout_gh(move || {
             gh_c.set_token(None);
-            let lang = {
+            let (lang, save_err) = {
                 let mut s = st.lock().unwrap();
                 s.config.github_token.clear();
-                let _ = s.config.save();
-                s.lang()
+                let err = s.config.save().err();
+                (s.lang(), err)
             };
             if let Some(w) = w_weak.upgrade() {
                 w.set_gh_authenticated(false);
@@ -2714,7 +2819,12 @@ fn main() -> Result<()> {
                 w.set_set_gh_token("".into());
                 update_accounts_summary_ui(&w, lang);
                 w.set_rate_limit_text("GH API 60/60".into());
-                w.set_toast_message(format!("GitHub: {}", lang.ui().settings_logout).into());
+                if let Some(err) = save_err {
+                    tracing::warn!("Failed saving GitHub logout: {err}");
+                    w.set_toast_message(format!("{err}").into());
+                } else {
+                    w.set_toast_message(format!("GitHub: {}", lang.ui().settings_logout).into());
+                }
             }
         });
     }

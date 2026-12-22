@@ -1,8 +1,10 @@
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -194,6 +196,10 @@ pub struct AppConfig {
     pub install: InstallConfig,
     #[serde(default)]
     pub ui: UiConfig,
+    /// Non-serialized marker set when an existing `config.toml` failed to parse on load.
+    /// Prevents background/UI autosaves from overwriting the broken config with defaults.
+    #[serde(skip)]
+    pub load_error: Option<String>,
 }
 
 impl AppConfig {
@@ -205,7 +211,23 @@ impl AppConfig {
     }
 
     pub fn load() -> Self {
-        Self::load_from(&Self::default_path()).unwrap_or_default()
+        Self::load_lossy_from(&Self::default_path())
+    }
+
+    pub fn load_lossy_from(path: &Path) -> Self {
+        match Self::load_from(path) {
+            Ok(cfg) => cfg,
+            Err(err) => {
+                tracing::error!(
+                    "Failed loading config at {} (autosave disabled to preserve file): {err:#}",
+                    path.display()
+                );
+                Self {
+                    load_error: Some(err.to_string()),
+                    ..Self::default()
+                }
+            }
+        }
     }
 
     pub fn load_from(path: &Path) -> Result<Self> {
@@ -224,14 +246,44 @@ impl AppConfig {
     }
 
     pub fn save_to(&self, path: &Path) -> Result<()> {
+        if let Some(ref err) = self.load_error
+            && path.exists()
+        {
+            return Err(anyhow!(
+                "Refusing to overwrite corrupted config at {} ({err}). Fix or remove it manually first.",
+                path.display()
+            ));
+        }
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
         let content = toml::to_string_pretty(self)?;
-        let tmp = path.with_extension("toml.tmp");
-        fs::write(&tmp, content)?;
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
-        fs::rename(&tmp, path)?;
+        static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let pid = std::process::id();
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("config.toml");
+        let tmp = path.with_file_name(format!(".{file_name}.{pid}.{seq}.tmp"));
+        let write_res: Result<()> = (|| {
+            let mut f = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&tmp)?;
+            f.write_all(content.as_bytes())?;
+            f.sync_all()?;
+            Ok(())
+        })();
+        if let Err(err) = write_res {
+            let _ = fs::remove_file(&tmp);
+            return Err(err);
+        }
+        if let Err(err) = fs::rename(&tmp, path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(err.into());
+        }
         Ok(())
     }
 
@@ -369,5 +421,40 @@ mod tests {
             Some("cb-456")
         );
         assert_eq!(loaded.sync.updates_interval_mins, 15);
+    }
+
+    #[test]
+    fn corrupted_config_is_not_overwritten_by_autosave() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let broken = "github_token = \"ghp_keep_me\"\n[broken_table\n";
+        fs::write(&path, broken).unwrap();
+
+        let mut cfg = AppConfig::load_lossy_from(&path);
+        assert!(cfg.load_error.is_some());
+        cfg.ui.sidebar_collapsed = true;
+        assert!(cfg.save_to(&path).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), broken);
+    }
+
+    #[test]
+    fn save_to_uses_0600_mode_and_leaves_no_temp_files() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let cfg = AppConfig {
+            github_token: "ghp_secret".into(),
+            ..AppConfig::default()
+        };
+        cfg.save_to(&path).unwrap();
+
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let entries: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert_eq!(entries.len(), 1);
     }
 }
