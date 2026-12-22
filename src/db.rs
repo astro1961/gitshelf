@@ -217,7 +217,10 @@ impl StoreDb {
         Ok(())
     }
 
-    pub fn get_releases_cache(&self, full_name: &str) -> Result<Option<CachedEntry<Vec<ReleaseInfo>>>> {
+    pub fn get_releases_cache(
+        &self,
+        full_name: &str,
+    ) -> Result<Option<CachedEntry<Vec<ReleaseInfo>>>> {
         let conn = self.conn.lock().unwrap();
         let row: Option<(String, Option<String>, i64)> = conn
             .query_row(
@@ -257,7 +260,10 @@ impl StoreDb {
         Ok(())
     }
 
-    pub fn get_readme_cache(&self, full_name: &str) -> Result<Option<CachedEntry<(String, String)>>> {
+    pub fn get_readme_cache(
+        &self,
+        full_name: &str,
+    ) -> Result<Option<CachedEntry<(String, String)>>> {
         let conn = self.conn.lock().unwrap();
         let row: Option<(String, String, Option<String>, i64)> = conn
             .query_row(
@@ -478,7 +484,9 @@ impl StoreDb {
                 "INSERT OR IGNORE INTO new_apps (full_name, unread_json) VALUES (?1, ?2)",
             )?;
             for app in apps {
-                let payload = (notify && app.is_new).then(|| serde_json::to_string(app)).transpose()?;
+                let payload = (notify && app.is_new)
+                    .then(|| serde_json::to_string(app))
+                    .transpose()?;
                 insert.execute(params![app.full_name(), payload])?;
             }
         }
@@ -499,7 +507,10 @@ impl StoreDb {
             }
         }
         if mark_read && !apps.is_empty() {
-            tx.execute("UPDATE new_apps SET unread_json = NULL WHERE unread_json IS NOT NULL", [])?;
+            tx.execute(
+                "UPDATE new_apps SET unread_json = NULL WHERE unread_json IS NOT NULL",
+                [],
+            )?;
         }
         tx.commit()?;
         Ok(apps)
@@ -554,7 +565,10 @@ impl StoreDb {
     }
 
     // Async non-blocking wrappers offloading SQLite I/O from Tokio worker threads
-    pub async fn get_repo_cache_async(&self, full_name: String) -> Result<Option<CachedEntry<AppSummary>>> {
+    pub async fn get_repo_cache_async(
+        &self,
+        full_name: String,
+    ) -> Result<Option<CachedEntry<AppSummary>>> {
         let db = self.clone();
         tokio::task::spawn_blocking(move || db.get_repo_cache(&full_name))
             .await
@@ -725,7 +739,8 @@ mod tests {
         );
 
         // TTL pruning keeps retry pause keys and removes expired entries
-        db.put_search_cache("forge:retry:codeberg", "9999999999").unwrap();
+        db.put_search_cache("forge:retry:codeberg", "9999999999")
+            .unwrap();
         {
             let conn = db.conn.lock().unwrap();
             conn.execute(
@@ -736,7 +751,11 @@ mod tests {
         }
         let pruned = db.prune_expired_caches(3600, 3600, 3600).unwrap();
         assert_eq!(pruned, 1);
-        assert!(db.get_search_cache("search:test:1", i64::MAX).unwrap().is_none());
+        assert!(
+            db.get_search_cache("search:test:1", i64::MAX)
+                .unwrap()
+                .is_none()
+        );
         assert!(
             db.get_search_cache("forge:retry:codeberg", i64::MAX)
                 .unwrap()
@@ -797,12 +816,18 @@ mod tests {
         updated.version = "v2.1.0".into();
         db.upsert_installed(&updated).unwrap();
         assert_eq!(db.list_installed().unwrap().len(), 1);
-        assert_eq!(db.get_installed("org/app").unwrap().unwrap().version, "v2.1.0");
+        assert_eq!(
+            db.get_installed("org/app").unwrap().unwrap().version,
+            "v2.1.0"
+        );
 
         // Case-mismatched set_latest_available and remove_installed work cleanly
         db.set_latest_available("Org/App", "v3.0.0").unwrap();
         assert_eq!(
-            db.get_installed("org/app").unwrap().unwrap().latest_available,
+            db.get_installed("org/app")
+                .unwrap()
+                .unwrap()
+                .latest_available,
             "v3.0.0"
         );
         db.remove_installed("Org/App").unwrap();

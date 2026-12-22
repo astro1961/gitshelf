@@ -204,10 +204,8 @@ impl ImageCache {
                     let should_prune =
                         self.writes_since_prune.fetch_add(1, Ordering::Relaxed) % 64 == 63;
                     let _ = tokio::task::spawn_blocking(move || {
-                        let tmp = write_path.with_extension(format!(
-                            "tmp.{}.{seq}",
-                            std::process::id()
-                        ));
+                        let tmp =
+                            write_path.with_extension(format!("tmp.{}.{seq}", std::process::id()));
                         if fs::write(&tmp, &write_bytes).is_ok() {
                             if fs::rename(&tmp, &write_path).is_err() {
                                 let _ = fs::remove_file(&tmp);
@@ -406,7 +404,13 @@ mod tests {
         // and owner completing & dropping the sender BEFORE waiter awaits.
         let (tx, _rx) = watch::channel(false);
         cache.in_flight.lock().unwrap().insert(url.to_string(), tx);
-        let mut waiter_rx = cache.in_flight.lock().unwrap().get(url).unwrap().subscribe();
+        let mut waiter_rx = cache
+            .in_flight
+            .lock()
+            .unwrap()
+            .get(url)
+            .unwrap()
+            .subscribe();
         if let Some(owner_tx) = cache.in_flight.lock().unwrap().remove(url) {
             let _ = owner_tx.send(true);
         }
@@ -415,6 +419,9 @@ mod tests {
             let _ = waiter_rx.wait_for(|done| *done).await;
         })
         .await;
-        assert!(res.is_ok(), "waiter hung after owner completed before await");
+        assert!(
+            res.is_ok(),
+            "waiter hung after owner completed before await"
+        );
     }
 }

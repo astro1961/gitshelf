@@ -39,9 +39,16 @@ impl Forge {
         if input.is_empty() {
             return Ok(String::new());
         }
-        let host = input.strip_prefix("https://").unwrap_or(input).to_ascii_lowercase();
+        let host = input
+            .strip_prefix("https://")
+            .unwrap_or(input)
+            .to_ascii_lowercase();
         Self::new(&host, &AppConfig::default())?;
-        Ok(if host == CODEBERG { String::new() } else { host })
+        Ok(if host == CODEBERG {
+            String::new()
+        } else {
+            host
+        })
     }
 
     pub fn configured() -> Result<Self> {
@@ -140,10 +147,7 @@ impl Forge {
         let limit = per_page.clamp(1, 50);
         let resp = self
             .apply_auth(crate::shared_http()?.get(format!("{}/user/starred", self.base)))
-            .query(&[
-                ("page", &page.to_string()),
-                ("limit", &limit.to_string()),
-            ])
+            .query(&[("page", &page.to_string()), ("limit", &limit.to_string())])
             .send()
             .await?
             .error_for_status()?;
@@ -185,8 +189,11 @@ impl Forge {
     }
     fn direct_path<'a>(&self, q: &'a str) -> Option<&'a str> {
         let q = q.trim();
-        let path = q.strip_prefix(&format!("https://{}/", self.host)).unwrap_or(q)
-            .trim_end_matches('/').trim_end_matches(".git");
+        let path = q
+            .strip_prefix(&format!("https://{}/", self.host))
+            .unwrap_or(q)
+            .trim_end_matches('/')
+            .trim_end_matches(".git");
         let (owner, repo) = path.split_once('/')?;
         (slug(owner) && slug(repo)).then_some(path)
     }
@@ -217,8 +224,7 @@ impl Forge {
         };
         let resp = self
             .apply_auth(
-                crate::shared_http()?
-                    .request(method, format!("{}/user/starred/{path}", self.base)),
+                crate::shared_http()?.request(method, format!("{}/user/starred/{path}", self.base)),
             )
             .send()
             .await?;
@@ -398,7 +404,10 @@ impl SourceProvider for Forge {
                 .send()
                 .await?;
             if resp.status() == StatusCode::TOO_MANY_REQUESTS {
-                let value = resp.headers().get(reqwest::header::RETRY_AFTER).and_then(|h| h.to_str().ok());
+                let value = resp
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|h| h.to_str().ok());
                 return Err(SearchLimited(retry_at(value, chrono::Utc::now().timestamp())).into());
             }
             if !resp.status().is_success() {
@@ -474,7 +483,10 @@ mod tests {
     };
     #[test]
     fn server_and_token_scope() {
-        assert_eq!(Forge::normalize_host(" https://Git.Example.org:8443/ ").unwrap(), "git.example.org:8443");
+        assert_eq!(
+            Forge::normalize_host(" https://Git.Example.org:8443/ ").unwrap(),
+            "git.example.org:8443"
+        );
         assert_eq!(Forge::normalize_host("codeberg.org").unwrap(), "");
         assert!(Forge::normalize_host("http://example.org").is_err());
         assert!(Forge::normalize_host("git.example.org/path").is_err());
@@ -520,7 +532,10 @@ mod tests {
         Mock::given(method("GET"))
             .and(path("/api/v1/user"))
             .and(header("Authorization", "token test"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"login":"alice","full_name":"Alice"})))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"login":"alice","full_name":"Alice"})),
+            )
             .expect(1)
             .mount(&server)
             .await;

@@ -98,7 +98,11 @@ impl OmarchyTheme {
         let theme_name = path
             .parent()
             .and_then(|p| fs::read_link(p).ok())
-            .and_then(|target| target.file_name().map(|n| n.to_string_lossy().to_uppercase()))
+            .and_then(|target| {
+                target
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_uppercase())
+            })
             .unwrap_or_else(|| "OMARCHY".to_string());
 
         match fs::read_to_string(&path) {
@@ -165,23 +169,19 @@ impl OmarchyTheme {
             .map(|m| m.eq_ignore_ascii_case("light"))
             .unwrap_or_else(|| theme.background.luminance() > 0.5);
 
-        theme.dark_background = get_rgb(&["dark_background"]).unwrap_or_else(|| {
-            shift_rgb(theme.background, if theme.is_light { -10 } else { -8 })
-        });
-        theme.darker_background = get_rgb(&["darker_background"]).unwrap_or_else(|| {
-            shift_rgb(theme.background, if theme.is_light { -20 } else { -16 })
-        });
-        theme.lighter_background = get_rgb(&["lighter_background", "selection"]).unwrap_or_else(|| {
-            shift_rgb(theme.background, if theme.is_light { -16 } else { 20 })
-        });
+        theme.dark_background = get_rgb(&["dark_background"])
+            .unwrap_or_else(|| shift_rgb(theme.background, if theme.is_light { -10 } else { -8 }));
+        theme.darker_background = get_rgb(&["darker_background"])
+            .unwrap_or_else(|| shift_rgb(theme.background, if theme.is_light { -20 } else { -16 }));
+        theme.lighter_background = get_rgb(&["lighter_background", "selection"])
+            .unwrap_or_else(|| shift_rgb(theme.background, if theme.is_light { -16 } else { 20 }));
         theme.selection = get_rgb(&["selection"]).unwrap_or(theme.lighter_background);
-        theme.muted = get_rgb(&["muted", "color8"]).unwrap_or_else(|| {
-            shift_rgb(theme.background, if theme.is_light { -50 } else { 42 })
-        });
-        theme.dark_foreground = get_rgb(&["dark_foreground"]).unwrap_or_else(|| {
-            shift_rgb(theme.foreground, if theme.is_light { 35 } else { -45 })
-        });
-        theme.bright_foreground = get_rgb(&["bright_foreground", "light_foreground"]).unwrap_or(theme.foreground);
+        theme.muted = get_rgb(&["muted", "color8"])
+            .unwrap_or_else(|| shift_rgb(theme.background, if theme.is_light { -50 } else { 42 }));
+        theme.dark_foreground = get_rgb(&["dark_foreground"])
+            .unwrap_or_else(|| shift_rgb(theme.foreground, if theme.is_light { 35 } else { -45 }));
+        theme.bright_foreground =
+            get_rgb(&["bright_foreground", "light_foreground"]).unwrap_or(theme.foreground);
 
         theme.green = get_rgb(&["green", "color2"]).unwrap_or(theme.green);
         theme.yellow = get_rgb(&["yellow", "color3"]).unwrap_or(theme.yellow);

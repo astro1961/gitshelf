@@ -66,7 +66,11 @@ impl GitHubClient {
         *self.rate_info.lock().unwrap()
     }
 
-    fn apply_headers(&self, mut req: reqwest::RequestBuilder, accept: &str) -> reqwest::RequestBuilder {
+    fn apply_headers(
+        &self,
+        mut req: reqwest::RequestBuilder,
+        accept: &str,
+    ) -> reqwest::RequestBuilder {
         req = req
             .header(USER_AGENT, concat!("gitshelf/", env!("CARGO_PKG_VERSION")))
             .header(ACCEPT, accept);
@@ -122,14 +126,18 @@ impl GitHubClient {
             .args(["auth", "token"])
             .output()
             .await
-            .context("не удалось запустить `gh auth token` (проверьте, установлен ли GitHub CLI)")?;
+            .context(
+                "не удалось запустить `gh auth token` (проверьте, установлен ли GitHub CLI)",
+            )?;
         if !output.status.success() {
             let err = String::from_utf8_lossy(&output.stderr);
             return Err(anyhow!("gh auth token не выполнен: {}", err.trim()));
         }
         let token = String::from_utf8_lossy(&output.stdout).trim().to_string();
         if token.is_empty() {
-            return Err(anyhow!("gh CLI вернул пустой токен — выполните `gh auth login`"));
+            return Err(anyhow!(
+                "gh CLI вернул пустой токен — выполните `gh auth login`"
+            ));
         }
         Ok(token)
     }
@@ -241,7 +249,10 @@ impl GitHubClient {
             .and_then(|v| v.to_str().ok())
             .and_then(|s| s.parse::<u32>().ok());
         if !resp.status().is_success() {
-            return Err(anyhow!("Недействительный токен GitHub (HTTP {})", resp.status()));
+            return Err(anyhow!(
+                "Недействительный токен GitHub (HTTP {})",
+                resp.status()
+            ));
         }
         if let (Some(r), Some(l)) = (rem, lim) {
             *self.rate_info.lock().unwrap() = (r, l);
@@ -273,7 +284,9 @@ impl GitHubClient {
 
     pub async fn set_starred(&self, owner: &str, repo: &str, star: bool) -> Result<()> {
         if self.current_token().is_none() {
-            return Err(anyhow!("Для постановки звёзд войдите в GitHub в настройках"));
+            return Err(anyhow!(
+                "Для постановки звёзд войдите в GitHub в настройках"
+            ));
         }
         let url = format!("{}/user/starred/{}/{}", self.api_base, owner, repo);
         let req = if star {
@@ -321,7 +334,8 @@ impl GitHubClient {
             .send()
             .await?;
         self.record_rate_headers(resp.headers());
-        if resp.status() == StatusCode::FORBIDDEN || resp.status() == StatusCode::TOO_MANY_REQUESTS {
+        if resp.status() == StatusCode::FORBIDDEN || resp.status() == StatusCode::TOO_MANY_REQUESTS
+        {
             return Err(anyhow!(
                 "Лимит GitHub API исчерпан (HTTP {}). Подождите немного и нажмите «Повторить».",
                 resp.status().as_u16()
@@ -362,7 +376,8 @@ impl GitHubClient {
         per_page: u32,
         filter_non_apps: bool,
     ) -> Result<PagedRepos> {
-        self.search_page(query, sort, page, per_page, filter_non_apps, true).await
+        self.search_page(query, sort, page, per_page, filter_non_apps, true)
+            .await
     }
 
     pub async fn search_repositories_page_fresh(
@@ -379,10 +394,23 @@ impl GitHubClient {
 
     pub async fn refresh_news(&self) -> Result<()> {
         use crate::catalog::{CatalogFilter, SEARCH_PER_PAGE, build_github_search_plan};
-        let filter = CatalogFilter { nav_section: "new".into(), ..Default::default() };
+        let filter = CatalogFilter {
+            nav_section: "new".into(),
+            ..Default::default()
+        };
         let plan = build_github_search_plan(&filter, false, None).context("Нет запроса новинок")?;
-        let page = self.search_page(&plan.query, plan.sort, 1, SEARCH_PER_PAGE, plan.filter_non_apps, false).await?;
-        self.db.record_news(&page.items, crate::db::NewsBatch::Refresh)
+        let page = self
+            .search_page(
+                &plan.query,
+                plan.sort,
+                1,
+                SEARCH_PER_PAGE,
+                plan.filter_non_apps,
+                false,
+            )
+            .await?;
+        self.db
+            .record_news(&page.items, crate::db::NewsBatch::Refresh)
     }
 
     async fn search_page(
@@ -458,7 +486,8 @@ impl GitHubClient {
                 min_stars: None,
             });
         }
-        if resp.status() == StatusCode::FORBIDDEN || resp.status() == StatusCode::TOO_MANY_REQUESTS {
+        if resp.status() == StatusCode::FORBIDDEN || resp.status() == StatusCode::TOO_MANY_REQUESTS
+        {
             let hint = if self.current_token().is_none() {
                 "Лимит поиска GitHub API (10 req/мин для гостя). Войдите в GitHub в настройках или нажмите «Повторить» через минуту."
             } else {
@@ -475,10 +504,7 @@ impl GitHubClient {
         let raw_count = data.items.len();
         let min_stars = data.items.iter().filter_map(|r| r.stargazers_count).min();
         let fetched_so_far = (page as u64).saturating_mul(per_page as u64);
-        let under_total = data
-            .total_count
-            .map(|t| fetched_so_far < t)
-            .unwrap_or(true);
+        let under_total = data.total_count.map(|t| fetched_so_far < t).unwrap_or(true);
         let has_next_page = raw_count >= per_page as usize
             && under_total
             && fetched_so_far < 1000
@@ -506,7 +532,12 @@ impl GitHubClient {
 
     pub async fn fetch_repository(&self, owner: &str, repo: &str) -> Result<AppSummary> {
         let full = format!("{owner}/{repo}");
-        let cached = self.db.get_repo_cache_async(full.clone()).await.ok().flatten();
+        let cached = self
+            .db
+            .get_repo_cache_async(full.clone())
+            .await
+            .ok()
+            .flatten();
         let url = format!("{}/repos/{}/{}", self.api_base, owner, repo);
 
         let mut req = self.apply_headers(self.http.get(url), "application/vnd.github+json");
@@ -528,7 +559,10 @@ impl GitHubClient {
             if let Some(c) = cached {
                 return Ok(c.value);
             }
-            return Err(anyhow!("Репозиторий {full} не найден (HTTP {})", resp.status()));
+            return Err(anyhow!(
+                "Репозиторий {full} не найден (HTTP {})",
+                resp.status()
+            ));
         }
 
         let etag = resp
@@ -559,8 +593,16 @@ impl GitHubClient {
         allow_stale_fallback: bool,
     ) -> Result<Vec<ReleaseInfo>> {
         let full = format!("{owner}/{repo}");
-        let cached = self.db.get_releases_cache_async(full.clone()).await.ok().flatten();
-        let url = format!("{}/repos/{}/{}/releases?per_page=15", self.api_base, owner, repo);
+        let cached = self
+            .db
+            .get_releases_cache_async(full.clone())
+            .await
+            .ok()
+            .flatten();
+        let url = format!(
+            "{}/repos/{}/{}/releases?per_page=15",
+            self.api_base, owner, repo
+        );
 
         let mut req = self.apply_headers(self.http.get(url), "application/vnd.github+json");
         if let Some(ref c) = cached
@@ -578,12 +620,13 @@ impl GitHubClient {
             return Ok(c.value);
         }
         if !resp.status().is_success() {
-            if allow_stale_fallback
-                && let Some(c) = cached
-            {
+            if allow_stale_fallback && let Some(c) = cached {
                 return Ok(c.value);
             }
-            return Err(anyhow!("Не удалось загрузить релизы {full} (HTTP {})", resp.status()));
+            return Err(anyhow!(
+                "Не удалось загрузить релизы {full} (HTTP {})",
+                resp.status()
+            ));
         }
 
         let etag = resp
@@ -611,7 +654,12 @@ impl GitHubClient {
         default_branch: &str,
     ) -> Result<String> {
         let full = format!("{owner}/{repo}");
-        let cached = self.db.get_readme_cache_async(full.clone()).await.ok().flatten();
+        let cached = self
+            .db
+            .get_readme_cache_async(full.clone())
+            .await
+            .ok()
+            .flatten();
         let url = format!("{}/repos/{}/{}/readme", self.api_base, owner, repo);
 
         let mut req = self.apply_headers(self.http.get(url), "application/vnd.github.raw+json");
@@ -633,7 +681,10 @@ impl GitHubClient {
             if let Some(c) = cached {
                 return Ok(c.value.0);
             }
-            return Err(anyhow!("README не найден для {full} (HTTP {})", resp.status()));
+            return Err(anyhow!(
+                "README не найден для {full} (HTTP {})",
+                resp.status()
+            ));
         }
 
         let etag = resp
@@ -710,18 +761,17 @@ impl GitHubClient {
                 let Some((owner, repo)) = app.full_name.rsplit_once('/') else {
                     return Outcome::Failed;
                 };
-                let releases = if let Some(lab) =
-                    crate::gitlab::GitLab::for_owner_with_config(owner, cfg)
-                {
-                    lab.releases(owner, repo).await
-                } else if owner.contains('/') {
-                    match crate::forge::Forge::for_owner_with_config(owner, cfg) {
-                        Ok(forge) => forge.releases(owner, repo).await,
-                        Err(err) => Err(err),
-                    }
-                } else {
-                    self.fetch_releases_strict(owner, repo).await
-                };
+                let releases =
+                    if let Some(lab) = crate::gitlab::GitLab::for_owner_with_config(owner, cfg) {
+                        lab.releases(owner, repo).await
+                    } else if owner.contains('/') {
+                        match crate::forge::Forge::for_owner_with_config(owner, cfg) {
+                            Ok(forge) => forge.releases(owner, repo).await,
+                            Err(err) => Err(err),
+                        }
+                    } else {
+                        self.fetch_releases_strict(owner, repo).await
+                    };
                 match releases {
                     Ok(releases) => {
                         if let Some(latest) = releases
@@ -746,10 +796,7 @@ impl GitHubClient {
                         }
                     }
                     Err(err) => {
-                        tracing::warn!(
-                            "Ошибка проверки обновлений {}: {err}",
-                            app.full_name
-                        );
+                        tracing::warn!("Ошибка проверки обновлений {}: {err}", app.full_name);
                         Outcome::Failed
                     }
                 }
@@ -892,7 +939,11 @@ impl From<GhRepo> for AppSummary {
 pub(crate) fn infer_platforms(topics: &[String], desc: &str) -> Vec<String> {
     let hay = format!("{} {}", topics.join(" "), desc).to_lowercase();
     let mut plats = Vec::new();
-    if hay.contains("linux") || hay.contains("appimage") || hay.contains("flatpak") || hay.contains("arch") {
+    if hay.contains("linux")
+        || hay.contains("appimage")
+        || hay.contains("flatpak")
+        || hay.contains("arch")
+    {
         plats.push("linux".into());
     }
     if hay.contains("windows") || hay.contains("win32") || hay.contains("win64") {
@@ -931,19 +982,48 @@ pub(crate) fn infer_format_tag(topics: &[String]) -> String {
 
 pub(crate) fn infer_category(topics: &[String], desc: &str) -> String {
     let hay = format!("{} {}", topics.join(" "), desc).to_lowercase();
-    if hay.contains("llm") || hay.contains(" ai ") || hay.contains("openai") || hay.contains("agent") {
+    if hay.contains("llm")
+        || hay.contains(" ai ")
+        || hay.contains("openai")
+        || hay.contains("agent")
+    {
         "ai".into()
-    } else if hay.contains("privacy") || hay.contains("password") || hay.contains("encrypt") || hay.contains("vpn") {
+    } else if hay.contains("privacy")
+        || hay.contains("password")
+        || hay.contains("encrypt")
+        || hay.contains("vpn")
+    {
         "privacy".into()
-    } else if hay.contains("network") || hay.contains("download") || hay.contains("torrent") || hay.contains("remote") {
+    } else if hay.contains("network")
+        || hay.contains("download")
+        || hay.contains("torrent")
+        || hay.contains("remote")
+    {
         "network".into()
-    } else if hay.contains("video") || hay.contains("audio") || hay.contains("music") || hay.contains("diagram") || hay.contains("game") {
+    } else if hay.contains("video")
+        || hay.contains("audio")
+        || hay.contains("music")
+        || hay.contains("diagram")
+        || hay.contains("game")
+    {
         "media".into()
-    } else if hay.contains("note") || hay.contains("markdown") || hay.contains("book") || hay.contains("wiki") {
+    } else if hay.contains("note")
+        || hay.contains("markdown")
+        || hay.contains("book")
+        || hay.contains("wiki")
+    {
         "reading".into()
-    } else if hay.contains("chat") || hay.contains("discord") || hay.contains("telegram") || hay.contains("matrix") {
+    } else if hay.contains("chat")
+        || hay.contains("discord")
+        || hay.contains("telegram")
+        || hay.contains("matrix")
+    {
         "social".into()
-    } else if hay.contains("cli") || hay.contains("editor") || hay.contains("terminal") || hay.contains("git") {
+    } else if hay.contains("cli")
+        || hay.contains("editor")
+        || hay.contains("terminal")
+        || hay.contains("git")
+    {
         "dev".into()
     } else {
         "utils".into()
@@ -1028,13 +1108,9 @@ mod tests {
         let server = MockServer::start().await;
         let dir = TempDir::new().unwrap();
         let db = StoreDb::open(&dir.path().join("gh.db")).unwrap();
-        let client = GitHubClient::with_bases(
-            db,
-            Some("test-token".into()),
-            &server.uri(),
-            &server.uri(),
-        )
-        .unwrap();
+        let client =
+            GitHubClient::with_bases(db, Some("test-token".into()), &server.uri(), &server.uri())
+                .unwrap();
 
         Mock::given(method("GET"))
             .and(path("/repos/rtk-ai/rtk/readme"))
@@ -1087,13 +1163,9 @@ mod tests {
         let server = MockServer::start().await;
         let dir = TempDir::new().unwrap();
         let db = StoreDb::open(&dir.path().join("gh_page.db")).unwrap();
-        let client = GitHubClient::with_bases(
-            db,
-            Some("test-token".into()),
-            &server.uri(),
-            &server.uri(),
-        )
-        .unwrap();
+        let client =
+            GitHubClient::with_bases(db, Some("test-token".into()), &server.uri(), &server.uri())
+                .unwrap();
 
         let page1_body = r#"{
             "total_count": 3,
@@ -1174,13 +1246,9 @@ mod tests {
         let server = MockServer::start().await;
         let dir = TempDir::new().unwrap();
         let db = StoreDb::open(&dir.path().join("gh_star.db")).unwrap();
-        let client = GitHubClient::with_bases(
-            db,
-            Some("test-token".into()),
-            &server.uri(),
-            &server.uri(),
-        )
-        .unwrap();
+        let client =
+            GitHubClient::with_bases(db, Some("test-token".into()), &server.uri(), &server.uri())
+                .unwrap();
 
         Mock::given(method("GET"))
             .and(path("/user/starred"))
@@ -1272,8 +1340,10 @@ mod tests {
             avatar_url: String::new(),
         };
 
-        db.upsert_installed(&mk("org/upgradable", "v1.0.0")).unwrap();
-        db.upsert_installed(&mk("org/prerelease", "v2.0.0-rc.1")).unwrap();
+        db.upsert_installed(&mk("org/upgradable", "v1.0.0"))
+            .unwrap();
+        db.upsert_installed(&mk("org/prerelease", "v2.0.0-rc.1"))
+            .unwrap();
         db.upsert_installed(&mk("org/failing", "v1.0.0")).unwrap();
 
         Mock::given(method("GET"))
@@ -1304,8 +1374,18 @@ mod tests {
         assert_eq!(summary.updates, 1);
         assert_eq!(summary.checked, 2);
         assert_eq!(summary.failed, 1);
-        assert!(db.get_installed("org/upgradable").unwrap().unwrap().has_update());
-        assert!(!db.get_installed("org/prerelease").unwrap().unwrap().has_update());
+        assert!(
+            db.get_installed("org/upgradable")
+                .unwrap()
+                .unwrap()
+                .has_update()
+        );
+        assert!(
+            !db.get_installed("org/prerelease")
+                .unwrap()
+                .unwrap()
+                .has_update()
+        );
     }
 
     #[tokio::test]
@@ -1378,13 +1458,9 @@ mod tests {
         let server = MockServer::start().await;
         let dir = TempDir::new().unwrap();
         let db = StoreDb::open(&dir.path().join("auth.db")).unwrap();
-        let gh = GitHubClient::with_bases(
-            db,
-            Some("ghp_working".into()),
-            &server.uri(),
-            &server.uri(),
-        )
-        .unwrap();
+        let gh =
+            GitHubClient::with_bases(db, Some("ghp_working".into()), &server.uri(), &server.uri())
+                .unwrap();
 
         Mock::given(method("GET"))
             .and(path("/user"))

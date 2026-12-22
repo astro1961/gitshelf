@@ -1,3 +1,4 @@
+use crate::terminal::executable;
 use crate::{
     catalog::{CatalogFilter, SEARCH_PER_PAGE, SearchWindowCursor},
     github::{PagedRepos, infer_category},
@@ -6,7 +7,6 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
-use crate::terminal::executable;
 use std::{
     path::PathBuf,
     process::Command,

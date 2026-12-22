@@ -2,9 +2,9 @@ mod app;
 mod touchpad;
 
 use anyhow::Result;
+use app::icons::{IconLoader, ReadmeImageLoader};
 #[cfg(feature = "screenshots")]
 use app::screenshot::run_headless_screenshot;
-use app::icons::{IconLoader, ReadmeImageLoader};
 use app::state::{
     AppState, SHORT_FEED_PREFETCH_THRESHOLD, append_catalog_batch_ui, apply_catalog_snapshot_ui,
     apply_feed_flags_ui, apply_readme_blocks_ui, refresh_catalog_badges_from_state,
@@ -31,8 +31,8 @@ use gitshelf::installer::{
 use gitshelf::models::{ReadmeDocument, format_compact_count};
 use gitshelf::readme_parser::{RepoContext, parse_readme};
 use gitshelf::sources::{FLATHUB, Flathub, SourceProvider};
-use gitshelf::theme::spawn_theme_watcher;
 use gitshelf::theme::OmarchyTheme;
+use gitshelf::theme::spawn_theme_watcher;
 use gitshelf::translate::TranslateEngine;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
@@ -79,7 +79,9 @@ fn main() -> Result<()> {
 
     let rt = Arc::new(Runtime::new()?);
     let config = AppConfig::load();
-    let speed = Rc::new(std::cell::Cell::new(config.ui.touchpad_speed.clamp(40, 300)));
+    let speed = Rc::new(std::cell::Cell::new(
+        config.ui.touchpad_speed.clamp(40, 300),
+    ));
     slint::BackendSelector::new()
         .with_winit_custom_application_handler(touchpad::TouchpadSpeed(speed.clone()))
         .select()?;
@@ -458,7 +460,9 @@ fn main() -> Result<()> {
                                 w.set_detail_forks(format_compact_count(cur.forks).into());
                                 w.set_detail_issues(format_compact_count(cur.open_issues).into());
                                 w.set_detail_license(cur.license.clone().into());
-                                w.set_detail_pushed(lang.format_relative_date(&cur.pushed_at).into());
+                                w.set_detail_pushed(
+                                    lang.format_relative_date(&cur.pushed_at).into(),
+                                );
                             }
                             w.set_detail_starred(starred);
                             w.set_rate_limit_text(format!("GH API {rem}/{lim}").into());
@@ -495,7 +499,9 @@ fn main() -> Result<()> {
                             if let Some(w) = w_tr.upgrade() {
                                 let should_apply = {
                                     let mut st = st_tr.lock().unwrap();
-                                    if st.detail_generation == detail_gen && st.readme_tab == "overview" {
+                                    if st.detail_generation == detail_gen
+                                        && st.readme_tab == "overview"
+                                    {
                                         st.translated = true;
                                         st.translated_blocks = Some(translated.clone());
                                         Some((st.is_light_theme, st.readme_expanded_all))
@@ -505,7 +511,13 @@ fn main() -> Result<()> {
                                 };
                                 if let Some((cur_light, expanded)) = should_apply {
                                     w.set_detail_translated(true);
-                                    apply_readme_blocks_ui(&w, &translated, cur_light, expanded, &imgs_tr);
+                                    apply_readme_blocks_ui(
+                                        &w,
+                                        &translated,
+                                        cur_light,
+                                        expanded,
+                                        &imgs_tr,
+                                    );
                                 }
                             }
                         });
@@ -553,7 +565,16 @@ fn main() -> Result<()> {
             rt.spawn(async move {
                 const MAX_EMPTY_HOPS: u8 = 3;
                 for hop in 0..MAX_EMPTY_HOPS {
-                    let (nav, filter, page, cursor, starred_cur, live_search, force_refresh, cfg_snap) = {
+                    let (
+                        nav,
+                        filter,
+                        page,
+                        cursor,
+                        starred_cur,
+                        live_search,
+                        force_refresh,
+                        cfg_snap,
+                    ) = {
                         let s = st_c.lock().unwrap();
                         if s.feed.generation != feed_gen {
                             return;
@@ -576,9 +597,7 @@ fn main() -> Result<()> {
                         let gl_opt = GitLab::from_config(&cfg_snap)
                             .ok()
                             .filter(GitLab::has_token);
-                        let fg_opt = Forge::from_config(&cfg_snap)
-                            .ok()
-                            .filter(Forge::has_token);
+                        let fg_opt = Forge::from_config(&cfg_snap).ok().filter(Forge::has_token);
                         let gh_active = starred_cur.gh_more && gh_c.current_token().is_some();
                         let gl_active = starred_cur.gl_more && gl_opt.is_some();
                         let fg_active = starred_cur.fg_more && fg_opt.is_some();
@@ -740,10 +759,12 @@ fn main() -> Result<()> {
                             }
                         } else if nav == "forge" {
                             match Forge::from_config(&cfg_snap) {
-                                Ok(forge) => forge.catalog_page(&db, &filter, &cursor).await.map(|(page, info)| {
-                                    notice = info;
-                                    (page, false)
-                                }),
+                                Ok(forge) => forge.catalog_page(&db, &filter, &cursor).await.map(
+                                    |(page, info)| {
+                                        notice = info;
+                                        (page, false)
+                                    },
+                                ),
                                 Err(err) => Err(err),
                             }
                         } else if force_refresh && page == 1 {
@@ -782,8 +803,10 @@ fn main() -> Result<()> {
                                 if !notice.is_empty() {
                                     s.feed.notice = notice;
                                 }
-                                if nav == "new" && filter.query.is_empty()
-                                    && let Err(err) = db.record_news(&paged.items, NewsBatch::ViewedPage)
+                                if nav == "new"
+                                    && filter.query.is_empty()
+                                    && let Err(err) =
+                                        db.record_news(&paged.items, NewsBatch::ViewedPage)
                                 {
                                     tracing::warn!("Не удалось сохранить страницу новинок: {err}");
                                 }
@@ -793,8 +816,11 @@ fn main() -> Result<()> {
 
                                 let added = if nav == "starred" {
                                     let mut seen = std::mem::take(&mut s.feed.seen_keys);
-                                    let newly =
-                                        merge_unique_apps(&mut seen, &mut s.starred_apps, paged.items);
+                                    let newly = merge_unique_apps(
+                                        &mut seen,
+                                        &mut s.starred_apps,
+                                        paged.items,
+                                    );
                                     s.feed.seen_keys = seen;
                                     if let Some(next_st) = next_starred_cur.take() {
                                         s.feed.starred = next_st;
@@ -822,7 +848,10 @@ fn main() -> Result<()> {
 
                                     let filter_snap = s.filter.clone();
                                     let is_live = s.feed.live_search;
-                                    if matches!(nav.as_str(), "aur" | "flathub" | "forge" | "gitlab") {
+                                    if matches!(
+                                        nav.as_str(),
+                                        "aur" | "flathub" | "forge" | "gitlab"
+                                    ) {
                                         s.feed.cursor.has_more = has_next;
                                         s.feed.cursor.next_page += 1;
                                     } else {
@@ -867,24 +896,31 @@ fn main() -> Result<()> {
                                     }
                                     // Only AUR & Flathub preserve strict server/local page order without global re-sorting.
                                     // All repository catalogs (GitHub, GitLab, Forgejo, Starred) re-sort globally (e.g. TOP).
-                                    let append_only = matches!(
-                                        s.filter.nav_section.as_str(),
-                                        "aur" | "flathub"
-                                    );
+                                    let append_only =
+                                        matches!(s.filter.nav_section.as_str(), "aur" | "flathub");
                                     if append_only && w.get_catalog_items().row_count() > 0 {
                                         let start = w.get_catalog_items().row_count();
                                         let mut missing = Vec::new();
-                                        let batch = visible_added.iter().enumerate().map(|(i, app)| {
-                                            let key = app.full_name().to_lowercase();
-                                            let img = ic_ui.get_image(&key);
-                                            if img.is_none() {
-                                                let url = app.effective_avatar_url();
-                                                if !url.is_empty() {
-                                                    missing.push((key.clone(), url));
+                                        let batch = visible_added
+                                            .iter()
+                                            .enumerate()
+                                            .map(|(i, app)| {
+                                                let key = app.full_name().to_lowercase();
+                                                let img = ic_ui.get_image(&key);
+                                                if img.is_none() {
+                                                    let url = app.effective_avatar_url();
+                                                    if !url.is_empty() {
+                                                        missing.push((key.clone(), url));
+                                                    }
                                                 }
-                                            }
-                                            to_ui_app_item(app, start + i, s.installed_map.get(&key), img)
-                                        }).collect();
+                                                to_ui_app_item(
+                                                    app,
+                                                    start + i,
+                                                    s.installed_map.get(&key),
+                                                    img,
+                                                )
+                                            })
+                                            .collect();
                                         let flags = snapshot_feed_flags(&s);
                                         drop(s);
                                         append_catalog_batch_ui(&w, batch, &flags, &ic_ui);
@@ -1005,12 +1041,15 @@ fn main() -> Result<()> {
                     } else {
                         s.reset_feed(false);
                     }
-                    if nav_str == "new" && let Err(err) = s.sync_news(&db, true) {
+                    if nav_str == "new"
+                        && let Err(err) = s.sync_news(&db, true)
+                    {
                         w.set_toast_message(format!("Не удалось сохранить просмотр: {err}").into());
                     }
                     let snap = snapshot_catalog_ui(&s, Some(&ic));
                     let fetch = matches!(nav_str.as_str(), "starred" | "new")
-                        || (s.feed.cursor.has_more && snap.items.len() < SHORT_FEED_PREFETCH_THRESHOLD);
+                        || (s.feed.cursor.has_more
+                            && snap.items.len() < SHORT_FEED_PREFETCH_THRESHOLD);
                     (snap, fetch)
                 };
                 w.set_detail_open(false);
@@ -1213,7 +1252,9 @@ fn main() -> Result<()> {
                         snapshot_catalog_ui(&s, Some(&ic_in))
                     };
                     apply_catalog_snapshot_ui(&w, snap, Some((&ic_in, &rt_in)));
-                    if w.get_active_nav() == "flathub" || (w.get_active_nav() == "aur" && w.get_search_query().trim().is_empty()) {
+                    if w.get_active_nav() == "flathub"
+                        || (w.get_active_nav() == "aur" && w.get_search_query().trim().is_empty())
+                    {
                         w.invoke_load_more();
                     }
                 });
@@ -1258,8 +1299,11 @@ fn main() -> Result<()> {
                 return;
             }
 
-            if !matches!(st.lock().unwrap().filter.nav_section.as_str(), "aur" | "flathub" | "forge" | "gitlab")
-                && let Some((owner, repo)) = GitHubClient::parse_repo_input(&query) {
+            if !matches!(
+                st.lock().unwrap().filter.nav_section.as_str(),
+                "aur" | "flathub" | "forge" | "gitlab"
+            ) && let Some((owner, repo)) = GitHubClient::parse_repo_input(&query)
+            {
                 let feed_gen = {
                     let mut s = st.lock().unwrap();
                     s.filter.query = query.clone();
@@ -1318,7 +1362,8 @@ fn main() -> Result<()> {
             let (switch_to_discover, snap) = {
                 let mut s = st.lock().unwrap();
                 s.filter.query = query;
-                let switch = s.filter.nav_section == "installed" || s.filter.nav_section == "starred";
+                let switch =
+                    s.filter.nav_section == "installed" || s.filter.nav_section == "starred";
                 if switch {
                     s.filter.nav_section = "discover".into();
                 }
@@ -1391,12 +1436,19 @@ fn main() -> Result<()> {
                 let Some(ref app) = s.current_app else {
                     return;
                 };
-                if matches!(app.owner.as_str(), FLATHUB | AUR) { return; }
+                if matches!(app.owner.as_str(), FLATHUB | AUR) {
+                    return;
+                }
                 let cur_starred = w_weak
                     .upgrade()
                     .map(|w| w.get_detail_starred())
                     .unwrap_or(false);
-                (app.owner.clone(), app.repo.clone(), !cur_starred, s.config.clone())
+                (
+                    app.owner.clone(),
+                    app.repo.clone(),
+                    !cur_starred,
+                    s.config.clone(),
+                )
             };
             if let Some(w) = w_weak.upgrade() {
                 w.set_detail_star_busy(true);
@@ -1436,7 +1488,9 @@ fn main() -> Result<()> {
                                 let msg = match (lang, target_star) {
                                     (Lang::En, true) => format!("★ Starred {owner}/{repo}"),
                                     (Lang::En, false) => format!("☆ Unstarred {owner}/{repo}"),
-                                    (Lang::Ru, true) => format!("★ Звезда поставлена на {owner}/{repo}"),
+                                    (Lang::Ru, true) => {
+                                        format!("★ Звезда поставлена на {owner}/{repo}")
+                                    }
                                     (Lang::Ru, false) => format!("☆ Звезда снята с {owner}/{repo}"),
                                     (Lang::Ua, true) => format!("★ Зірку додано: {owner}/{repo}"),
                                     (Lang::Ua, false) => format!("☆ Зірку знято: {owner}/{repo}"),
@@ -1545,7 +1599,9 @@ fn main() -> Result<()> {
                 )
             };
             if let Some(name) = package {
-                if let Some(w) = w_weak.upgrade() && w.get_aur_enabled() {
+                if let Some(w) = w_weak.upgrade()
+                    && w.get_aur_enabled()
+                {
                     match aur::handoff(&name) {
                         Ok(()) => {
                             w.set_aur_enabled(false);
@@ -1576,23 +1632,24 @@ fn main() -> Result<()> {
                     }
                     return;
                 };
-                let auth = if !app.owner.contains('/') && !matches!(app.owner.as_str(), FLATHUB | AUR) {
-                    s.config
-                        .effective_github_token()
-                        .map(|t| DownloadAuth::github(&t))
-                } else if let Some((host, _)) = app.owner.split_once('/') {
-                    if GitLab::for_owner_with_config(&app.owner, &s.config).is_some() {
+                let auth =
+                    if !app.owner.contains('/') && !matches!(app.owner.as_str(), FLATHUB | AUR) {
                         s.config
-                            .effective_gitlab_token(host)
-                            .map(|t| DownloadAuth::gitlab(host, &t))
+                            .effective_github_token()
+                            .map(|t| DownloadAuth::github(&t))
+                    } else if let Some((host, _)) = app.owner.split_once('/') {
+                        if GitLab::for_owner_with_config(&app.owner, &s.config).is_some() {
+                            s.config
+                                .effective_gitlab_token(host)
+                                .map(|t| DownloadAuth::gitlab(host, &t))
+                        } else {
+                            s.config
+                                .effective_forge_token(host)
+                                .map(|t| DownloadAuth::forge(host, &t))
+                        }
                     } else {
-                        s.config
-                            .effective_forge_token(host)
-                            .map(|t| DownloadAuth::forge(host, &t))
-                    }
-                } else {
-                    None
-                };
+                        None
+                    };
                 (
                     app,
                     rel.tag_name,
@@ -1676,10 +1733,18 @@ fn main() -> Result<()> {
                             match res {
                                 Ok(path) => {
                                     let msg = match lang {
-                                        Lang::En => format!("Downloaded {app_name} → {}", path.display()),
-                                        Lang::Ru => format!("Скачано {app_name} → {}", path.display()),
-                                        Lang::Ua => format!("Завантажено {app_name} → {}", path.display()),
-                                        Lang::Zh => format!("已下载 {app_name} → {}", path.display()),
+                                        Lang::En => {
+                                            format!("Downloaded {app_name} → {}", path.display())
+                                        }
+                                        Lang::Ru => {
+                                            format!("Скачано {app_name} → {}", path.display())
+                                        }
+                                        Lang::Ua => {
+                                            format!("Завантажено {app_name} → {}", path.display())
+                                        }
+                                        Lang::Zh => {
+                                            format!("已下载 {app_name} → {}", path.display())
+                                        }
                                     };
                                     w.set_toast_message(msg.into());
                                 }
@@ -1875,7 +1940,9 @@ fn main() -> Result<()> {
                                     w.set_detail_has_update(false);
                                     w.set_detail_installed_version("".into());
                                 }
-                                refresh_catalog_badges_from_state(&w, &st_inner, &ic_inner, &rt_inner);
+                                refresh_catalog_badges_from_state(
+                                    &w, &st_inner, &ic_inner, &rt_inner,
+                                );
                                 let lang = st_inner.lock().unwrap().lang();
                                 let msg = match lang {
                                     Lang::En => format!("Uninstalled: {app_name}"),
@@ -2028,7 +2095,13 @@ fn main() -> Result<()> {
                                 };
                                 if let Some((is_light, expanded)) = should_apply {
                                     w.set_detail_translated(true);
-                                    apply_readme_blocks_ui(&w, &blocks, is_light, expanded, &imgs_inner);
+                                    apply_readme_blocks_ui(
+                                        &w,
+                                        &blocks,
+                                        is_light,
+                                        expanded,
+                                        &imgs_inner,
+                                    );
                                 }
                             }
                             Err(e) => {
@@ -2104,12 +2177,7 @@ fn main() -> Result<()> {
             let w_inner = w_weak.clone();
             rt_c.spawn(async move {
                 app::sync::run_news_refresh(
-                    &gh_inner,
-                    &db_inner,
-                    &st_inner,
-                    &ic_inner,
-                    &rt_inner,
-                    &w_inner,
+                    &gh_inner, &db_inner, &st_inner, &ic_inner, &rt_inner, &w_inner,
                 )
                 .await;
                 app::sync::run_updates_check(
@@ -2219,10 +2287,7 @@ fn main() -> Result<()> {
                     .current_app
                     .as_ref()
                     .map(|a| lang.format_relative_date(&a.pushed_at));
-                let is_non_aur = s
-                    .current_app
-                    .as_ref()
-                    .is_some_and(|a| a.owner != AUR);
+                let is_non_aur = s.current_app.as_ref().is_some_and(|a| a.owner != AUR);
                 (
                     lang,
                     s.config.clone(),
@@ -2286,7 +2351,11 @@ fn main() -> Result<()> {
                     w.set_forge_authenticated(false);
                     w.set_forge_login("".into());
                     update_accounts_summary_ui(&w, cfg.effective_lang());
-                    let label = if host.is_empty() { "codeberg.org".to_string() } else { host };
+                    let label = if host.is_empty() {
+                        "codeberg.org".to_string()
+                    } else {
+                        host
+                    };
                     toast_c.show(&w, format!("Forgejo/Gitea: {label}"), ToastLevel::Success);
                 }
                 Err(err) => toast_c.show(&w, format!("{err}"), ToastLevel::Error),
@@ -2315,7 +2384,11 @@ fn main() -> Result<()> {
                     w.set_gitlab_authenticated(false);
                     w.set_gitlab_login("".into());
                     update_accounts_summary_ui(&w, cfg.effective_lang());
-                    let label = if host.is_empty() { "gitlab.com".to_string() } else { host };
+                    let label = if host.is_empty() {
+                        "gitlab.com".to_string()
+                    } else {
+                        host
+                    };
                     toast_c.show(&w, format!("GitLab: {label}"), ToastLevel::Success);
                 }
                 Err(err) => toast_c.show(&w, format!("{err}"), ToastLevel::Error),
@@ -2424,7 +2497,9 @@ fn main() -> Result<()> {
                                     );
                                 }
                             }
-                            Ok(_) => toast_inner.show(&w, "GitLab token is empty", ToastLevel::Warn),
+                            Ok(_) => {
+                                toast_inner.show(&w, "GitLab token is empty", ToastLevel::Warn)
+                            }
                             Err(e) => toast_inner.show(&w, format!("{e}"), ToastLevel::Error),
                         }
                     }
@@ -2453,7 +2528,11 @@ fn main() -> Result<()> {
                     tracing::warn!("Failed saving GitLab logout: {err}");
                     toast_c.show(&w, format!("{err}"), ToastLevel::Warn);
                 } else {
-                    toast_c.show(&w, format!("GitLab ({host}): {}", lang.ui().settings_logout), ToastLevel::Info);
+                    toast_c.show(
+                        &w,
+                        format!("GitLab ({host}): {}", lang.ui().settings_logout),
+                        ToastLevel::Info,
+                    );
                 }
             }
         });
@@ -2533,7 +2612,11 @@ fn main() -> Result<()> {
                     tracing::warn!("Failed saving Forge logout: {err}");
                     toast_c.show(&w, format!("{err}"), ToastLevel::Warn);
                 } else {
-                    toast_c.show(&w, format!("{host}: {}", lang.ui().settings_logout), ToastLevel::Info);
+                    toast_c.show(
+                        &w,
+                        format!("{host}: {}", lang.ui().settings_logout),
+                        ToastLevel::Info,
+                    );
                 }
             }
         });
@@ -2615,11 +2698,7 @@ fn main() -> Result<()> {
                     s.config.install.symlink_cli_binaries = w.get_set_inst_symlink();
                     s.config.install.hide_foreign_linux_pkgs = w.get_set_inst_hide_foreign();
                     let err = s.config.save().err();
-                    (
-                        s.config.clone(),
-                        s.lang().ui().toast_settings_saved,
-                        err,
-                    )
+                    (s.config.clone(), s.lang().ui().toast_settings_saved, err)
                 };
                 sync_settings_to_ui(&w, &cfg_snap, &db_c, Some(&img_c));
                 if let Some(err) = save_err {
@@ -2714,7 +2793,8 @@ fn main() -> Result<()> {
                                 w.set_gh_login(prof.login.clone().into());
                                 update_accounts_summary_ui(&w, lang);
                                 w.set_rate_limit_text(
-                                    format!("GH API {}/{}", prof.rate_remaining, prof.rate_limit).into(),
+                                    format!("GH API {}/{}", prof.rate_remaining, prof.rate_limit)
+                                        .into(),
                                 );
                                 if let Some(err) = save_err {
                                     tracing::warn!("Failed saving GitHub CLI token: {err}");
@@ -2763,7 +2843,8 @@ fn main() -> Result<()> {
                                 w.set_gh_login(prof.login.clone().into());
                                 update_accounts_summary_ui(&w, lang);
                                 w.set_rate_limit_text(
-                                    format!("GH API {}/{}", prof.rate_remaining, prof.rate_limit).into(),
+                                    format!("GH API {}/{}", prof.rate_remaining, prof.rate_limit)
+                                        .into(),
                                 );
                                 if let Some(err) = save_err {
                                     tracing::warn!("Failed saving GitHub token: {err}");
@@ -2851,10 +2932,18 @@ fn main() -> Result<()> {
                                                 update_accounts_summary_ui(&w, lang);
                                                 w.set_set_device_code("".into());
                                                 if let Some(err) = save_err {
-                                                    tracing::warn!("Failed saving Device Flow token: {err}");
+                                                    tracing::warn!(
+                                                        "Failed saving Device Flow token: {err}"
+                                                    );
                                                     w.set_toast_message(format!("{err}").into());
                                                 } else {
-                                                    w.set_toast_message(format!("GitHub Device Flow: @{}", prof.login).into());
+                                                    w.set_toast_message(
+                                                        format!(
+                                                            "GitHub Device Flow: @{}",
+                                                            prof.login
+                                                        )
+                                                        .into(),
+                                                    );
                                                 }
                                             }
                                         });
@@ -3032,7 +3121,11 @@ mod engine_tests {
         }
         assert_eq!(cache.map.len(), MAX_MEM_ICONS);
         assert!(!cache.map.contains_key("owner/app-0"));
-        assert!(cache.map.contains_key(&format!("owner/app-{}", MAX_MEM_ICONS + 24)));
+        assert!(
+            cache
+                .map
+                .contains_key(&format!("owner/app-{}", MAX_MEM_ICONS + 24))
+        );
     }
 
     #[test]
@@ -3046,7 +3139,7 @@ mod engine_tests {
         state.feed.cursor.next_page = 5;
         state.filter.nav_section = "discover".into();
         state.reset_feed(false);
-        assert_ne!(generation,state.feed.generation);
+        assert_ne!(generation, state.feed.generation);
         assert_eq!(state.feed.cursor.next_page, 1);
         assert!(!state.visible_apps().is_empty());
     }
@@ -3089,7 +3182,8 @@ mod engine_tests {
         assert_eq!(state.unread_new, 0);
 
         app.repo = "fresh".into();
-        db.record_news(&[app.clone(), app.clone()], NewsBatch::Refresh).unwrap();
+        db.record_news(&[app.clone(), app.clone()], NewsBatch::Refresh)
+            .unwrap();
         app.owner = "EXAMPLE".into();
         db.record_news(&[app.clone()], NewsBatch::Refresh).unwrap();
         let mut state = start(&db);
@@ -3101,7 +3195,8 @@ mod engine_tests {
         assert_eq!(start(&db).unread_new, 0);
 
         app.repo = "viewed-on-page-two".into();
-        db.record_news(&[app.clone()], NewsBatch::ViewedPage).unwrap();
+        db.record_news(&[app.clone()], NewsBatch::ViewedPage)
+            .unwrap();
         db.record_news(&[app.clone()], NewsBatch::Refresh).unwrap();
         assert_eq!(start(&db).unread_new, 0);
         app.repo = "arrived-while-open".into();

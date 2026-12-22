@@ -75,15 +75,19 @@ impl RepoContext {
         if trimmed.starts_with("//") {
             return format!("https:{trimmed}");
         }
-        let rel = trimmed
-            .trim_start_matches("./")
-            .trim_start_matches('/');
+        let rel = trimmed.trim_start_matches("./").trim_start_matches('/');
         match self.source {
             RepoSourceKind::GitLab => {
-                format!("https://{}/{}/-/raw/{}/{}", self.owner, self.repo, self.branch, rel)
+                format!(
+                    "https://{}/{}/-/raw/{}/{}",
+                    self.owner, self.repo, self.branch, rel
+                )
             }
             RepoSourceKind::Forgejo => {
-                format!("https://{}/{}/raw/branch/{}/{}", self.owner, self.repo, self.branch, rel)
+                format!(
+                    "https://{}/{}/raw/branch/{}/{}",
+                    self.owner, self.repo, self.branch, rel
+                )
             }
             _ => format!(
                 "https://raw.githubusercontent.com/{}/{}/{}/{}",
@@ -219,12 +223,7 @@ impl<'a> ParserState<'a> {
             }
             NodeValue::CodeBlock(cb) => {
                 let code = cb.literal.trim_end_matches('\n').to_string();
-                let lang = cb
-                    .info
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or("")
-                    .to_string();
+                let lang = cb.info.split_whitespace().next().unwrap_or("").to_string();
                 if !code.is_empty() {
                     self.push_block(ReadmeBlock {
                         kind: ReadmeBlockKind::CodeBlock,
@@ -375,7 +374,11 @@ impl<'a> ParserState<'a> {
             match &child.data.borrow().value {
                 NodeValue::List(_) => {
                     if !text_parts.is_empty() {
-                        let prefix = if ordered { format!("{index}.") } else { "•".into() };
+                        let prefix = if ordered {
+                            format!("{index}.")
+                        } else {
+                            "•".into()
+                        };
                         self.push_block(ReadmeBlock {
                             kind: ReadmeBlockKind::ListItem,
                             level: depth,
@@ -399,7 +402,11 @@ impl<'a> ParserState<'a> {
             }
         }
         if !text_parts.is_empty() {
-            let prefix = if ordered { format!("{index}.") } else { "•".into() };
+            let prefix = if ordered {
+                format!("{index}.")
+            } else {
+                "•".into()
+            };
             self.push_block(ReadmeBlock {
                 kind: ReadmeBlockKind::ListItem,
                 level: depth,
@@ -421,7 +428,10 @@ impl<'a> ParserState<'a> {
                 raw_html.push_str(s);
             }
         }
-        if raw_html.contains("<picture") || raw_html.contains("<img") || raw_html.contains("<details") {
+        if raw_html.contains("<picture")
+            || raw_html.contains("<img")
+            || raw_html.contains("<details")
+        {
             let full_inline = reconstruct_node_html(node);
             self.handle_html_fragment(&full_inline);
             return;
@@ -437,11 +447,7 @@ impl<'a> ParserState<'a> {
                     self.pending_badges.push(label);
                 }
             } else {
-                self.add_screenshot(
-                    img.alt.clone(),
-                    img.light_url.clone(),
-                    img.dark_url.clone(),
-                );
+                self.add_screenshot(img.alt.clone(), img.light_url.clone(), img.dark_url.clone());
                 self.push_block(ReadmeBlock {
                     kind: ReadmeBlockKind::Image,
                     level: 0,
@@ -749,7 +755,10 @@ impl<'a> ParserState<'a> {
 /// command (or `git clone` fallback) from parsed README blocks.
 pub fn extract_install_guide(full: &[ReadmeBlock], ctx: &RepoContext) -> InstallGuide {
     let git_clone_cmd = match ctx.source {
-        RepoSourceKind::GitHub => format!("git clone https://github.com/{}/{}.git", ctx.owner, ctx.repo),
+        RepoSourceKind::GitHub => format!(
+            "git clone https://github.com/{}/{}.git",
+            ctx.owner, ctx.repo
+        ),
         RepoSourceKind::GitLab | RepoSourceKind::Forgejo => {
             format!("git clone https://{}/{}.git", ctx.owner, ctx.repo)
         }
@@ -901,11 +910,7 @@ fn build_overview_blocks(full: &[ReadmeBlock]) -> Vec<ReadmeBlock> {
         out.push(block.clone());
     }
 
-    if out.is_empty() {
-        full.to_vec()
-    } else {
-        out
-    }
+    if out.is_empty() { full.to_vec() } else { out }
 }
 
 fn is_noise_section_heading(title: &str) -> bool {
@@ -1139,7 +1144,10 @@ fn extract_non_heading_text(fragment: &Html) -> String {
     for node in fragment.root_element().children() {
         if let Some(el) = ElementRef::wrap(node) {
             let tag = el.value().name();
-            if matches!(tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "script" | "style" | "picture" | "img") {
+            if matches!(
+                tag,
+                "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "script" | "style" | "picture" | "img"
+            ) {
                 continue;
             }
             // Collect text inside element excluding nested headings
@@ -1163,7 +1171,10 @@ fn collect_el_text_excluding_headings(el: ElementRef<'_>, out: &mut Vec<String>)
     for ch in el.children() {
         if let Some(child_el) = ElementRef::wrap(ch) {
             let tag = child_el.value().name();
-            if matches!(tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "script" | "style") {
+            if matches!(
+                tag,
+                "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "script" | "style"
+            ) {
                 continue;
             }
             if tag == "kbd" {
@@ -1204,7 +1215,9 @@ mod tests {
             "https://raw.githubusercontent.com/rtk-ai/rtk/main/docs/demo.png"
         );
         assert_eq!(
-            ctx.resolve_media_url("https://github.com/rtk-ai/rtk/blob/main/assets/shot.gif?raw=true"),
+            ctx.resolve_media_url(
+                "https://github.com/rtk-ai/rtk/blob/main/assets/shot.gif?raw=true"
+            ),
             "https://raw.githubusercontent.com/rtk-ai/rtk/main/assets/shot.gif"
         );
     }
@@ -1261,17 +1274,51 @@ MIT
         );
 
         // Callout, CodeBlock, TableRow, Details all parsed natively
-        assert!(doc.full_blocks.iter().any(|b| b.kind == ReadmeBlockKind::Callout && b.secondary == "NOTE"));
-        assert!(doc.full_blocks.iter().any(|b| b.kind == ReadmeBlockKind::CodeBlock && !b.translatable && b.secondary == "bash"));
-        assert!(doc.full_blocks.iter().any(|b| b.kind == ReadmeBlockKind::TableRow));
-        assert!(doc.full_blocks.iter().any(|b| b.kind == ReadmeBlockKind::Details && b.text.contains("FAQ")));
+        assert!(
+            doc.full_blocks
+                .iter()
+                .any(|b| b.kind == ReadmeBlockKind::Callout && b.secondary == "NOTE")
+        );
+        assert!(
+            doc.full_blocks
+                .iter()
+                .any(|b| b.kind == ReadmeBlockKind::CodeBlock
+                    && !b.translatable
+                    && b.secondary == "bash")
+        );
+        assert!(
+            doc.full_blocks
+                .iter()
+                .any(|b| b.kind == ReadmeBlockKind::TableRow)
+        );
+        assert!(
+            doc.full_blocks
+                .iter()
+                .any(|b| b.kind == ReadmeBlockKind::Details && b.text.contains("FAQ"))
+        );
 
         // Overview strips Contributing / License noise & BadgeStrip, but keeps inline images in place
-        assert!(!doc.overview_blocks.iter().any(|b| b.text.contains("PRs welcome")));
-        assert!(!doc.overview_blocks.iter().any(|b| b.kind == ReadmeBlockKind::BadgeStrip));
-        assert!(doc.overview_blocks.iter().any(|b| b.kind == ReadmeBlockKind::Image && b.text == "Main Screen"));
+        assert!(
+            !doc.overview_blocks
+                .iter()
+                .any(|b| b.text.contains("PRs welcome"))
+        );
+        assert!(
+            !doc.overview_blocks
+                .iter()
+                .any(|b| b.kind == ReadmeBlockKind::BadgeStrip)
+        );
+        assert!(
+            doc.overview_blocks
+                .iter()
+                .any(|b| b.kind == ReadmeBlockKind::Image && b.text == "Main Screen")
+        );
         // Full keeps Contributing
-        assert!(doc.full_blocks.iter().any(|b| b.text.contains("PRs welcome")));
+        assert!(
+            doc.full_blocks
+                .iter()
+                .any(|b| b.text.contains("PRs welcome"))
+        );
     }
 
     #[test]
@@ -1287,8 +1334,16 @@ MIT
         let ctx = RepoContext::new("demo", "app", "master");
         let doc = parse_readme(md, &ctx);
         assert_eq!(doc.screenshots.len(), 2);
-        assert!(doc.screenshots[0].light_url.ends_with("/master/assets/s1.png"));
-        assert!(doc.screenshots[1].light_url.ends_with("/master/assets/s2.png"));
+        assert!(
+            doc.screenshots[0]
+                .light_url
+                .ends_with("/master/assets/s1.png")
+        );
+        assert!(
+            doc.screenshots[1]
+                .light_url
+                .ends_with("/master/assets/s2.png")
+        );
         // Inline Image blocks are also emitted in both overview and full README
         let inline_overview: Vec<_> = doc
             .overview_blocks
@@ -1359,6 +1414,11 @@ Run `cooltool`.
             doc.install_guide.git_clone_cmd,
             "git clone https://github.com/demo/cooltool.git"
         );
-        assert!(!doc.install_guide.blocks.iter().any(|b| b.text.contains("Usage")));
+        assert!(
+            !doc.install_guide
+                .blocks
+                .iter()
+                .any(|b| b.text.contains("Usage"))
+        );
     }
 }

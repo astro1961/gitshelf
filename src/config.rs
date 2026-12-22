@@ -62,7 +62,9 @@ impl TranslateProviderKind {
             Self::LibreTranslate => "https://libretranslate.com/translate",
             Self::OpenAi => "https://api.openai.com/v1/chat/completions",
             Self::Yandex => "https://translate.api.cloud.yandex.net/translate/v2/translate",
-            Self::Microsoft => "https://api.cognitive.microsofttranslator.com/translate?api-version=3.0",
+            Self::Microsoft => {
+                "https://api.cognitive.microsofttranslator.com/translate?api-version=3.0"
+            }
             Self::Disabled => "",
         }
     }
@@ -380,9 +382,8 @@ mod tests {
 
     #[test]
     fn old_ui_settings_keep_layout_and_save_the_chosen_scroll_speed() {
-        let mut cfg: AppConfig = toml::from_str(
-            "[ui]\nview_mode = 'list'\nsidebar_collapsed = true\n",
-        ).unwrap();
+        let mut cfg: AppConfig =
+            toml::from_str("[ui]\nview_mode = 'list'\nsidebar_collapsed = true\n").unwrap();
         assert!(cfg.ui.sidebar_collapsed);
         assert_eq!(cfg.ui.view_mode, "list");
         assert_eq!(cfg.ui.touchpad_speed, default_touchpad_speed());

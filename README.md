@@ -15,7 +15,7 @@ Browse releases with infinite scroll, read rich natively rendered READMEs with i
 
 - **Truly native desktop performance** — Compiled Rust + Slint UI (~15 MB binary, low RAM footprint, instant startup) with crisp 2px pixel-bordered styling, Catppuccin Mocha default theme, and live [Omarchy](https://omarchy.org) `colors.toml` theme hot-reload.
 - **Five ecosystems, one storefront** — Switch seamlessly between **GitHub**, **Codeberg / Forgejo / Gitea** (including self-hosted), **GitLab** (including self-hosted), **Flathub**, and **AUR** from a single top bar.
-- **Transactional Linux installer** — Installs `AppImage`, `.tar.gz`/`.tar.xz`/`.tar.zst`/`.zip` ELF archives, standalone binaries, and `.flatpakref` / `.flatpak` (`flatpak --user`) with staging, validation, automatic rollback on failure, `.desktop` shortcut creation, `~/.local/bin` symlinks (protecting non-GitShelf user binaries), and clean uninstalls.
+- **Transactional Linux installer** — Installs `AppImage`, `.tar.gz`/`.tar.xz`/`.tar.zst`/`.zip` ELF archives, standalone binaries, and `.flatpakref` / `.flatpak` (`flatpak --user`) with size & SHA-256 verification (when digest metadata is provided), origin-scoped download auth, ZIP/TAR bomb & Zip-Slip limits, staging with full rollback (including icons, symlinks, and `.desktop` entries), `~/.local/bin` collision protection, and clean uninstalls.
 - **Native Storefront README Renderer** — Parses GFM + HTML5 (`comrak` + `scraper`) into native Slint widgets: headings, GitHub callout alerts (`[!NOTE]`, `[!TIP]`, `[!WARNING]`), copyable code blocks, tables, `<details>` accordions, progressive rendering for huge READMEs, and dark/light `<picture>`-aware inline images with fullscreen Lightbox.
 - **Built-in README translation** — Translate app descriptions and READMEs with DeepL, Google Translate, LibreTranslate, OpenAI-compatible LLMs, Yandex, or Microsoft while protecting fenced code blocks and caching results in SQLite.
 - **Multi-language UI** — American English (`EN`) by default, plus Russian (`RU`), Ukrainian (`UA`), and Chinese (`ZH`), with `AUTO` system locale detection and instant live switching in Settings.
@@ -98,8 +98,10 @@ GITSHELF_LANG=en gitshelf
 ## Development & Tests
 
 ```bash
-cargo test --all-features
-cargo clippy --all-targets --all-features -- -D warnings
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets --all-features -- -D warnings
+cargo check --locked --all-targets --all-features
+cargo test --locked --all-features
 ```
 
 Render headless UI screenshots without launching a window (requires `--features screenshots`):

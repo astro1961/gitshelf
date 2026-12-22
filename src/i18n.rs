@@ -75,10 +75,7 @@ impl Lang {
 
     pub fn from_locale_str(locale: &str) -> Self {
         let lower = locale.trim().to_ascii_lowercase();
-        let primary = lower
-            .split(['.', '@', '_', '-'])
-            .next()
-            .unwrap_or("");
+        let primary = lower.split(['.', '@', '_', '-']).next().unwrap_or("");
         match primary {
             "ru" => Self::Ru,
             "uk" | "ua" => Self::Ua,
@@ -245,14 +242,23 @@ impl Lang {
         }
     }
 
-    pub fn format_updates_toast(self, updates: usize, checked: usize, failed: usize) -> Option<(String, bool, bool)> {
+    pub fn format_updates_toast(
+        self,
+        updates: usize,
+        checked: usize,
+        failed: usize,
+    ) -> Option<(String, bool, bool)> {
         // Returns Some((message, is_error, is_warn))
         if updates > 0 {
             if failed > 0 {
                 let msg = match self {
                     Self::En => format!("Updates available: {updates} ({failed} failed)"),
-                    Self::Ru => format!("Доступно обновлений: {updates} (ошибок проверки: {failed})"),
-                    Self::Ua => format!("Доступно оновлень: {updates} (помилок перевірки: {failed})"),
+                    Self::Ru => {
+                        format!("Доступно обновлений: {updates} (ошибок проверки: {failed})")
+                    }
+                    Self::Ua => {
+                        format!("Доступно оновлень: {updates} (помилок перевірки: {failed})")
+                    }
                     Self::Zh => format!("有 {updates} 个可用更新（{failed} 项检查失败）"),
                 };
                 return Some((msg, false, true));
@@ -277,8 +283,12 @@ impl Lang {
         if failed > 0 {
             let msg = match self {
                 Self::En => format!("No updates among {checked} checked ({failed} errors)"),
-                Self::Ru => format!("Обновлений нет среди {checked} проверенных (ошибок: {failed})"),
-                Self::Ua => format!("Оновлень немає серед {checked} перевірених (помилок: {failed})"),
+                Self::Ru => {
+                    format!("Обновлений нет среди {checked} проверенных (ошибок: {failed})")
+                }
+                Self::Ua => {
+                    format!("Оновлень немає серед {checked} перевірених (помилок: {failed})")
+                }
                 Self::Zh => format!("已检查 {checked} 项无更新（{failed} 项错误）"),
             };
             return Some((msg, false, true));

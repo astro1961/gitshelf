@@ -198,8 +198,14 @@ pub fn select_release_assets(
 
     // Komi-Store AssetSelector 6-level comparator
     items.sort_by(|(os_a, a), (os_b, b)| {
-        let os_rank_a = os_order.iter().position(|x| x == &os_a.as_str()).unwrap_or(99);
-        let os_rank_b = os_order.iter().position(|x| x == &os_b.as_str()).unwrap_or(99);
+        let os_rank_a = os_order
+            .iter()
+            .position(|x| x == &os_a.as_str())
+            .unwrap_or(99);
+        let os_rank_b = os_order
+            .iter()
+            .position(|x| x == &os_b.as_str())
+            .unwrap_or(99);
         os_rank_a
             .cmp(&os_rank_b)
             .then_with(|| {
@@ -214,7 +220,12 @@ pub fn select_release_assets(
                 device_variant_rank(&b.asset.name).cmp(&device_variant_rank(&a.asset.name))
             })
             .then_with(|| b.asset.size.cmp(&a.asset.size))
-            .then_with(|| a.asset.name.to_lowercase().cmp(&b.asset.name.to_lowercase()))
+            .then_with(|| {
+                a.asset
+                    .name
+                    .to_lowercase()
+                    .cmp(&b.asset.name.to_lowercase())
+            })
     });
 
     items.into_iter().map(|(_, r)| r).collect()
@@ -230,11 +241,21 @@ pub fn match_architecture(asset_name: &str) -> ArchMatch {
     } else if has_any_token(
         &norm,
         &[
-            "aarch64", "arm64", "arm64-v8a", "armv8a", "armv8l", "armv8", "arm-v8", "v8a",
+            "aarch64",
+            "arm64",
+            "arm64-v8a",
+            "armv8a",
+            "armv8l",
+            "armv8",
+            "arm-v8",
+            "v8a",
         ],
     ) {
         ArchMatch::Known(SystemArch::Aarch64)
-    } else if has_any_token(&norm, &["i386", "i586", "i686", "ia32", "win32", "x86", "386"]) {
+    } else if has_any_token(
+        &norm,
+        &["i386", "i586", "i686", "ia32", "win32", "x86", "386"],
+    ) {
         ArchMatch::Known(SystemArch::X86)
     } else if has_any_token(
         &norm,
@@ -512,10 +533,11 @@ fn classify_asset(
     };
 
     let mut badge_parts: Vec<&str> = Vec::new();
-    if matches!((host_arch, match_architecture(&asset.name)),
+    if matches!(
+        (host_arch, match_architecture(&asset.name)),
         (SystemArch::X86_64, ArchMatch::Known(SystemArch::X86))
-        | (SystemArch::Aarch64, ArchMatch::Known(SystemArch::Arm)))
-    {
+            | (SystemArch::Aarch64, ArchMatch::Known(SystemArch::Arm))
+    ) {
         badge_parts.push("32-BIT");
     }
     if !os_display.is_empty() {
@@ -533,8 +555,9 @@ fn classify_asset(
         badge_parts.join(" · ")
     };
 
-    let compatible_linux =
-        (os == "linux" || os == "any") && native_linux_fmt && is_arch_compatible(&asset.name, host_arch);
+    let compatible_linux = (os == "linux" || os == "any")
+        && native_linux_fmt
+        && is_arch_compatible(&asset.name, host_arch);
 
     Some((
         os.to_string(),
@@ -557,9 +580,26 @@ pub fn asset_platform_of(lower: &str) -> &'static str {
         let is_alpine = has_any_token(
             &norm,
             &[
-                "linux", "amd64", "386", "armhf", "armel", "armv7l", "armv6l", "arm32", "riscv64",
-                "riscv", "s390x", "ppc64le", "ppc64", "powerpc", "mips64", "mips", "loong64",
-                "loongarch", "sparc64", "sparc",
+                "linux",
+                "amd64",
+                "386",
+                "armhf",
+                "armel",
+                "armv7l",
+                "armv6l",
+                "arm32",
+                "riscv64",
+                "riscv",
+                "s390x",
+                "ppc64le",
+                "ppc64",
+                "powerpc",
+                "mips64",
+                "mips",
+                "loong64",
+                "loongarch",
+                "sparc64",
+                "sparc",
             ],
         );
         return if is_alpine { "linux" } else { "android" };
@@ -596,7 +636,10 @@ pub fn asset_platform_of(lower: &str) -> &'static str {
     }
 
     let norm = lower.replace('_', "-");
-    if has_any_token(&norm, &["windows", "win64", "win32", "msvc", "mingw", "win"]) {
+    if has_any_token(
+        &norm,
+        &["windows", "win64", "win32", "msvc", "mingw", "win"],
+    ) {
         "windows"
     } else if has_any_token(&norm, &["darwin", "macos", "apple", "osx", "mac"]) {
         "macos"
@@ -635,9 +678,7 @@ fn has_any_token(norm: &str, tokens: &[&str]) -> bool {
 }
 
 fn is_standalone_binary(lower: &str) -> bool {
-    !lower.contains('.')
-        || lower.ends_with(".bin")
-        || lower.ends_with(".run")
+    !lower.contains('.') || lower.ends_with(".bin") || lower.ends_with(".run")
 }
 
 /// Rejects source code tarballs/zips (both explicitly marked `-src`/`-source` and
@@ -655,8 +696,10 @@ fn is_source_archive(lower: &str, os: &str, arch_match: ArchMatch) -> bool {
         return true;
     }
     if os == "any" && arch_match == ArchMatch::Universal {
-        let explicitly_universal =
-            has_any_token(&norm, &["universal", "noarch", "all-arch", "fat", "bin", "binary"]);
+        let explicitly_universal = has_any_token(
+            &norm,
+            &["universal", "noarch", "all-arch", "fat", "bin", "binary"],
+        );
         if !explicitly_universal {
             return true;
         }
@@ -752,7 +795,10 @@ mod tests {
 
     #[test]
     fn fluent_reader_windows_bundle_is_hidden_on_linux() {
-        let host = HostEnv { distro: LinuxDistro::Arch, arch: "x86_64".into() };
+        let host = HostEnv {
+            distro: LinuxDistro::Arch,
+            arch: "x86_64".into(),
+        };
         let zip = mk(1, "Fluent.Reader.Unpacked.1.3.2.x64.zip", 157000000);
         assert!(select_release_assets(&[zip], &host, true, false).is_empty());
     }
@@ -867,7 +913,12 @@ mod tests {
             distro: LinuxDistro::Debian,
             arch: "x86_64".into(),
         };
-        let deb = select_release_assets(&[mk(6, "app_1.0_amd64.deb", 9_000_000)], &deb_host, true, false);
+        let deb = select_release_assets(
+            &[mk(6, "app_1.0_amd64.deb", 9_000_000)],
+            &deb_host,
+            true,
+            false,
+        );
         assert_eq!(deb.len(), 1);
         assert_eq!(deb[0].kind, AssetKind::DebPackage);
         assert!(deb[0].compatible_linux);
@@ -876,7 +927,12 @@ mod tests {
             distro: LinuxDistro::Fedora,
             arch: "x86_64".into(),
         };
-        let rpm = select_release_assets(&[mk(7, "app-1.0.x86_64.rpm", 9_000_000)], &fed_host, true, false);
+        let rpm = select_release_assets(
+            &[mk(7, "app-1.0.x86_64.rpm", 9_000_000)],
+            &fed_host,
+            true,
+            false,
+        );
         assert_eq!(rpm.len(), 1);
         assert_eq!(rpm[0].kind, AssetKind::RpmPackage);
         assert!(rpm[0].compatible_linux);
@@ -901,7 +957,10 @@ mod tests {
     #[test]
     fn legacy_width_badge() {
         for (arch, legacy) in [("x86_64", "i686"), ("aarch64", "armv7")] {
-            let host = HostEnv { distro: LinuxDistro::Arch, arch: arch.into() };
+            let host = HostEnv {
+                distro: LinuxDistro::Arch,
+                arch: arch.into(),
+            };
             for suffix in [legacy, arch] {
                 let file = mk(1, &format!("tool-linux-{suffix}.AppImage"), 10000000);
                 let ranked = select_release_assets(&[file], &host, false, false);

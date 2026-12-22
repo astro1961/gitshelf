@@ -156,8 +156,12 @@ impl TranslateEngine {
 
         let resp = self
             .http
-            .post(endpoint).timeout(std::time::Duration::from_secs(25))
-            .header("Authorization", format!("DeepL-Auth-Key {}", cfg.api_key.trim()))
+            .post(endpoint)
+            .timeout(std::time::Duration::from_secs(25))
+            .header(
+                "Authorization",
+                format!("DeepL-Auth-Key {}", cfg.api_key.trim()),
+            )
             .json(&body)
             .send()
             .await
@@ -182,20 +186,25 @@ impl TranslateEngine {
     ) -> Result<Vec<String>> {
         // If API key is provided, use official Google Cloud Translation v2 API
         if !cfg.api_key.trim().is_empty() {
-            let endpoint = if cfg.endpoint.trim().is_empty()
-                || cfg.endpoint.contains("translate_a/single")
-            {
-                "https://translation.googleapis.com/language/translate/v2"
-            } else {
-                cfg.endpoint.trim()
-            };
+            let endpoint =
+                if cfg.endpoint.trim().is_empty() || cfg.endpoint.contains("translate_a/single") {
+                    "https://translation.googleapis.com/language/translate/v2"
+                } else {
+                    cfg.endpoint.trim()
+                };
             let url = format!("{endpoint}?key={}", cfg.api_key.trim());
             let body = json!({
                 "q": texts,
                 "target": cfg.target_lang.to_lowercase(),
                 "format": "text"
             });
-            let resp = self.http.post(url).timeout(std::time::Duration::from_secs(25)).json(&body).send().await?;
+            let resp = self
+                .http
+                .post(url)
+                .timeout(std::time::Duration::from_secs(25))
+                .json(&body)
+                .send()
+                .await?;
             if !resp.status().is_success() {
                 return Err(anyhow!("Google Cloud Translate HTTP {}", resp.status()));
             }
@@ -292,7 +301,12 @@ impl TranslateEngine {
         Ok(out)
     }
 
-    async fn google_gtx_single(&self, endpoint: &str, target_lang: &str, text: &str) -> Result<String> {
+    async fn google_gtx_single(
+        &self,
+        endpoint: &str,
+        target_lang: &str,
+        text: &str,
+    ) -> Result<String> {
         let resp = self
             .http
             .get(endpoint)
@@ -347,7 +361,13 @@ impl TranslateEngine {
             if !cfg.api_key.trim().is_empty() {
                 body["api_key"] = json!(cfg.api_key.trim());
             }
-            let resp = self.http.post(endpoint).timeout(std::time::Duration::from_secs(25)).json(&body).send().await?;
+            let resp = self
+                .http
+                .post(endpoint)
+                .timeout(std::time::Duration::from_secs(25))
+                .json(&body)
+                .send()
+                .await?;
             if !resp.status().is_success() {
                 return Err(anyhow!("LibreTranslate вернул HTTP {}", resp.status()));
             }
@@ -391,7 +411,11 @@ impl TranslateEngine {
             ]
         });
 
-        let mut req = self.http.post(endpoint).timeout(std::time::Duration::from_secs(25)).json(&body);
+        let mut req = self
+            .http
+            .post(endpoint)
+            .timeout(std::time::Duration::from_secs(25))
+            .json(&body);
         if !cfg.api_key.trim().is_empty() {
             req = req.header("Authorization", format!("Bearer {}", cfg.api_key.trim()));
         }
@@ -409,8 +433,8 @@ impl TranslateEngine {
             .trim_start_matches("```")
             .trim_end_matches("```")
             .trim();
-        let parsed: Vec<String> = serde_json::from_str(cleaned)
-            .context("LLM вернул невалидный JSON-массив перевода")?;
+        let parsed: Vec<String> =
+            serde_json::from_str(cleaned).context("LLM вернул невалидный JSON-массив перевода")?;
         if parsed.len() != texts.len() {
             return Err(anyhow!(
                 "LLM вернул {} строк вместо {}",
@@ -443,7 +467,8 @@ impl TranslateEngine {
         }
         let resp = self
             .http
-            .post(endpoint).timeout(std::time::Duration::from_secs(25))
+            .post(endpoint)
+            .timeout(std::time::Duration::from_secs(25))
             .header("Authorization", format!("Api-Key {}", cfg.api_key.trim()))
             .json(&body)
             .send()
@@ -479,7 +504,8 @@ impl TranslateEngine {
         let body: Vec<Value> = texts.iter().map(|t| json!({ "Text": t })).collect();
         let mut req = self
             .http
-            .post(url).timeout(std::time::Duration::from_secs(25))
+            .post(url)
+            .timeout(std::time::Duration::from_secs(25))
             .header("Ocp-Apim-Subscription-Key", cfg.api_key.trim())
             .json(&body);
         if !cfg.folder_id.trim().is_empty() {

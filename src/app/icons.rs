@@ -142,11 +142,8 @@ impl IconLoader {
                 let mut batch: Vec<(String, DecodedRgba)> = Vec::new();
                 loop {
                     let wait_ms = if batch.is_empty() { 60_000 } else { 60 };
-                    match tokio::time::timeout(
-                        std::time::Duration::from_millis(wait_ms),
-                        rx.recv(),
-                    )
-                    .await
+                    match tokio::time::timeout(std::time::Duration::from_millis(wait_ms), rx.recv())
+                        .await
                     {
                         Ok(Some(item)) => {
                             batch.push(item);

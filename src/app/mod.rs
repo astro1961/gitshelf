@@ -355,13 +355,11 @@ pub fn update_accounts_summary_ui(win: &MainWindow, lang: Lang) {
         .collect::<String>()
         .to_uppercase();
     win.set_profile_login(primary_login.into());
-    win.set_profile_initials(
-        if !any || initials.is_empty() {
-            "GS".into()
-        } else {
-            initials.into()
-        },
-    );
+    win.set_profile_initials(if !any || initials.is_empty() {
+        "GS".into()
+    } else {
+        initials.into()
+    });
 
     let summary = if any {
         format!(
@@ -405,7 +403,10 @@ pub fn open_external_url(url: &str) {
 
 pub fn copy_to_clipboard(text: &str) {
     use std::io::Write;
-    for (cmd, args) in [("wl-copy", &[][..]), ("xclip", &["-selection", "clipboard"][..])] {
+    for (cmd, args) in [
+        ("wl-copy", &[][..]),
+        ("xclip", &["-selection", "clipboard"][..]),
+    ] {
         if let Ok(mut child) = std::process::Command::new(cmd)
             .args(args)
             .stdin(std::process::Stdio::piped())
@@ -454,6 +455,9 @@ mod clipboard_tests {
             sanitize_single_line_paste("\r\ntoken-part1\ntoken-part2\r\n"),
             "token-part1token-part2"
         );
-        assert_eq!(sanitize_single_line_paste("rust cli tool\n"), "rust cli tool");
+        assert_eq!(
+            sanitize_single_line_paste("rust cli tool\n"),
+            "rust cli tool"
+        );
     }
 }

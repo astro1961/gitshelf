@@ -41,12 +41,23 @@ impl AppSummary {
                 && !self.avatar_url.contains("s=")
                 && !self.avatar_url.contains("size=")
             {
-                let sep = if self.avatar_url.contains('?') { '&' } else { '?' };
+                let sep = if self.avatar_url.contains('?') {
+                    '&'
+                } else {
+                    '?'
+                };
                 return format!("{}{}s=96", self.avatar_url, sep);
             }
             return self.avatar_url.clone();
         }
-        if !self.owner.contains('/') && !matches!(self.owner.as_str(), crate::sources::FLATHUB | crate::aur::AUR) && !self.owner.is_empty() && self.owner != "local" {
+        if !self.owner.contains('/')
+            && !matches!(
+                self.owner.as_str(),
+                crate::sources::FLATHUB | crate::aur::AUR
+            )
+            && !self.owner.is_empty()
+            && self.owner != "local"
+        {
             return format!("https://github.com/{}.png?size=96", self.owner);
         }
         String::new()
@@ -303,13 +314,13 @@ pub enum ReadmeBlockKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadmeBlock {
     pub kind: ReadmeBlockKind,
-    pub level: i32,          // Heading level (1..6), list indent, or 1 for table header row
-    pub text: String,        // Primary text (or summary for Details, or pipe-separated cells for TableRow)
-    pub secondary: String,   // Language for CodeBlock, callout type (NOTE/TIP/WARNING), body for Details, alt for Image
-    pub url: String,         // Image URL or link
-    pub dark_url: String,    // Dark-mode variant URL when present
-    pub checked: i32,        // -1 none, 0 unchecked, 1 checked (GFM tasklists)
-    pub translatable: bool,  // False for CodeBlock / BadgeStrip / Hr / Image
+    pub level: i32,   // Heading level (1..6), list indent, or 1 for table header row
+    pub text: String, // Primary text (or summary for Details, or pipe-separated cells for TableRow)
+    pub secondary: String, // Language for CodeBlock, callout type (NOTE/TIP/WARNING), body for Details, alt for Image
+    pub url: String,       // Image URL or link
+    pub dark_url: String,  // Dark-mode variant URL when present
+    pub checked: i32,      // -1 none, 0 unchecked, 1 checked (GFM tasklists)
+    pub translatable: bool, // False for CodeBlock / BadgeStrip / Hr / Image
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

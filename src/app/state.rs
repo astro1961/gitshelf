@@ -256,8 +256,7 @@ impl AppState {
                         self.feed.seen_keys.insert(a.full_name().to_lowercase());
                     }
                 }
-                let has_more =
-                    build_github_search_plan(&self.filter, live_search, None).is_some();
+                let has_more = build_github_search_plan(&self.filter, live_search, None).is_some();
                 self.feed.cursor.reset(has_more);
             }
         }
@@ -738,18 +737,18 @@ pub fn refresh_catalog_badges_from_state(
     let (full_snap, badge_map, updates_count) = {
         let s = state_arc.lock().unwrap();
         if s.filter.nav_section == "installed" {
-            (Some(snapshot_catalog_ui(&s, Some(icons))), HashMap::new(), 0)
+            (
+                Some(snapshot_catalog_ui(&s, Some(icons))),
+                HashMap::new(),
+                0,
+            )
         } else {
             let map: HashMap<String, (bool, bool)> = s
                 .installed_map
                 .iter()
                 .map(|(k, v)| (k.clone(), (true, v.has_update())))
                 .collect();
-            let upd_cnt = s
-                .installed_map
-                .values()
-                .filter(|i| i.has_update())
-                .count() as i32;
+            let upd_cnt = s.installed_map.values().filter(|i| i.has_update()).count() as i32;
             (None, map, upd_cnt)
         }
     };
@@ -880,7 +879,11 @@ pub fn refresh_selected_release_assets(
     win.set_detail_asset_header(header.into());
     win.set_detail_show_all_platforms(state.show_all_platforms);
 
-    let Some(rel) = state.filtered_releases.get(state.selected_release_idx).cloned() else {
+    let Some(rel) = state
+        .filtered_releases
+        .get(state.selected_release_idx)
+        .cloned()
+    else {
         state.ranked_assets.clear();
         win.set_detail_assets(ModelRc::from(Rc::new(VecModel::<SharedString>::default())));
         win.set_detail_install_label(s.detail_install_readme.into());
@@ -1012,10 +1015,7 @@ pub fn update_selected_asset_cta(win: &MainWindow, state: &AppState) {
 
 pub fn sync_source_only_ui(win: &MainWindow, state: &AppState, is_source_only: bool) {
     let guide = &state.readme_doc.install_guide;
-    let is_aur = state
-        .current_app
-        .as_ref()
-        .is_some_and(|a| a.owner == AUR);
+    let is_aur = state.current_app.as_ref().is_some_and(|a| a.owner == AUR);
     win.set_detail_source_only(is_source_only && !is_aur);
     win.set_detail_has_install_guide(!guide.blocks.is_empty());
     win.set_detail_install_command(guide.primary_command().into());

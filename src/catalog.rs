@@ -10,8 +10,8 @@ pub fn load_seed_catalog() -> Vec<AppSummary> {
 pub struct CatalogFilter {
     pub nav_section: String, // "discover" | "new" | "popular" | "starred" | "installed"
     pub platform: String,    // "all" | "linux" | "windows" | "macos" | "android"
-    pub category: String,    // "all" | "ai" | "dev" | "privacy" | "network" | "media" | "reading" | "social" | "utils"
-    pub sort_by: String,     // "popular" | "stars" | "updated"
+    pub category: String, // "all" | "ai" | "dev" | "privacy" | "network" | "media" | "reading" | "social" | "utils"
+    pub sort_by: String,  // "popular" | "stars" | "updated"
     pub query: String,
 }
 
@@ -44,9 +44,7 @@ pub fn filter_catalog(apps: &[AppSummary], filter: &CatalogFilter) -> Vec<AppSum
             {
                 return false;
             }
-            if filter.category != "all"
-                && !app.category.eq_ignore_ascii_case(&filter.category)
-            {
+            if filter.category != "all" && !app.category.eq_ignore_ascii_case(&filter.category) {
                 return false;
             }
             if !q.is_empty() {
@@ -182,7 +180,9 @@ pub fn build_github_search_plan(
             parts.push("stars:>20".into());
             if filter.sort_by == "stars" {
                 if let Some(max) = star_cursor {
-                    if max <= 20 { return None; }
+                    if max <= 20 {
+                        return None;
+                    }
                     parts.pop();
                     parts.push(format!("stars:21..{max}"));
                 }
@@ -269,10 +269,19 @@ impl SearchWindowCursor {
     pub fn search_plan(&self, filter: &CatalogFilter, live: bool) -> Option<CatalogSearchPlan> {
         let mut plan = build_github_search_plan(filter, live, self.star_cursor)?;
         if let Some(&(start, end)) = self.created_ranges.last() {
-            let date = |t| chrono::DateTime::from_timestamp(t, 0).unwrap()
-                .format("%Y-%m-%dT%H:%M:%SZ").to_string();
+            let date = |t| {
+                chrono::DateTime::from_timestamp(t, 0)
+                    .unwrap()
+                    .format("%Y-%m-%dT%H:%M:%SZ")
+                    .to_string()
+            };
             let (base, _) = plan.query.rsplit_once(" stars:")?;
-            plan.query = format!("{base} stars:{} created:{}..{}", self.star_cursor?, date(start), date(end));
+            plan.query = format!(
+                "{base} stars:{} created:{}..{}",
+                self.star_cursor?,
+                date(start),
+                date(end)
+            );
         }
         Some(plan)
     }
@@ -330,7 +339,11 @@ impl SearchWindowCursor {
         } else if supports_star_cursor && reached_window_cap {
             self.window_min_stars.and_then(|min| {
                 if self.star_cursor == Some(min) {
-                    if filter.query.split_whitespace().any(|q| q.starts_with("created:")) {
+                    if filter
+                        .query
+                        .split_whitespace()
+                        .any(|q| q.starts_with("created:"))
+                    {
                         return min.checked_sub(1);
                     }
                     self.split_dates(0, chrono::Utc::now().timestamp());
@@ -399,7 +412,9 @@ mod tests {
         // All platform + category combinations must avoid parentheses (unsupported by GitHub REST Search)
         // and stay <= 4 boolean operators (OR / -).
         for plat in ["all", "linux", "windows", "macos", "android"] {
-            for cat in ["all", "ai", "dev", "privacy", "network", "media", "reading", "social", "utils"] {
+            for cat in [
+                "all", "ai", "dev", "privacy", "network", "media", "reading", "social", "utils",
+            ] {
                 let cf = CatalogFilter {
                     platform: plat.into(),
                     category: cat.into(),

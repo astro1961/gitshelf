@@ -249,7 +249,8 @@ pub fn run_headless_screenshot(out_path: &str, view: &str, lang_code: &str) -> R
                 SharedString::from("MACOS"),
             ]))));
             main_win.set_detail_asset_header(
-                lang.format_asset_header_for_host(&state.host.label()).into(),
+                lang.format_asset_header_for_host(&state.host.label())
+                    .into(),
             );
             main_win.set_detail_license("MIT".into());
             main_win.set_detail_pushed(
@@ -280,7 +281,8 @@ pub fn run_headless_screenshot(out_path: &str, view: &str, lang_code: &str) -> R
             ]))));
 
             let sample_md = match lang {
-                Lang::Ru => r#"
+                Lang::Ru => {
+                    r#"
 # rtk — Rust Token Killer
 
 > [!NOTE]
@@ -291,8 +293,10 @@ pub fn run_headless_screenshot(out_path: &str, view: &str, lang_code: &str) -> R
 ```bash
 rtk init --global && rtk gain
 ```
-"#,
-                Lang::Ua => r#"
+"#
+                }
+                Lang::Ua => {
+                    r#"
 # rtk — Rust Token Killer
 
 > [!NOTE]
@@ -303,8 +307,10 @@ rtk init --global && rtk gain
 ```bash
 rtk init --global && rtk gain
 ```
-"#,
-                _ => r#"
+"#
+                }
+                _ => {
+                    r#"
 # rtk — Rust Token Killer
 
 > [!NOTE]
@@ -315,7 +321,8 @@ rtk init --global && rtk gain
 ```bash
 rtk init --global && rtk gain
 ```
-"#,
+"#
+                }
             };
             let doc = parse_readme(sample_md, &RepoContext::new("rtk-ai", "rtk", "main"));
             let (model, _) = to_ui_readme_blocks(&doc.overview_blocks, theme.is_light, None);

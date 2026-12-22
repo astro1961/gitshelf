@@ -427,7 +427,10 @@ impl GitLab {
 
     pub async fn set_starred(&self, owner: &str, repo: &str, star: bool) -> Result<()> {
         if self.token.is_none() {
-            return Err(anyhow!("Для звёзд GitLab войдите в {} в настройках", self.host));
+            return Err(anyhow!(
+                "Для звёзд GitLab войдите в {} в настройках",
+                self.host
+            ));
         }
         let project = self.project(owner, repo)?;
         let action = if star { "star" } else { "unstar" };
@@ -526,7 +529,8 @@ impl GitLab {
         };
         let files_resp = self
             .apply_auth(
-                crate::shared_http()?.get(format!("{project}/packages/{}/package_files", latest.id)),
+                crate::shared_http()?
+                    .get(format!("{project}/packages/{}/package_files", latest.id)),
             )
             .send()
             .await?;
@@ -572,7 +576,12 @@ impl GitLab {
         }))
     }
 
-    async fn readme(&self, project: &str, branch: &str, readme_url: Option<&str>) -> Result<String> {
+    async fn readme(
+        &self,
+        project: &str,
+        branch: &str,
+        readme_url: Option<&str>,
+    ) -> Result<String> {
         let mut candidates: Vec<String> = Vec::new();
         if let Some(url) = readme_url
             && let Some(file_name) = url.rsplit('/').next()
@@ -651,9 +660,7 @@ impl GitLab {
         };
 
         let mut notice = String::new();
-        let mut page = if !force_refresh
-            && let Some(cached) = load_cached(FRESH_CACHE_SECS).await
-        {
+        let mut page = if !force_refresh && let Some(cached) = load_cached(FRESH_CACHE_SECS).await {
             cached
         } else {
             let mut until = db
@@ -828,9 +835,7 @@ impl SourceProvider for GitLab {
 
         let mut releases = releases_res.unwrap_or_default();
         if let Ok(Some(pkg_rel)) = pkg_res {
-            let already_has_assets = releases
-                .first()
-                .is_some_and(|r| !r.assets.is_empty());
+            let already_has_assets = releases.first().is_some_and(|r| !r.assets.is_empty());
             if !already_has_assets {
                 releases.push(pkg_rel);
             }
@@ -946,7 +951,10 @@ mod tests {
         let prof = lab.fetch_profile().await.unwrap();
         assert!(prof.authenticated);
         assert_eq!(prof.login, "astro");
-        assert_eq!(prof.avatar_url, "https://git.example.org/uploads/avatar.png");
+        assert_eq!(
+            prof.avatar_url,
+            "https://git.example.org/uploads/avatar.png"
+        );
 
         Mock::given(method("POST"))
             .and(path("/api/v4/projects/team%2Fapp/star"))
@@ -986,10 +994,12 @@ mod tests {
             ])))
             .mount(&server)
             .await;
-        Mock::given(path("/api/v4/projects/team%2Fapp/repository/files/README.md/raw"))
-            .respond_with(ResponseTemplate::new(200).set_body_string("# App"))
-            .mount(&server)
-            .await;
+        Mock::given(path(
+            "/api/v4/projects/team%2Fapp/repository/files/README.md/raw",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_string("# App"))
+        .mount(&server)
+        .await;
         Mock::given(path("/api/v4/projects"))
             .and(query_param("starred", "true"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!([
@@ -1021,7 +1031,10 @@ mod tests {
         assert!(details.starred);
         assert_eq!(details.releases.len(), 1);
         assert_eq!(details.releases[0].tag_name, "1.2.0");
-        assert_eq!(details.releases[0].assets[0].name, "app-1.2.0-x86_64.AppImage");
+        assert_eq!(
+            details.releases[0].assets[0].name,
+            "app-1.2.0-x86_64.AppImage"
+        );
 
         assert_eq!(GitLab::normalize_host("https://gitlab.com/").unwrap(), "");
         assert_eq!(
@@ -1052,7 +1065,10 @@ mod tests {
 
         let err = lab.fetch_profile().await.unwrap_err().to_string();
         assert!(err.contains("403"), "unexpected error: {err}");
-        assert!(err.contains("requires [User: Read]"), "unexpected error: {err}");
+        assert!(
+            err.contains("requires [User: Read]"),
+            "unexpected error: {err}"
+        );
     }
 
     #[tokio::test]

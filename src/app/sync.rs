@@ -87,11 +87,9 @@ pub async fn run_updates_check(
             refresh_catalog_badges_from_state(&win, &st_ref, &ic_ref, &rt_ref);
             match res {
                 Ok(summary) => {
-                    if let Some((msg, is_error, is_warn)) = lang.format_updates_toast(
-                        summary.updates,
-                        summary.checked,
-                        summary.failed,
-                    ) {
+                    if let Some((msg, is_error, is_warn)) =
+                        lang.format_updates_toast(summary.updates, summary.checked, summary.failed)
+                    {
                         if summary.updates > 0 || manual {
                             let level = if is_error {
                                 ToastLevel::Error
@@ -175,11 +173,15 @@ pub fn spawn_background_sync(
                 )
             };
 
-            if upd_mins > 0 && last_updates.elapsed() >= Duration::from_secs(u64::from(upd_mins) * 60) {
+            if upd_mins > 0
+                && last_updates.elapsed() >= Duration::from_secs(u64::from(upd_mins) * 60)
+            {
                 last_updates = Instant::now();
                 run_updates_check(&gh, &db, &state, &icons, &rt_loop, &toast, &weak, false).await;
             }
-            if news_mins > 0 && last_news.elapsed() >= Duration::from_secs(u64::from(news_mins) * 60) {
+            if news_mins > 0
+                && last_news.elapsed() >= Duration::from_secs(u64::from(news_mins) * 60)
+            {
                 last_news = Instant::now();
                 run_news_refresh(&gh, &db, &state, &icons, &rt_loop, &weak).await;
             }

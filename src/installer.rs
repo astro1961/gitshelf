@@ -130,8 +130,10 @@ pub fn is_direct_managed_install(ranked: &RankedAsset) -> bool {
     }
     match ranked.kind {
         AssetKind::AppImage | AssetKind::Archive | AssetKind::Binary => true,
-        AssetKind::Flatpak => ranked.asset.name.to_lowercase().ends_with(".flatpakref")
-            || crate::flatpak::bundles_available(),
+        AssetKind::Flatpak => {
+            ranked.asset.name.to_lowercase().ends_with(".flatpakref")
+                || crate::flatpak::bundles_available()
+        }
         AssetKind::ArchPackage | AssetKind::DebPackage | AssetKind::RpmPackage => false,
         _ => false,
     }
@@ -189,7 +191,9 @@ pub fn parse_flatpakref(content: &str) -> Result<FlatpakRefSpec> {
     }
     let app_name = name.ok_or_else(|| anyhow!("В .flatpakref не найдено поле Name"))?;
     if !is_safe_flatpak_token(&app_name) || !app_name.contains('.') {
-        return Err(anyhow!("Некорректный идентификатор Flatpak Name: {app_name}"));
+        return Err(anyhow!(
+            "Некорректный идентификатор Flatpak Name: {app_name}"
+        ));
     }
     if let Some(ref b) = branch
         && !is_safe_flatpak_token(b)
@@ -552,7 +556,8 @@ impl AppInstaller {
                 .strip_prefix("sha256:")
                 .or_else(|| trimmed.strip_prefix("SHA256:"))?;
             let hex = rest.trim();
-            (hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())).then(|| hex.to_ascii_lowercase())
+            (hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+                .then(|| hex.to_ascii_lowercase())
         });
         let mut created = false;
         let result = tokio::select! {
@@ -697,7 +702,15 @@ impl AppInstaller {
         app_dir: &Path,
         cfg: &InstallConfig,
     ) -> Result<InstalledApp> {
-        self.install_downloaded_file_with_icon(app, version, ranked, downloaded_file, app_dir, cfg, None)
+        self.install_downloaded_file_with_icon(
+            app,
+            version,
+            ranked,
+            downloaded_file,
+            app_dir,
+            cfg,
+            None,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -726,10 +739,7 @@ impl AppInstaller {
 
         let slug = app_slug(&app.owner, &app.repo, "-");
         let tag = unique_temp_tag();
-        let stage_root = self
-            .paths
-            .apps_root
-            .join(format!(".tx-stage-{slug}-{tag}"));
+        let stage_root = self.paths.apps_root.join(format!(".tx-stage-{slug}-{tag}"));
         fs::create_dir_all(&stage_root)?;
         let _stage_guard = DirCleanupGuard(stage_root.clone());
 
@@ -902,7 +912,8 @@ impl AppInstaller {
             .join(format!(".tx-backup-{slug}-{tag}"));
         let had_existing_app_dir = app_dir.exists();
         if had_existing_app_dir {
-            fs::rename(app_dir, &backup_dir).context("не удалось создать бэкап предыдущей версии")?;
+            fs::rename(app_dir, &backup_dir)
+                .context("не удалось создать бэкап предыдущей версии")?;
         }
 
         let commit_res: Result<InstalledApp> = (|| {
@@ -1013,8 +1024,12 @@ impl AppInstaller {
             crate::flatpak::bundle_ref(downloaded_file)?
         } else {
             let spec = parse_flatpakref(&fs::read_to_string(downloaded_file)?)?;
-            if app.owner == crate::sources::FLATHUB && (spec.name != app.repo || spec.branch.as_deref() != Some("stable")) {
-                return Err(anyhow!("Идентификатор или ветка Flatpak не совпадает с карточкой Flathub"));
+            if app.owner == crate::sources::FLATHUB
+                && (spec.name != app.repo || spec.branch.as_deref() != Some("stable"))
+            {
+                return Err(anyhow!(
+                    "Идентификатор или ветка Flatpak не совпадает с карточкой Flathub"
+                ));
             }
             match spec.branch {
                 Some(b) => format!("{}//{b}", spec.name),
@@ -1022,10 +1037,11 @@ impl AppInstaller {
             }
         };
 
-        if app.owner == crate::sources::FLATHUB && self.db.get_installed(&app.full_name())?.is_some() {
+        if app.owner == crate::sources::FLATHUB
+            && self.db.get_installed(&app.full_name())?.is_some()
+        {
             run_flatpak_install(
-                std::process::Command::new("flatpak")
-                    .args(["update", "--user", "-y", &query_ref]),
+                std::process::Command::new("flatpak").args(["update", "--user", "-y", &query_ref]),
             )?;
         } else {
             run_flatpak_install(
@@ -1225,7 +1241,9 @@ impl AppInstaller {
         let other_apps: Vec<InstalledApp> = self
             .db
             .list_installed()
-            .context("не удалось прочитать список установленных приложений для проверки общих каталогов")?
+            .context(
+                "не удалось прочитать список установленных приложений для проверки общих каталогов",
+            )?
             .into_iter()
             .filter(|a| !a.full_name.eq_ignore_ascii_case(full_name))
             .collect();
@@ -1294,8 +1312,13 @@ impl AppInstaller {
         if app.exec_path.is_empty() || !Path::new(&app.exec_path).exists() {
             return Err(anyhow!("Исполняемый файл не найден: {}", app.exec_path));
         }
-        if app.install_kind == AssetKind::Archive.label() && !is_elf_executable(Path::new(&app.exec_path)) {
-            return Err(anyhow!("Несовместимый файл. Переустановите приложение из Linux-сборки для {}", std::env::consts::ARCH));
+        if app.install_kind == AssetKind::Archive.label()
+            && !is_elf_executable(Path::new(&app.exec_path))
+        {
+            return Err(anyhow!(
+                "Несовместимый файл. Переустановите приложение из Linux-сборки для {}",
+                std::env::consts::ARCH
+            ));
         }
         let cli_mode = terminal_mode(&app.full_name).or_else(|| {
             if app.install_kind == AssetKind::Binary.label()
@@ -1317,9 +1340,12 @@ impl AppInstaller {
             }
             cmd
         };
-        let mut child = command.spawn()
+        let mut child = command
+            .spawn()
             .with_context(|| format!("не удалось запустить {}", app.exec_path))?;
-        std::thread::spawn(move || { let _ = child.wait(); });
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
         Ok(())
     }
 }
@@ -1335,7 +1361,7 @@ impl Default for ArchiveLimits {
     fn default() -> Self {
         Self {
             max_entries: 10_000,
-            max_file_bytes: 1024 * 1024 * 1024,      // 1 GiB per file
+            max_file_bytes: 1024 * 1024 * 1024, // 1 GiB per file
             max_total_bytes: 2 * 1024 * 1024 * 1024, // 2 GiB total extracted
         }
     }
@@ -1368,7 +1394,8 @@ pub fn extract_archive_safe_with_limits(
         let mut total_written = 0u64;
         for i in 0..archive.len() {
             let mut entry = archive.by_index(i)?;
-            let Some(rel) = sanitize_rel_path_allow_root_dir(Path::new(entry.name()), entry.is_dir())?
+            let Some(rel) =
+                sanitize_rel_path_allow_root_dir(Path::new(entry.name()), entry.is_dir())?
             else {
                 continue;
             };
@@ -1516,8 +1543,7 @@ fn sanitize_rel_path_allow_root_dir(path: &Path, is_dir: bool) -> Result<Option<
 
 /// Rejects absolute paths and `..` parent traversal (Zip-Slip protection).
 pub fn sanitize_rel_path(path: &Path) -> Result<PathBuf> {
-    sanitize_rel_path_allow_root_dir(path, false)?
-        .ok_or_else(|| anyhow!("Пустой путь в архиве"))
+    sanitize_rel_path_allow_root_dir(path, false)?.ok_or_else(|| anyhow!("Пустой путь в архиве"))
 }
 
 pub fn find_elf_executables(dir: &Path) -> Vec<PathBuf> {
@@ -1535,9 +1561,14 @@ fn walk_dir_elf(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        let Ok(kind) = entry.file_type() else { continue };
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
         if kind.is_dir() {
-            if !matches!(entry.file_name().to_str(), Some("node_modules" | "prebuilds" | ".git")) {
+            if !matches!(
+                entry.file_name().to_str(),
+                Some("node_modules" | "prebuilds" | ".git")
+            ) {
                 walk_dir_elf(&path, out, depth + 1);
             }
         } else if kind.is_file() && is_elf_executable(&path) {
@@ -1547,11 +1578,21 @@ fn walk_dir_elf(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
 }
 
 fn is_elf_executable(path: &Path) -> bool {
-    let name = path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
-    if name.contains(".so.") || [".node", ".so", ".a", ".o", ".dll", ".exe"].iter().any(|ext| name.ends_with(ext)) {
+    let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_lowercase();
+    if name.contains(".so.")
+        || [".node", ".so", ".a", ".o", ".dll", ".exe"]
+            .iter()
+            .any(|ext| name.ends_with(ext))
+    {
         return false;
     }
-    let Ok(mut file) = File::open(path) else { return false };
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
     let mut header = [0u8; 32];
     if file.read_exact(&mut header).is_err() || !header.starts_with(b"\x7fELF") {
         return false;
@@ -1560,11 +1601,17 @@ fn is_elf_executable(path: &Path) -> bool {
     static HOST: std::sync::OnceLock<Option<[u8; 20]>> = std::sync::OnceLock::new();
     let Some(host) = HOST.get_or_init(|| {
         let mut bytes = [0; 20];
-        File::open("/proc/self/exe").ok()?.read_exact(&mut bytes).ok()?;
+        File::open("/proc/self/exe")
+            .ok()?
+            .read_exact(&mut bytes)
+            .ok()?;
         Some(bytes)
-    }) else { return false };
+    }) else {
+        return false;
+    };
     let entry_end = if header[4] == 2 { 32 } else { 28 };
-    header[4..7] == host[4..7] && header[18..20] == host[18..20]
+    header[4..7] == host[4..7]
+        && header[18..20] == host[18..20]
         && matches!(header[7], 0 | 3)
         && matches!(u16::from_ne_bytes([header[16], header[17]]), 2 | 3)
         && header[24..entry_end].iter().any(|b| *b != 0)
@@ -1628,7 +1675,8 @@ fn select_primary_binary(bins: &[PathBuf], repo_name: &str) -> Option<PathBuf> {
         name => name,
     };
     let mut matching = bins.iter().filter(|path| {
-        path.file_name().is_some_and(|name| name.eq_ignore_ascii_case(target))
+        path.file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case(target))
     });
     if let Some(first) = matching.next() {
         return matching.next().is_none().then(|| first.clone());
@@ -1743,7 +1791,14 @@ fn build_desktop_entry(
     category: &str,
     terminal: bool,
 ) -> String {
-    build_desktop_entry_raw_exec(name, comment, &format!("\"{exec}\""), icon, category, terminal)
+    build_desktop_entry_raw_exec(
+        name,
+        comment,
+        &format!("\"{exec}\""),
+        icon,
+        category,
+        terminal,
+    )
 }
 
 fn build_desktop_entry_raw_exec(
@@ -2065,7 +2120,11 @@ mod tests {
         let write = |name: &str, data: &[u8]| fs::write(dir.path().join(name), data).unwrap();
         write("linux-arm64.node", &bytes);
         write("build.sh", b"#!/bin/sh\n");
-        fs::set_permissions(dir.path().join("build.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(
+            dir.path().join("build.sh"),
+            fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
         bytes[18] ^= 1;
         write("foreign", &bytes);
         bytes[18] ^= 1;
@@ -2073,7 +2132,10 @@ mod tests {
         write("library", &bytes);
         assert!(find_elf_executables(dir.path()).is_empty());
         let bins = vec![PathBuf::from("helper"), PathBuf::from("bin/nvim")];
-        assert_eq!(select_primary_binary(&bins, "neovim"), Some(bins[1].clone()));
+        assert_eq!(
+            select_primary_binary(&bins, "neovim"),
+            Some(bins[1].clone())
+        );
         assert!(select_primary_binary(&bins, "other").is_none());
     }
 
@@ -2082,7 +2144,9 @@ mod tests {
         assert_eq!(terminal_mode("neovim/neovim"), Some(false));
         assert_eq!(terminal_mode("rtk-ai/rtk"), Some(true));
         assert_eq!(terminal_mode("other/neovim"), None);
-        assert!(build_desktop_entry("nvim", "", "/bin/nvim", "", "dev", true).contains("Terminal=true"));
+        assert!(
+            build_desktop_entry("nvim", "", "/bin/nvim", "", "dev", true).contains("Terminal=true")
+        );
     }
 
     fn sample_app() -> AppSummary {
@@ -2253,7 +2317,10 @@ mod tests {
             .unwrap();
         let symlink_path = paths.bin_dir.join("rtk");
         assert!(Path::new(&v1.exec_path).exists());
-        assert_eq!(fs::read_link(&symlink_path).unwrap(), PathBuf::from(&v1.exec_path));
+        assert_eq!(
+            fs::read_link(&symlink_path).unwrap(),
+            PathBuf::from(&v1.exec_path)
+        );
 
         // Attempt 1: Corrupt archive update
         let bad_tar = dir.path().join("rtk-v2-corrupt.tar.gz");
@@ -2280,7 +2347,10 @@ mod tests {
         );
         // Previous working v1.0.0 must remain completely intact!
         assert!(Path::new(&v1.exec_path).exists());
-        assert_eq!(fs::read_link(&symlink_path).unwrap(), PathBuf::from(&v1.exec_path));
+        assert_eq!(
+            fs::read_link(&symlink_path).unwrap(),
+            PathBuf::from(&v1.exec_path)
+        );
         assert_eq!(
             db.get_installed("rtk-ai/rtk").unwrap().unwrap().version,
             "v1.0.0"
@@ -2445,7 +2515,10 @@ IsRuntime=true
             kind: AssetKind::Flatpak,
             ..arch_pkg.clone()
         };
-        assert_eq!(is_direct_managed_install(&fp_bundle), crate::flatpak::bundles_available());
+        assert_eq!(
+            is_direct_managed_install(&fp_bundle),
+            crate::flatpak::bundles_available()
+        );
 
         let fp_ref = RankedAsset {
             asset: ReleaseAsset {
@@ -2467,18 +2540,28 @@ IsRuntime=true
 
     #[tokio::test]
     async fn cancelled_download_removes_partial_file() {
-        use wiremock::{MockServer, Mock, ResponseTemplate, matchers::method};
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![1u8; 131072]))
-            .mount(&server).await;
+            .mount(&server)
+            .await;
         let dir = TempDir::new().unwrap();
         let db = StoreDb::open(&dir.path().join("inst.db")).unwrap();
         let installer = AppInstaller::new(db, InstallPaths::default_user()).unwrap();
         let path = dir.path().join("app.part");
         let token = CancellationToken::new();
-        let result = installer.download_file(&server.uri(), &path, 131072, None, None, token.clone(),
-            &|_| token.cancel()).await;
+        let result = installer
+            .download_file(
+                &server.uri(),
+                &path,
+                131072,
+                None,
+                None,
+                token.clone(),
+                &|_| token.cancel(),
+            )
+            .await;
         assert!(token.is_cancelled());
         assert!(result.is_err());
         assert!(!path.exists());
@@ -2704,7 +2787,10 @@ IsRuntime=true
                 &InstallConfig::default(),
             )
             .unwrap_err();
-        assert!(err.to_string().contains("Конфликт"), "unexpected err: {err}");
+        assert!(
+            err.to_string().contains("Конфликт"),
+            "unexpected err: {err}"
+        );
     }
 
     #[tokio::test]
@@ -2794,7 +2880,14 @@ IsRuntime=true
         let app = sample_app();
         let app_dir = paths.apps_root.join(app_slug(&app.owner, &app.repo, "__"));
         let inst = installer
-            .install_downloaded_file(&app, "v1.0.0", &ranked, &src_bin, &app_dir, &InstallConfig::default())
+            .install_downloaded_file(
+                &app,
+                "v1.0.0",
+                &ranked,
+                &src_bin,
+                &app_dir,
+                &InstallConfig::default(),
+            )
             .unwrap();
 
         fs::set_permissions(&app_dir, fs::Permissions::from_mode(0o555)).unwrap();
@@ -2880,11 +2973,7 @@ IsRuntime=true
             icons_dir: dir.path().join("icons"),
         };
         let installer = AppInstaller::new(db, paths).unwrap();
-        let auth = DownloadAuth::new(
-            "Authorization",
-            "Bearer secret-tok",
-            vec![trusted.uri()],
-        );
+        let auth = DownloadAuth::new("Authorization", "Bearer secret-tok", vec![trusted.uri()]);
 
         let dl = dir.path().join("dl");
         let make_asset = |name: &str, url: String| RankedAsset {
@@ -2974,7 +3063,10 @@ IsRuntime=true
         let out = dir.path().join("out-ok");
         fs::create_dir_all(&out).unwrap();
         extract_archive_safe(&tgz_path, &out).unwrap();
-        assert_eq!(fs::read(out.join("bin/tool")).unwrap(), b"hello from dot-root tar");
+        assert_eq!(
+            fs::read(out.join("bin/tool")).unwrap(),
+            b"hello from dot-root tar"
+        );
 
         // Single-file byte limit enforced
         let out_small = dir.path().join("out-small");
@@ -3083,7 +3175,11 @@ IsRuntime=true
         let ok_path = installer
             .download_asset_to_dir(
                 &dl,
-                &mk("good.bin", payload.len() as u64, Some(format!("sha256:{good_hex}"))),
+                &mk(
+                    "good.bin",
+                    payload.len() as u64,
+                    Some(format!("sha256:{good_hex}")),
+                ),
                 None,
                 CancellationToken::new(),
                 |_| {},
@@ -3110,7 +3206,11 @@ IsRuntime=true
         let err_sha = installer
             .download_asset_to_dir(
                 &dl,
-                &mk("wrong-sha.bin", payload.len() as u64, Some(format!("sha256:{bad_hex}"))),
+                &mk(
+                    "wrong-sha.bin",
+                    payload.len() as u64,
+                    Some(format!("sha256:{bad_hex}")),
+                ),
                 None,
                 CancellationToken::new(),
                 |_| {},
