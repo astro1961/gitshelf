@@ -746,6 +746,7 @@ mod tests {
             download_count: 1000,
             browser_download_url: format!("https://example.com/{name}"),
             content_type: "application/octet-stream".into(),
+            digest: None,
         }
     }
 

@@ -61,6 +61,9 @@ pub struct ReleaseAsset {
     pub download_count: u64,
     pub browser_download_url: String,
     pub content_type: String,
+    /// Optional digest from the forge API (e.g. `"sha256:<64-hex>"`).
+    #[serde(default)]
+    pub digest: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

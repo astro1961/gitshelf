@@ -30,10 +30,40 @@ use tokio_util::sync::CancellationToken;
 pub const SHORT_FEED_PREFETCH_THRESHOLD: usize = 15;
 pub const INITIAL_README_BLOCKS_LIMIT: usize = 100;
 
+#[derive(Clone, Debug)]
+pub struct StarredCursors {
+    pub gh_page: u32,
+    pub gh_more: bool,
+    pub gl_page: u32,
+    pub gl_more: bool,
+    pub fg_page: u32,
+    pub fg_more: bool,
+}
+
+impl Default for StarredCursors {
+    fn default() -> Self {
+        Self {
+            gh_page: 1,
+            gh_more: true,
+            gl_page: 1,
+            gl_more: true,
+            fg_page: 1,
+            fg_more: true,
+        }
+    }
+}
+
+impl StarredCursors {
+    pub fn has_any_more(&self) -> bool {
+        self.gh_more || self.gl_more || self.fg_more
+    }
+}
+
 #[derive(Default)]
 pub struct FeedState {
     pub generation: u64,
     pub cursor: SearchWindowCursor,
+    pub starred: StarredCursors,
     pub live_search: bool,
     pub force_refresh: bool,
     pub loading_more: bool,
@@ -251,6 +281,7 @@ impl AppState {
 
     pub fn reset_starred_feed(&mut self) {
         self.starred_apps.clear();
+        self.feed.starred = StarredCursors::default();
         self.reset_feed(false);
     }
 

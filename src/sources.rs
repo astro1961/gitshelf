@@ -206,6 +206,7 @@ fn details(v: &Value, id: &str) -> Details {
             download_count: 0,
             browser_download_url: format!("https://dl.flathub.org/repo/appstream/{id}.flatpakref"),
             content_type: "application/vnd.flatpak.ref".into(),
+            digest: None,
         }],
     };
     Details {

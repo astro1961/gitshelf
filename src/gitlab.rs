@@ -168,6 +168,7 @@ impl Release {
                 download_count: 0,
                 browser_download_url: url.into(),
                 content_type: "application/octet-stream".into(),
+                digest: None,
             });
         };
         for link in self.assets.links {
@@ -551,6 +552,7 @@ impl GitLab {
                         "{project}/packages/generic/{encoded_pkg}/{encoded_ver}/{encoded_file}"
                     ),
                     content_type: "application/octet-stream".into(),
+                    digest: None,
                 }
             })
             .collect();

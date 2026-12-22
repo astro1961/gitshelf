@@ -261,8 +261,11 @@ fn main() -> Result<()> {
                 let gen_id = st.detail_generation;
                 st.current_app = Some(found.clone());
                 st.releases.clear();
+                st.channel = "stable".into();
                 st.filtered_releases.clear();
+                st.selected_release_idx = 0;
                 st.ranked_assets.clear();
+                st.selected_asset_idx = 0;
                 st.show_all_platforms = false;
                 st.readme_doc = ReadmeDocument::default();
                 st.changelog_blocks.clear();
@@ -338,6 +341,7 @@ fn main() -> Result<()> {
                 }
                 w.set_detail_star_busy(false);
                 w.set_detail_translating(false);
+                w.set_detail_channel("stable".into());
                 w.set_detail_show_all_platforms(false);
                 w.set_detail_asset_header(host_hdr.into());
                 w.set_detail_versions(ModelRc::from(Rc::new(VecModel::<SharedString>::default())));
@@ -549,7 +553,7 @@ fn main() -> Result<()> {
             rt.spawn(async move {
                 const MAX_EMPTY_HOPS: u8 = 3;
                 for hop in 0..MAX_EMPTY_HOPS {
-                    let (nav, filter, page, cursor, live_search, force_refresh, cfg_snap) = {
+                    let (nav, filter, page, cursor, starred_cur, live_search, force_refresh, cfg_snap) = {
                         let s = st_c.lock().unwrap();
                         if s.feed.generation != feed_gen {
                             return;
@@ -559,6 +563,7 @@ fn main() -> Result<()> {
                             s.filter.clone(),
                             s.feed.cursor.next_page,
                             s.feed.cursor.clone(),
+                            s.feed.starred.clone(),
                             s.feed.live_search,
                             s.feed.force_refresh,
                             s.config.clone(),
@@ -566,69 +571,157 @@ fn main() -> Result<()> {
                     };
 
                     let mut notice = String::new();
+                    let mut next_starred_cur: Option<app::state::StarredCursors> = None;
                     let (res, supports_star_cursor) = if nav == "starred" {
-                        if page == 1 {
-                            let gl_opt = GitLab::from_config(&cfg_snap)
-                                .ok()
-                                .filter(GitLab::has_token);
-                            let fg_opt = Forge::from_config(&cfg_snap)
-                                .ok()
-                                .filter(Forge::has_token);
-                            let (gh_res, gl_res, fg_res) = tokio::join!(
-                                gh_c.fetch_user_starred_page(1, SEARCH_PER_PAGE),
-                                async {
+                        let gl_opt = GitLab::from_config(&cfg_snap)
+                            .ok()
+                            .filter(GitLab::has_token);
+                        let fg_opt = Forge::from_config(&cfg_snap)
+                            .ok()
+                            .filter(Forge::has_token);
+                        let gh_active = starred_cur.gh_more && gh_c.current_token().is_some();
+                        let gl_active = starred_cur.gl_more && gl_opt.is_some();
+                        let fg_active = starred_cur.fg_more && fg_opt.is_some();
+
+                        let (gh_res, gl_res, fg_res) = tokio::join!(
+                            async {
+                                if gh_active || (!gl_active && !fg_active && starred_cur.gh_more) {
+                                    Some(
+                                        gh_c.fetch_user_starred_page(
+                                            starred_cur.gh_page,
+                                            SEARCH_PER_PAGE,
+                                        )
+                                        .await,
+                                    )
+                                } else {
+                                    None
+                                }
+                            },
+                            async {
+                                if gl_active {
                                     match gl_opt {
-                                        Some(ref gl) => gl.fetch_user_starred_page(1, 50).await.ok(),
+                                        Some(ref gl) => Some(
+                                            gl.fetch_user_starred_page(starred_cur.gl_page, 50)
+                                                .await,
+                                        ),
                                         None => None,
                                     }
-                                },
-                                async {
+                                } else {
+                                    None
+                                }
+                            },
+                            async {
+                                if fg_active {
                                     match fg_opt {
-                                        Some(ref fg) => fg.fetch_user_starred_page(1, 50).await.ok(),
+                                        Some(ref fg) => Some(
+                                            fg.fetch_user_starred_page(starred_cur.fg_page, 50)
+                                                .await,
+                                        ),
                                         None => None,
                                     }
+                                } else {
+                                    None
                                 }
-                            );
-                            let merged = match gh_res {
-                                Ok(mut paged) => {
-                                    if let Some(gl) = gl_res {
-                                        paged.raw_count += gl.raw_count;
-                                        paged.items.extend(gl.items);
-                                    }
-                                    if let Some(fg) = fg_res {
-                                        paged.raw_count += fg.raw_count;
-                                        paged.items.extend(fg.items);
-                                    }
-                                    Ok(paged)
+                            }
+                        );
+
+                        let mut updated = starred_cur.clone();
+                        let mut merged_items = Vec::new();
+                        let mut merged_raw = 0usize;
+                        let mut any_ok = false;
+                        let mut first_err: Option<anyhow::Error> = None;
+
+                        match gh_res {
+                            Some(Ok(p)) => {
+                                any_ok = true;
+                                merged_raw += p.raw_count;
+                                merged_items.extend(p.items);
+                                if p.has_next_page && p.raw_count > 0 {
+                                    updated.gh_page = updated.gh_page.saturating_add(1);
+                                    updated.gh_more = true;
+                                } else {
+                                    updated.gh_more = false;
                                 }
-                                Err(err) => {
-                                    let mut fallback = Vec::new();
-                                    if let Some(gl) = gl_res {
-                                        fallback.extend(gl.items);
-                                    }
-                                    if let Some(fg) = fg_res {
-                                        fallback.extend(fg.items);
-                                    }
-                                    if fallback.is_empty() {
-                                        Err(err)
-                                    } else {
-                                        Ok(gitshelf::github::PagedRepos {
-                                            raw_count: fallback.len(),
-                                            items: fallback,
-                                            total_count: None,
-                                            has_next_page: false,
-                                            min_stars: None,
-                                        })
-                                    }
+                            }
+                            Some(Err(err)) => {
+                                updated.gh_more = false;
+                                first_err.get_or_insert(err);
+                            }
+                            None => {
+                                if gh_c.current_token().is_none() {
+                                    updated.gh_more = false;
                                 }
-                            };
-                            (merged, false)
-                        } else {
-                            (
-                                gh_c.fetch_user_starred_page(page, SEARCH_PER_PAGE).await,
-                                false,
-                            )
+                            }
                         }
+
+                        match gl_res {
+                            Some(Ok(p)) => {
+                                any_ok = true;
+                                merged_raw += p.raw_count;
+                                merged_items.extend(p.items);
+                                if p.has_next_page && p.raw_count > 0 {
+                                    updated.gl_page = updated.gl_page.saturating_add(1);
+                                    updated.gl_more = true;
+                                } else {
+                                    updated.gl_more = false;
+                                }
+                            }
+                            Some(Err(err)) => {
+                                updated.gl_more = false;
+                                first_err.get_or_insert(err);
+                            }
+                            None => {
+                                if gl_opt.is_none() {
+                                    updated.gl_more = false;
+                                }
+                            }
+                        }
+
+                        match fg_res {
+                            Some(Ok(p)) => {
+                                any_ok = true;
+                                merged_raw += p.raw_count;
+                                merged_items.extend(p.items);
+                                if p.has_next_page && p.raw_count > 0 {
+                                    updated.fg_page = updated.fg_page.saturating_add(1);
+                                    updated.fg_more = true;
+                                } else {
+                                    updated.fg_more = false;
+                                }
+                            }
+                            Some(Err(err)) => {
+                                updated.fg_more = false;
+                                first_err.get_or_insert(err);
+                            }
+                            None => {
+                                if fg_opt.is_none() {
+                                    updated.fg_more = false;
+                                }
+                            }
+                        }
+
+                        let has_more_any = updated.has_any_more();
+                        next_starred_cur = Some(updated);
+                        let merged = if any_ok {
+                            Ok(gitshelf::github::PagedRepos {
+                                raw_count: merged_raw,
+                                items: merged_items,
+                                total_count: None,
+                                has_next_page: has_more_any,
+                                min_stars: None,
+                            })
+                        } else if let Some(err) = first_err {
+                            Err(err)
+                        } else {
+                            Ok(gitshelf::github::PagedRepos {
+                                raw_count: 0,
+                                items: Vec::new(),
+                                total_count: Some(0),
+                                has_next_page: false,
+                                min_stars: None,
+                            })
+                        };
+                        (merged, false)
                     } else {
                         let result = if nav == "aur" {
                             aur.search(&filter, &cursor, live_search).await
@@ -703,7 +796,14 @@ fn main() -> Result<()> {
                                     let newly =
                                         merge_unique_apps(&mut seen, &mut s.starred_apps, paged.items);
                                     s.feed.seen_keys = seen;
-                                    if has_next && raw_count > 0 {
+                                    if let Some(next_st) = next_starred_cur.take() {
+                                        s.feed.starred = next_st;
+                                        s.feed.cursor.has_more = s.feed.starred.has_any_more();
+                                        if s.feed.cursor.has_more {
+                                            s.feed.cursor.next_page =
+                                                s.feed.cursor.next_page.saturating_add(1);
+                                        }
+                                    } else if has_next && raw_count > 0 {
                                         s.feed.cursor.next_page =
                                             s.feed.cursor.next_page.saturating_add(1);
                                         s.feed.cursor.has_more = true;

@@ -958,6 +958,8 @@ struct GhAsset {
     download_count: u64,
     browser_download_url: String,
     content_type: Option<String>,
+    #[serde(default)]
+    digest: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -994,6 +996,7 @@ impl From<GhRelease> for ReleaseInfo {
                     download_count: a.download_count,
                     browser_download_url: a.browser_download_url,
                     content_type: a.content_type.unwrap_or_default(),
+                    digest: a.digest,
                 })
                 .collect(),
         }

@@ -405,6 +405,7 @@ impl AppInstaller {
             &ranked.asset.browser_download_url,
             &download_path,
             ranked.asset.size,
+            ranked.asset.digest.as_deref(),
             auth_header.as_ref(),
             cancel.clone(),
             &on_progress,
@@ -516,6 +517,7 @@ impl AppInstaller {
             &ranked.asset.browser_download_url,
             &part_path,
             ranked.asset.size,
+            ranked.asset.digest.as_deref(),
             auth_header.as_ref(),
             cancel.clone(),
             &on_progress,
@@ -530,11 +532,13 @@ impl AppInstaller {
         commit_part_file_without_overwrite(&part_path, target_dir, &clean_name)
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn download_file<F>(
         &self,
         url: &str,
         dest: &Path,
         expected_size: u64,
+        expected_digest: Option<&str>,
         auth_header: Option<&DownloadAuth>,
         cancel: CancellationToken,
         on_progress: &F,
@@ -542,6 +546,14 @@ impl AppInstaller {
     where
         F: Fn(InstallProgress),
     {
+        let expected_sha256: Option<String> = expected_digest.and_then(|d| {
+            let trimmed = d.trim();
+            let rest = trimmed
+                .strip_prefix("sha256:")
+                .or_else(|| trimmed.strip_prefix("SHA256:"))?;
+            let hex = rest.trim();
+            (hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())).then(|| hex.to_ascii_lowercase())
+        });
         let mut created = false;
         let result = tokio::select! {
             biased;
@@ -600,18 +612,23 @@ impl AppInstaller {
                 if !resp.status().is_success() {
                     return Err(anyhow!("Сервер вернул HTTP {} при скачивании", resp.status()));
                 }
-                let total = resp.content_length().unwrap_or(expected_size);
+                let content_length = resp.content_length();
+                let total = content_length.unwrap_or(expected_size);
                 let mut file = tokio::fs::File::from_std(fs::File::create_new(dest)?);
                 created = true;
                 let mut stream = resp.bytes_stream();
                 let mut downloaded = 0u64;
                 let mut last_reported = 0u64;
                 let mut last_report_at = std::time::Instant::now();
+                let mut sha256 = expected_sha256.as_ref().map(|_| crate::http::Sha256::new());
                 const PROGRESS_INTERVAL: std::time::Duration = std::time::Duration::from_millis(40);
 
                 while let Some(chunk) = stream.next().await {
                     let bytes = chunk?;
                     file.write_all(&bytes).await?;
+                    if let Some(ref mut hasher) = sha256 {
+                        hasher.update(&bytes);
+                    }
                     downloaded += bytes.len() as u64;
                     let is_done = total > 0 && downloaded >= total;
                     let should_emit = is_done
@@ -637,6 +654,26 @@ impl AppInstaller {
                 file.flush().await?;
                 if cancel.is_cancelled() {
                     return Err(anyhow!("Загрузка отменена"));
+                }
+                if let Some(cl) = content_length
+                    && downloaded != cl
+                {
+                    return Err(anyhow!(
+                        "Неполная загрузка: получено {downloaded} байт из {cl} (Content-Length)"
+                    ));
+                }
+                if expected_size > 0 && downloaded != expected_size {
+                    return Err(anyhow!(
+                        "Размер загруженного файла ({downloaded} байт) не совпадает с ожидаемым ({expected_size} байт)"
+                    ));
+                }
+                if let (Some(expected_hex), Some(hasher)) = (expected_sha256.as_deref(), sha256) {
+                    let actual_hex = hasher.finalize_hex();
+                    if actual_hex != expected_hex {
+                        return Err(anyhow!(
+                            "Контрольная сумма SHA-256 не совпадает (ожидалось {expected_hex}, получено {actual_hex})"
+                        ));
+                    }
                 }
                 Ok(())
             } => result,
@@ -696,8 +733,10 @@ impl AppInstaller {
         fs::create_dir_all(&stage_root)?;
         let _stage_guard = DirCleanupGuard(stage_root.clone());
 
-        let icon_name_or_path = save_app_icon(&self.paths.icons_dir, &slug, icon_bytes)
-            .map(|p| p.to_string_lossy().to_string())
+        let icon_spec = prepare_app_icon_png(&self.paths.icons_dir, &slug, icon_bytes);
+        let icon_name_or_path = icon_spec
+            .as_ref()
+            .map(|(p, _)| p.to_string_lossy().to_string())
             .unwrap_or_else(|| "gitshelf".to_string());
 
         // Phase 1: Prepare & validate new version inside `stage_root` (old installation untouched)
@@ -841,6 +880,9 @@ impl AppInstaller {
         } else {
             None
         };
+        let prev_icon_bytes = icon_spec
+            .as_ref()
+            .and_then(|(icon_path, _)| fs::read(icon_path).ok());
 
         if let Some((ref link_path, _)) = symlink_spec {
             tracked_files.push(link_path.to_string_lossy().to_string());
@@ -869,6 +911,9 @@ impl AppInstaller {
 
             if let Some((ref link_path, ref target_path)) = symlink_spec {
                 replace_symlink_atomic(target_path, link_path)?;
+            }
+            if let Some((ref icon_path, ref png_bytes)) = icon_spec {
+                write_file_atomic(icon_path, png_bytes)?;
             }
             if let Some((ref desk_path, ref content)) = desktop_spec {
                 write_file_atomic(desk_path, content.as_bytes())?;
@@ -942,6 +987,13 @@ impl AppInstaller {
                         let _ = write_file_atomic(desk_path, prev_bytes);
                     } else if desk_path.exists() {
                         let _ = fs::remove_file(desk_path);
+                    }
+                }
+                if let Some((ref icon_path, _)) = icon_spec {
+                    if let Some(ref prev_bytes) = prev_icon_bytes {
+                        let _ = write_file_atomic(icon_path, prev_bytes);
+                    } else if icon_path.exists() {
+                        let _ = fs::remove_file(icon_path);
                     }
                 }
                 Err(err)
@@ -1173,7 +1225,7 @@ impl AppInstaller {
         let other_apps: Vec<InstalledApp> = self
             .db
             .list_installed()
-            .unwrap_or_default()
+            .context("не удалось прочитать список установленных приложений для проверки общих каталогов")?
             .into_iter()
             .filter(|a| !a.full_name.eq_ignore_ascii_case(full_name))
             .collect();
@@ -1637,13 +1689,20 @@ fn move_or_copy(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-fn save_app_icon(icons_dir: &Path, slug: &str, bytes: Option<&[u8]>) -> Option<PathBuf> {
+fn prepare_app_icon_png(
+    icons_dir: &Path,
+    slug: &str,
+    bytes: Option<&[u8]>,
+) -> Option<(PathBuf, Vec<u8>)> {
     let raw = bytes?;
     let decoded = crate::image_cache::decode_image_bytes(raw, 128).ok()?;
     let img = image::RgbaImage::from_raw(decoded.width, decoded.height, decoded.bytes)?;
+    let mut encoded = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(&mut encoded, image::ImageFormat::Png)
+        .ok()?;
     let out = icons_dir.join(format!("{slug}.png"));
-    img.save(&out).ok()?;
-    Some(out)
+    Some((out, encoded.into_inner()))
 }
 
 fn has_desktop_in_dir(dir: &Path) -> bool {
@@ -2099,6 +2158,7 @@ mod tests {
                 download_count: 10,
                 browser_download_url: String::new(),
                 content_type: String::new(),
+                digest: None,
             },
             kind: AssetKind::Archive,
             score: 140,
@@ -2171,6 +2231,7 @@ mod tests {
                 download_count: 1,
                 browser_download_url: String::new(),
                 content_type: String::new(),
+                digest: None,
             },
             kind: AssetKind::Archive,
             score: 140,
@@ -2283,6 +2344,7 @@ mod tests {
                 download_count: 1,
                 browser_download_url: String::new(),
                 content_type: String::new(),
+                digest: None,
             },
             kind: AssetKind::Archive,
             score: 140,
@@ -2364,6 +2426,7 @@ IsRuntime=true
                 download_count: 0,
                 browser_download_url: String::new(),
                 content_type: String::new(),
+                digest: None,
             },
             kind: AssetKind::ArchPackage,
             score: 120,
@@ -2414,7 +2477,7 @@ IsRuntime=true
         let installer = AppInstaller::new(db, InstallPaths::default_user()).unwrap();
         let path = dir.path().join("app.part");
         let token = CancellationToken::new();
-        let result = installer.download_file(&server.uri(), &path, 131072, None, token.clone(),
+        let result = installer.download_file(&server.uri(), &path, 131072, None, None, token.clone(),
             &|_| token.cancel()).await;
         assert!(token.is_cancelled());
         assert!(result.is_err());
@@ -2442,6 +2505,7 @@ IsRuntime=true
                 download_count: 0,
                 browser_download_url: String::new(),
                 content_type: String::new(),
+                digest: None,
             },
             kind: AssetKind::AppImage,
             score: 100,
@@ -2515,6 +2579,7 @@ IsRuntime=true
                 download_count: 1,
                 browser_download_url: format!("{}{endpoint}", server.uri()),
                 content_type: String::new(),
+                digest: None,
             },
             kind: AssetKind::AppImage,
             score: 150,
@@ -2608,6 +2673,7 @@ IsRuntime=true
                 download_count: 1,
                 browser_download_url: String::new(),
                 content_type: String::new(),
+                digest: None,
             },
             kind: AssetKind::Binary,
             score: 120,
@@ -2669,6 +2735,7 @@ IsRuntime=true
                 download_count: 1,
                 browser_download_url: format!("{}/pkg.pkg.tar.zst", server.uri()),
                 content_type: String::new(),
+                digest: None,
             },
             kind: AssetKind::ArchPackage,
             score: 120,
@@ -2715,6 +2782,7 @@ IsRuntime=true
                 download_count: 1,
                 browser_download_url: String::new(),
                 content_type: String::new(),
+                digest: None,
             },
             kind: AssetKind::Binary,
             score: 120,
@@ -2827,6 +2895,7 @@ IsRuntime=true
                 download_count: 1,
                 browser_download_url: url,
                 content_type: "application/octet-stream".into(),
+                digest: None,
             },
             kind: AssetKind::Binary,
             score: 100,
@@ -2962,5 +3031,171 @@ IsRuntime=true
         )
         .unwrap_err();
         assert!(err.to_string().contains("Суммарный распакованный размер"));
+    }
+
+    #[tokio::test]
+    async fn download_verifies_expected_size_and_sha256_digest() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        let payload = b"verified-release-binary-payload";
+        let mut h = crate::http::Sha256::new();
+        h.update(payload);
+        let good_hex = h.finalize_hex();
+
+        Mock::given(method("GET"))
+            .and(path("/ok.bin"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(payload.to_vec()))
+            .mount(&server)
+            .await;
+
+        let dir = TempDir::new().unwrap();
+        let db = StoreDb::open(&dir.path().join("inst.db")).unwrap();
+        let paths = InstallPaths {
+            apps_root: dir.path().join("apps"),
+            bin_dir: dir.path().join("bin"),
+            applications_dir: dir.path().join("applications"),
+            icons_dir: dir.path().join("icons"),
+        };
+        let installer = AppInstaller::new(db, paths).unwrap();
+        let dl = dir.path().join("dl");
+
+        let mk = |name: &str, size: u64, digest: Option<String>| RankedAsset {
+            asset: ReleaseAsset {
+                id: 1,
+                name: name.into(),
+                size,
+                download_count: 1,
+                browser_download_url: format!("{}/ok.bin", server.uri()),
+                content_type: "application/octet-stream".into(),
+                digest,
+            },
+            kind: AssetKind::Binary,
+            score: 100,
+            arch_tag: "x86_64".into(),
+            badge: "BIN".into(),
+            recommended: true,
+            compatible_linux: true,
+        };
+
+        // Valid size + valid sha256 succeeds
+        let ok_path = installer
+            .download_asset_to_dir(
+                &dl,
+                &mk("good.bin", payload.len() as u64, Some(format!("sha256:{good_hex}"))),
+                None,
+                CancellationToken::new(),
+                |_| {},
+            )
+            .await
+            .unwrap();
+        assert_eq!(fs::read(ok_path).unwrap(), payload);
+
+        // Wrong expected_size fails and leaves no partial file
+        let err_size = installer
+            .download_asset_to_dir(
+                &dl,
+                &mk("wrong-size.bin", payload.len() as u64 + 10, None),
+                None,
+                CancellationToken::new(),
+                |_| {},
+            )
+            .await
+            .unwrap_err();
+        assert!(err_size.to_string().contains("Размер загруженного файла"));
+
+        // Wrong sha256 digest fails and leaves no partial file
+        let bad_hex = "0".repeat(64);
+        let err_sha = installer
+            .download_asset_to_dir(
+                &dl,
+                &mk("wrong-sha.bin", payload.len() as u64, Some(format!("sha256:{bad_hex}"))),
+                None,
+                CancellationToken::new(),
+                |_| {},
+            )
+            .await
+            .unwrap_err();
+        assert!(err_sha.to_string().contains("SHA-256"));
+    }
+
+    #[test]
+    fn failed_update_rolls_back_icon_to_previous_version() {
+        let dir = TempDir::new().unwrap();
+        let db = StoreDb::open(&dir.path().join("inst.db")).unwrap();
+        let paths = InstallPaths {
+            apps_root: dir.path().join("apps"),
+            bin_dir: dir.path().join("bin"),
+            applications_dir: dir.path().join("applications"),
+            icons_dir: dir.path().join("icons"),
+        };
+        let installer = AppInstaller::new(db, paths.clone()).unwrap();
+        let app = sample_app();
+        let app_dir = paths.apps_root.join(app_slug(&app.owner, &app.repo, "__"));
+
+        let make_png = |rgba: [u8; 4]| -> Vec<u8> {
+            let img = image::RgbaImage::from_pixel(4, 4, image::Rgba(rgba));
+            let mut buf = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::ImageRgba8(img)
+                .write_to(&mut buf, image::ImageFormat::Png)
+                .unwrap();
+            buf.into_inner()
+        };
+
+        let icon_v1 = make_png([255, 0, 0, 255]);
+        let icon_v2 = make_png([0, 255, 0, 255]);
+        let src_bin = dir.path().join("rtk-v1");
+        fs::write(&src_bin, fs::read("/bin/true").unwrap()).unwrap();
+        let ranked = RankedAsset {
+            asset: ReleaseAsset {
+                id: 1,
+                name: "rtk".into(),
+                size: 100,
+                download_count: 1,
+                browser_download_url: String::new(),
+                content_type: String::new(),
+                digest: None,
+            },
+            kind: AssetKind::Binary,
+            score: 120,
+            arch_tag: "x86_64".into(),
+            badge: "BIN".into(),
+            recommended: true,
+            compatible_linux: true,
+        };
+        installer
+            .install_downloaded_file_with_icon(
+                &app,
+                "v1.0.0",
+                &ranked,
+                &src_bin,
+                &app_dir,
+                &InstallConfig::default(),
+                Some(&icon_v1),
+            )
+            .unwrap();
+
+        let slug = app_slug(&app.owner, &app.repo, "-");
+        let icon_path = paths.icons_dir.join(format!("{slug}.png"));
+        let saved_v1 = fs::read(&icon_path).unwrap();
+
+        // Fail Phase 1 on invalid binary with a new icon -> v1 icon must be untouched
+        let bad_bin = dir.path().join("rtk-bad");
+        fs::write(&bad_bin, b"not an elf").unwrap();
+        assert!(
+            installer
+                .install_downloaded_file_with_icon(
+                    &app,
+                    "v2.0.0",
+                    &ranked,
+                    &bad_bin,
+                    &app_dir,
+                    &InstallConfig::default(),
+                    Some(&icon_v2),
+                )
+                .is_err()
+        );
+        assert_eq!(fs::read(&icon_path).unwrap(), saved_v1);
     }
 }

@@ -503,10 +503,13 @@ impl TranslateEngine {
 }
 
 fn compute_cache_key(repo_key: &str, cfg: &TranslationConfig, sources: &[String]) -> String {
-    let mut parts: Vec<&str> = Vec::with_capacity(sources.len() + 3);
+    let mut parts: Vec<&str> = Vec::with_capacity(sources.len() + 6);
     parts.push(repo_key);
     parts.push(cfg.provider.as_id());
-    parts.push(&cfg.target_lang);
+    parts.push(cfg.target_lang.trim());
+    parts.push(cfg.endpoint.trim());
+    parts.push(cfg.model.trim());
+    parts.push(cfg.folder_id.trim());
     for s in sources {
         parts.push(s.as_str());
     }
@@ -634,5 +637,29 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(out, vec!["Первый блок", "Второй блок", "Третий блок"]);
+    }
+
+    #[test]
+    fn cache_key_varies_by_model_endpoint_and_folder_id() {
+        let base = TranslationConfig {
+            provider: TranslateProviderKind::OpenAi,
+            target_lang: "ru".into(),
+            endpoint: "https://api.openai.com/v1/chat/completions".into(),
+            model: "gpt-4o-mini".into(),
+            folder_id: "f1".into(),
+            ..Default::default()
+        };
+        let mut diff_model = base.clone();
+        diff_model.model = "gpt-4o".into();
+        let mut diff_endpoint = base.clone();
+        diff_endpoint.endpoint = "https://openrouter.ai/api/v1/chat/completions".into();
+        let mut diff_folder = base.clone();
+        diff_folder.folder_id = "f2".into();
+
+        let src = vec!["Hello world".to_string()];
+        let k_base = compute_cache_key("org/app", &base, &src);
+        assert_ne!(k_base, compute_cache_key("org/app", &diff_model, &src));
+        assert_ne!(k_base, compute_cache_key("org/app", &diff_endpoint, &src));
+        assert_ne!(k_base, compute_cache_key("org/app", &diff_folder, &src));
     }
 }

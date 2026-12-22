@@ -356,6 +356,7 @@ impl Release {
                     download_count: a.download_count.unwrap_or(0),
                     browser_download_url: a.browser_download_url,
                     content_type: "application/octet-stream".into(),
+                    digest: None,
                 })
                 .collect(),
         }
