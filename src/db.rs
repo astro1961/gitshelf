@@ -40,7 +40,7 @@ impl StoreDb {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let conn = Connection::open(path)
+        let mut conn = Connection::open(path)
             .with_context(|| format!("failed opening sqlite db at {}", path.display()))?;
         conn.execute_batch(
             "
@@ -92,7 +92,7 @@ impl StoreDb {
             );
 
             CREATE TABLE IF NOT EXISTS installed_apps (
-                full_name TEXT PRIMARY KEY,
+                full_name TEXT PRIMARY KEY COLLATE NOCASE,
                 name TEXT NOT NULL,
                 version TEXT NOT NULL,
                 asset_id INTEGER NOT NULL,
@@ -128,6 +128,52 @@ impl StoreDb {
                     [],
                 )?;
             }
+        }
+
+        // Idempotent migration: upgrade legacy case-sensitive `installed_apps` PK to `COLLATE NOCASE`
+        // while deduplicating any case-colliding entries (keeping the newest `installed_at`).
+        let table_sql: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'installed_apps'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or_default();
+        if !table_sql.to_ascii_uppercase().contains("COLLATE NOCASE") {
+            let tx = conn.transaction()?;
+            tx.execute_batch(
+                "
+                CREATE TABLE installed_apps_nocase (
+                    full_name TEXT PRIMARY KEY COLLATE NOCASE,
+                    name TEXT NOT NULL,
+                    version TEXT NOT NULL,
+                    asset_id INTEGER NOT NULL,
+                    asset_name TEXT NOT NULL,
+                    install_kind TEXT NOT NULL,
+                    exec_path TEXT NOT NULL,
+                    desktop_path TEXT NOT NULL,
+                    files_json TEXT NOT NULL,
+                    installed_at TEXT NOT NULL,
+                    latest_available TEXT NOT NULL DEFAULT '',
+                    description TEXT NOT NULL DEFAULT '',
+                    avatar_url TEXT NOT NULL DEFAULT ''
+                );
+                INSERT OR IGNORE INTO installed_apps_nocase (
+                    full_name, name, version, asset_id, asset_name, install_kind,
+                    exec_path, desktop_path, files_json, installed_at,
+                    latest_available, description, avatar_url
+                )
+                SELECT
+                    full_name, name, version, asset_id, asset_name, install_kind,
+                    exec_path, desktop_path, files_json, installed_at,
+                    latest_available, description, avatar_url
+                FROM installed_apps
+                ORDER BY installed_at DESC, rowid DESC;
+                DROP TABLE installed_apps;
+                ALTER TABLE installed_apps_nocase RENAME TO installed_apps;
+                ",
+            )?;
+            tx.commit()?;
         }
 
         Ok(Self {
@@ -397,7 +443,7 @@ impl StoreDb {
     pub fn set_latest_available(&self, full_name: &str, latest_tag: &str) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "UPDATE installed_apps SET latest_available = ?2 WHERE full_name = ?1",
+            "UPDATE installed_apps SET latest_available = ?2 WHERE full_name = ?1 COLLATE NOCASE",
             params![full_name, latest_tag],
         )?;
         Ok(())
@@ -406,7 +452,7 @@ impl StoreDb {
     pub fn remove_installed(&self, full_name: &str) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "DELETE FROM installed_apps WHERE full_name = ?1",
+            "DELETE FROM installed_apps WHERE full_name = ?1 COLLATE NOCASE",
             params![full_name],
         )?;
         Ok(())
@@ -702,5 +748,64 @@ mod tests {
         assert!(db.get_search_cache("search:test:1", 60).unwrap().is_none());
         // Installed apps must survive cache clear
         assert!(db.get_installed("rtk-ai/rtk").unwrap().is_some());
+    }
+
+    #[test]
+    fn installed_apps_is_case_insensitive_and_migrates_legacy_duplicates() {
+        let dir = TempDir::new().unwrap();
+        let db_path = dir.path().join("legacy.db");
+
+        // Create a legacy case-sensitive table with conflicting Org/App and org/app rows
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "
+                CREATE TABLE installed_apps (
+                    full_name TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    version TEXT NOT NULL,
+                    asset_id INTEGER NOT NULL,
+                    asset_name TEXT NOT NULL,
+                    install_kind TEXT NOT NULL,
+                    exec_path TEXT NOT NULL,
+                    desktop_path TEXT NOT NULL,
+                    files_json TEXT NOT NULL,
+                    installed_at TEXT NOT NULL,
+                    latest_available TEXT NOT NULL DEFAULT ''
+                );
+                INSERT INTO installed_apps VALUES (
+                    'Org/App', 'App', 'v1.0.0', 1, 'a', 'Binary', '/tmp/a1', '', '[]',
+                    '2026-01-01T00:00:00Z', 'v1.0.0'
+                );
+                INSERT INTO installed_apps VALUES (
+                    'org/app', 'App', 'v2.0.0', 2, 'a2', 'Binary', '/tmp/a2', '', '[]',
+                    '2026-06-01T00:00:00Z', 'v2.0.0'
+                );
+                ",
+            )
+            .unwrap();
+        }
+
+        let db = StoreDb::open(&db_path).unwrap();
+        let all = db.list_installed().unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].version, "v2.0.0");
+
+        // Case-mismatched upsert updates existing row instead of duplicating
+        let mut updated = all[0].clone();
+        updated.full_name = "ORG/APP".into();
+        updated.version = "v2.1.0".into();
+        db.upsert_installed(&updated).unwrap();
+        assert_eq!(db.list_installed().unwrap().len(), 1);
+        assert_eq!(db.get_installed("org/app").unwrap().unwrap().version, "v2.1.0");
+
+        // Case-mismatched set_latest_available and remove_installed work cleanly
+        db.set_latest_available("Org/App", "v3.0.0").unwrap();
+        assert_eq!(
+            db.get_installed("org/app").unwrap().unwrap().latest_available,
+            "v3.0.0"
+        );
+        db.remove_installed("Org/App").unwrap();
+        assert!(db.list_installed().unwrap().is_empty());
     }
 }

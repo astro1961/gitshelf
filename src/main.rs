@@ -2588,21 +2588,20 @@ fn main() -> Result<()> {
             let w_inner = w_weak.clone();
             rt_c.spawn(async move {
                 let res = match GitHubClient::import_from_gh_cli().await {
-                    Ok(tok) => {
-                        gh_inner.set_token(Some(tok.clone()));
-                        match gh_inner.fetch_profile().await {
-                            Ok(prof) => {
-                                let save_err = {
-                                    let mut s = st_inner.lock().unwrap();
-                                    s.config.github_token = tok;
-                                    s.feed.load_error = None;
-                                    s.config.save().err()
-                                };
-                                Ok((prof, save_err))
-                            }
-                            Err(e) => Err(e),
+                    Ok(tok) => match gh_inner.verify_token(&tok).await {
+                        Ok(prof) if prof.authenticated => {
+                            gh_inner.set_token(Some(tok.clone()));
+                            let save_err = {
+                                let mut s = st_inner.lock().unwrap();
+                                s.config.github_token = tok;
+                                s.feed.load_error = None;
+                                s.config.save().err()
+                            };
+                            Ok((prof, save_err))
                         }
-                    }
+                        Ok(_) => Err(anyhow::anyhow!("Токен gh CLI пустой")),
+                        Err(e) => Err(e),
+                    },
                     Err(e) => Err(e),
                 };
                 let st_ui = st_inner.clone();
@@ -2641,18 +2640,18 @@ fn main() -> Result<()> {
         win.on_verify_gh_token(move || {
             let token = w_weak
                 .upgrade()
-                .map(|w| w.get_set_gh_token().to_string())
+                .map(|w| w.get_set_gh_token().to_string().trim().to_string())
                 .unwrap_or_default();
-            gh_c.set_token(Some(token.clone()));
             let gh_inner = gh_c.clone();
             let st_inner = st.clone();
             let w_inner = w_weak.clone();
             rt_c.spawn(async move {
-                let res = gh_inner.fetch_profile().await;
+                let res = gh_inner.verify_token(&token).await;
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(w) = w_inner.upgrade() {
                         match res {
                             Ok(prof) if prof.authenticated => {
+                                gh_inner.set_token(Some(token.clone()));
                                 let (lang, save_err) = {
                                     let mut s = st_inner.lock().unwrap();
                                     s.config.github_token = token;

@@ -1272,7 +1272,32 @@ impl AppInstaller {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct ArchiveLimits {
+    pub max_entries: usize,
+    pub max_file_bytes: u64,
+    pub max_total_bytes: u64,
+}
+
+impl Default for ArchiveLimits {
+    fn default() -> Self {
+        Self {
+            max_entries: 10_000,
+            max_file_bytes: 1024 * 1024 * 1024,      // 1 GiB per file
+            max_total_bytes: 2 * 1024 * 1024 * 1024, // 2 GiB total extracted
+        }
+    }
+}
+
 pub fn extract_archive_safe(archive_path: &Path, dest_dir: &Path) -> Result<()> {
+    extract_archive_safe_with_limits(archive_path, dest_dir, ArchiveLimits::default())
+}
+
+pub fn extract_archive_safe_with_limits(
+    archive_path: &Path,
+    dest_dir: &Path,
+    limits: ArchiveLimits,
+) -> Result<()> {
     let lower = archive_path
         .file_name()
         .map(|n| n.to_string_lossy().to_lowercase())
@@ -1281,9 +1306,20 @@ pub fn extract_archive_safe(archive_path: &Path, dest_dir: &Path) -> Result<()> 
     if lower.ends_with(".zip") {
         let file = File::open(archive_path)?;
         let mut archive = zip::ZipArchive::new(file)?;
+        if archive.len() > limits.max_entries {
+            return Err(anyhow!(
+                "Архив превышает лимит числа файлов ({} > {})",
+                archive.len(),
+                limits.max_entries
+            ));
+        }
+        let mut total_written = 0u64;
         for i in 0..archive.len() {
             let mut entry = archive.by_index(i)?;
-            let rel = sanitize_rel_path(Path::new(entry.name()))?;
+            let Some(rel) = sanitize_rel_path_allow_root_dir(Path::new(entry.name()), entry.is_dir())?
+            else {
+                continue;
+            };
             let out_path = dest_dir.join(rel);
             if entry.is_dir() {
                 fs::create_dir_all(&out_path)?;
@@ -1292,7 +1328,13 @@ pub fn extract_archive_safe(archive_path: &Path, dest_dir: &Path) -> Result<()> 
                     fs::create_dir_all(parent)?;
                 }
                 let mut out_file = File::create(&out_path)?;
-                io::copy(&mut entry, &mut out_file)?;
+                copy_limited(
+                    &mut entry,
+                    &mut out_file,
+                    limits.max_file_bytes,
+                    &mut total_written,
+                    limits.max_total_bytes,
+                )?;
                 if let Some(mode) = entry.unix_mode() {
                     let _ = fs::set_permissions(&out_path, fs::Permissions::from_mode(mode));
                 }
@@ -1304,33 +1346,89 @@ pub fn extract_archive_safe(archive_path: &Path, dest_dir: &Path) -> Result<()> 
     let file = File::open(archive_path)?;
     if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
         let dec = flate2::read::GzDecoder::new(file);
-        unpack_tar_safe(tar::Archive::new(dec), dest_dir)
+        unpack_tar_safe(tar::Archive::new(dec), dest_dir, limits)
     } else if lower.ends_with(".tar.xz") || lower.ends_with(".txz") {
         let dec = xz2::read::XzDecoder::new(file);
-        unpack_tar_safe(tar::Archive::new(dec), dest_dir)
+        unpack_tar_safe(tar::Archive::new(dec), dest_dir, limits)
     } else if lower.ends_with(".tar.zst") {
         let dec = zstd::stream::read::Decoder::new(file)?;
-        unpack_tar_safe(tar::Archive::new(dec), dest_dir)
+        unpack_tar_safe(tar::Archive::new(dec), dest_dir, limits)
     } else {
         Err(anyhow!("Неподдерживаемый формат архива: {lower}"))
     }
 }
 
-fn unpack_tar_safe<R: Read>(mut archive: tar::Archive<R>, dest_dir: &Path) -> Result<()> {
+fn copy_limited<R: Read, W: io::Write>(
+    reader: &mut R,
+    writer: &mut W,
+    max_file_bytes: u64,
+    total_written: &mut u64,
+    max_total_bytes: u64,
+) -> Result<u64> {
+    let mut buf = [0u8; 32 * 1024];
+    let mut file_written = 0u64;
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        let chunk = n as u64;
+        file_written = file_written.saturating_add(chunk);
+        if file_written > max_file_bytes {
+            return Err(anyhow!(
+                "Файл в архиве превышает лимит размера ({} байт)",
+                max_file_bytes
+            ));
+        }
+        *total_written = total_written.saturating_add(chunk);
+        if *total_written > max_total_bytes {
+            return Err(anyhow!(
+                "Суммарный распакованный размер архива превышает лимит ({} байт)",
+                max_total_bytes
+            ));
+        }
+        writer.write_all(&buf[..n])?;
+    }
+    Ok(file_written)
+}
+
+fn unpack_tar_safe<R: Read>(
+    mut archive: tar::Archive<R>,
+    dest_dir: &Path,
+    limits: ArchiveLimits,
+) -> Result<()> {
+    let mut entries_seen = 0usize;
+    let mut total_written = 0u64;
     for entry_res in archive.entries()? {
+        entries_seen += 1;
+        if entries_seen > limits.max_entries {
+            return Err(anyhow!(
+                "Архив превышает лимит числа записей ({})",
+                limits.max_entries
+            ));
+        }
         let mut entry = entry_res?;
         let path = entry.path()?.into_owned();
-        let rel = sanitize_rel_path(&path)?;
+        let is_dir = entry.header().entry_type().is_dir();
+        let Some(rel) = sanitize_rel_path_allow_root_dir(&path, is_dir)? else {
+            continue;
+        };
         let out_path = dest_dir.join(rel);
 
-        if entry.header().entry_type().is_dir() {
+        if is_dir {
             fs::create_dir_all(&out_path)?;
         } else if entry.header().entry_type().is_file() {
             if let Some(parent) = out_path.parent() {
                 fs::create_dir_all(parent)?;
             }
             let mut out_file = File::create(&out_path)?;
-            io::copy(&mut entry, &mut out_file)?;
+            copy_limited(
+                &mut entry,
+                &mut out_file,
+                limits.max_file_bytes,
+                &mut total_written,
+                limits.max_total_bytes,
+            )?;
             if let Ok(mode) = entry.header().mode() {
                 let _ = fs::set_permissions(&out_path, fs::Permissions::from_mode(mode));
             }
@@ -1340,7 +1438,8 @@ fn unpack_tar_safe<R: Read>(mut archive: tar::Archive<R>, dest_dir: &Path) -> Re
 }
 
 /// Rejects absolute paths and `..` parent traversal (Zip-Slip protection).
-pub fn sanitize_rel_path(path: &Path) -> Result<PathBuf> {
+/// Allows an empty normalized path only for directory entries (such as `./` in tar archives).
+fn sanitize_rel_path_allow_root_dir(path: &Path, is_dir: bool) -> Result<Option<PathBuf>> {
     let mut clean = PathBuf::new();
     for comp in path.components() {
         match comp {
@@ -1355,9 +1454,18 @@ pub fn sanitize_rel_path(path: &Path) -> Result<PathBuf> {
         }
     }
     if clean.as_os_str().is_empty() {
+        if is_dir {
+            return Ok(None);
+        }
         return Err(anyhow!("Пустой путь в архиве"));
     }
-    Ok(clean)
+    Ok(Some(clean))
+}
+
+/// Rejects absolute paths and `..` parent traversal (Zip-Slip protection).
+pub fn sanitize_rel_path(path: &Path) -> Result<PathBuf> {
+    sanitize_rel_path_allow_root_dir(path, false)?
+        .ok_or_else(|| anyhow!("Пустой путь в архиве"))
 }
 
 pub fn find_elf_executables(dir: &Path) -> Vec<PathBuf> {
@@ -2763,5 +2871,96 @@ IsRuntime=true
             .await
             .unwrap();
         assert_eq!(fs::read(p3).unwrap(), b"EXT_OK");
+    }
+
+    #[test]
+    fn tar_root_dot_dir_extracts_safely_and_archive_limits_enforced() {
+        use flate2::Compression;
+        use flate2::write::GzEncoder;
+
+        let dir = TempDir::new().unwrap();
+        let tgz_path = dir.path().join("dot-root.tar.gz");
+        {
+            let f = File::create(&tgz_path).unwrap();
+            let enc = GzEncoder::new(f, Compression::fast());
+            let mut tar = tar::Builder::new(enc);
+
+            let mut root_hdr = tar::Header::new_gnu();
+            root_hdr.set_entry_type(tar::EntryType::Directory);
+            root_hdr.set_mode(0o755);
+            root_hdr.set_size(0);
+            root_hdr.set_cksum();
+            tar.append_data(&mut root_hdr, "./", io::empty()).unwrap();
+
+            let payload = b"hello from dot-root tar";
+            let mut file_hdr = tar::Header::new_gnu();
+            file_hdr.set_size(payload.len() as u64);
+            file_hdr.set_mode(0o644);
+            file_hdr.set_cksum();
+            tar.append_data(&mut file_hdr, "./bin/tool", &payload[..])
+                .unwrap();
+            tar.finish().unwrap();
+        }
+
+        let out = dir.path().join("out-ok");
+        fs::create_dir_all(&out).unwrap();
+        extract_archive_safe(&tgz_path, &out).unwrap();
+        assert_eq!(fs::read(out.join("bin/tool")).unwrap(), b"hello from dot-root tar");
+
+        // Single-file byte limit enforced
+        let out_small = dir.path().join("out-small");
+        fs::create_dir_all(&out_small).unwrap();
+        let err = extract_archive_safe_with_limits(
+            &tgz_path,
+            &out_small,
+            ArchiveLimits {
+                max_entries: 100,
+                max_file_bytes: 10,
+                max_total_bytes: 1000,
+            },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("лимит размера"));
+
+        // Entry count limit enforced
+        let out_entries = dir.path().join("out-entries");
+        fs::create_dir_all(&out_entries).unwrap();
+        let err = extract_archive_safe_with_limits(
+            &tgz_path,
+            &out_entries,
+            ArchiveLimits {
+                max_entries: 1,
+                max_file_bytes: 1000,
+                max_total_bytes: 1000,
+            },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("лимит числа записей"));
+
+        // ZIP total size limit enforced
+        let zip_path = dir.path().join("bomb.zip");
+        {
+            let f = File::create(&zip_path).unwrap();
+            let mut zw = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("a.txt", opts).unwrap();
+            io::Write::write_all(&mut zw, &[b'A'; 40]).unwrap();
+            zw.start_file("b.txt", opts).unwrap();
+            io::Write::write_all(&mut zw, &[b'B'; 40]).unwrap();
+            zw.finish().unwrap();
+        }
+        let out_zip = dir.path().join("out-zip");
+        fs::create_dir_all(&out_zip).unwrap();
+        let err = extract_archive_safe_with_limits(
+            &zip_path,
+            &out_zip,
+            ArchiveLimits {
+                max_entries: 10,
+                max_file_bytes: 50,
+                max_total_bytes: 60,
+            },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("Суммарный распакованный размер"));
     }
 }

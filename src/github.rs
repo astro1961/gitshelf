@@ -189,7 +189,22 @@ impl GitHubClient {
     }
 
     pub async fn fetch_profile(&self) -> Result<AuthProfile> {
-        if self.current_token().is_none() {
+        let Some(tok) = self.current_token() else {
+            let (rem, lim) = self.rate_limit();
+            return Ok(AuthProfile {
+                authenticated: false,
+                rate_remaining: rem,
+                rate_limit: lim,
+                ..Default::default()
+            });
+        };
+        self.verify_token(&tok).await
+    }
+
+    /// Validates a candidate GitHub token against `/user` without mutating the active client token.
+    pub async fn verify_token(&self, token: &str) -> Result<AuthProfile> {
+        let trimmed = token.trim();
+        if trimmed.is_empty() {
             let (rem, lim) = self.rate_limit();
             return Ok(AuthProfile {
                 authenticated: false,
@@ -208,22 +223,38 @@ impl GitHubClient {
 
         let url = format!("{}/user", self.api_base);
         let resp = self
-            .apply_headers(self.http.get(url), "application/vnd.github+json")
+            .http
+            .get(url)
+            .header(USER_AGENT, concat!("gitshelf/", env!("CARGO_PKG_VERSION")))
+            .header(ACCEPT, "application/vnd.github+json")
+            .header(AUTHORIZATION, format!("Bearer {trimmed}"))
             .send()
             .await?;
-        self.record_rate_headers(resp.headers());
+        let rem = resp
+            .headers()
+            .get("x-ratelimit-remaining")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.parse::<u32>().ok());
+        let lim = resp
+            .headers()
+            .get("x-ratelimit-limit")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.parse::<u32>().ok());
         if !resp.status().is_success() {
             return Err(anyhow!("Недействительный токен GitHub (HTTP {})", resp.status()));
         }
+        if let (Some(r), Some(l)) = (rem, lim) {
+            *self.rate_info.lock().unwrap() = (r, l);
+        }
         let user: GhUser = resp.json().await?;
-        let (rem, lim) = self.rate_limit();
+        let (rate_remaining, rate_limit) = self.rate_limit();
         Ok(AuthProfile {
             authenticated: true,
             login: user.login,
             name: user.name.unwrap_or_default(),
             avatar_url: user.avatar_url.unwrap_or_default(),
-            rate_remaining: rem,
-            rate_limit: lim,
+            rate_remaining,
+            rate_limit,
         })
     }
 
@@ -512,6 +543,21 @@ impl GitHubClient {
     }
 
     pub async fn fetch_releases(&self, owner: &str, repo: &str) -> Result<Vec<ReleaseInfo>> {
+        self.fetch_releases_inner(owner, repo, true).await
+    }
+
+    /// Fetches releases for update checks: returns `Err` on HTTP errors instead of
+    /// silently falling back to a stale SQLite cache entry (`304 Not Modified` is still fresh).
+    pub async fn fetch_releases_strict(&self, owner: &str, repo: &str) -> Result<Vec<ReleaseInfo>> {
+        self.fetch_releases_inner(owner, repo, false).await
+    }
+
+    async fn fetch_releases_inner(
+        &self,
+        owner: &str,
+        repo: &str,
+        allow_stale_fallback: bool,
+    ) -> Result<Vec<ReleaseInfo>> {
         let full = format!("{owner}/{repo}");
         let cached = self.db.get_releases_cache_async(full.clone()).await.ok().flatten();
         let url = format!("{}/repos/{}/{}/releases?per_page=15", self.api_base, owner, repo);
@@ -532,7 +578,9 @@ impl GitHubClient {
             return Ok(c.value);
         }
         if !resp.status().is_success() {
-            if let Some(c) = cached {
+            if allow_stale_fallback
+                && let Some(c) = cached
+            {
                 return Ok(c.value);
             }
             return Err(anyhow!("Не удалось загрузить релизы {full} (HTTP {})", resp.status()));
@@ -672,7 +720,7 @@ impl GitHubClient {
                         Err(err) => Err(err),
                     }
                 } else {
-                    self.fetch_releases(owner, repo).await
+                    self.fetch_releases_strict(owner, repo).await
                 };
                 match releases {
                     Ok(releases) => {
@@ -1255,5 +1303,95 @@ mod tests {
         assert_eq!(summary.failed, 1);
         assert!(db.get_installed("org/upgradable").unwrap().unwrap().has_update());
         assert!(!db.get_installed("org/prerelease").unwrap().unwrap().has_update());
+    }
+
+    #[tokio::test]
+    async fn update_check_does_not_treat_stale_cache_as_success_on_http_error() {
+        use crate::models::InstalledApp;
+
+        let server = MockServer::start().await;
+        let dir = TempDir::new().unwrap();
+        let db = StoreDb::open(&dir.path().join("stale.db")).unwrap();
+        let gh = GitHubClient::with_bases(db.clone(), None, &server.uri(), &server.uri()).unwrap();
+
+        let mk = |full_name: &str| InstalledApp {
+            full_name: full_name.into(),
+            name: full_name.into(),
+            version: "v1.0.0".into(),
+            asset_id: 1,
+            asset_name: "a".into(),
+            install_kind: "AppImage".into(),
+            exec_path: "/tmp/a".into(),
+            desktop_path: String::new(),
+            files: vec![],
+            installed_at: "2026-01-01T00:00:00Z".into(),
+            latest_available: "v1.0.0".into(),
+            description: String::new(),
+            avatar_url: String::new(),
+        };
+        let cached_rel = vec![ReleaseInfo {
+            id: 1,
+            tag_name: "v1.0.0".into(),
+            name: "v1.0.0".into(),
+            body: String::new(),
+            prerelease: false,
+            draft: false,
+            published_at: String::new(),
+            html_url: String::new(),
+            assets: vec![],
+        }];
+
+        // Repo 1: warm cache, but server returns 403 rate limit -> MUST count as failed
+        db.upsert_installed(&mk("org/cached-err")).unwrap();
+        db.put_releases_cache("org/cached-err", &cached_rel, Some("\"etag1\""))
+            .unwrap();
+        Mock::given(method("GET"))
+            .and(path("/repos/org/cached-err/releases"))
+            .respond_with(ResponseTemplate::new(403))
+            .mount(&server)
+            .await;
+
+        // Repo 2: warm cache, server returns 304 Not Modified -> MUST count as checked
+        db.upsert_installed(&mk("org/cached-304")).unwrap();
+        db.put_releases_cache("org/cached-304", &cached_rel, Some("\"etag2\""))
+            .unwrap();
+        Mock::given(method("GET"))
+            .and(path("/repos/org/cached-304/releases"))
+            .respond_with(ResponseTemplate::new(304))
+            .mount(&server)
+            .await;
+
+        let summary = gh
+            .check_updates_for_installed_with_config(&crate::config::AppConfig::default())
+            .await
+            .unwrap();
+        assert_eq!(summary.checked, 1);
+        assert_eq!(summary.failed, 1);
+        assert_eq!(summary.updates, 0);
+    }
+
+    #[tokio::test]
+    async fn verify_token_does_not_clobber_existing_working_token_on_failure() {
+        let server = MockServer::start().await;
+        let dir = TempDir::new().unwrap();
+        let db = StoreDb::open(&dir.path().join("auth.db")).unwrap();
+        let gh = GitHubClient::with_bases(
+            db,
+            Some("ghp_working".into()),
+            &server.uri(),
+            &server.uri(),
+        )
+        .unwrap();
+
+        Mock::given(method("GET"))
+            .and(path("/user"))
+            .and(header("Authorization", "Bearer ghp_bad"))
+            .respond_with(ResponseTemplate::new(401))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        assert!(gh.verify_token("ghp_bad").await.is_err());
+        assert_eq!(gh.current_token().as_deref(), Some("ghp_working"));
     }
 }
