@@ -1,92 +1,47 @@
 # GitShelf
 
-A fast, native **GitHub, Codeberg, GitLab, Flathub and AUR app store** for **Linux**, built with **Rust + Slint**.
+[![Release](https://img.shields.io/github/v/release/astro1961/gitshelf?style=flat-square)](https://github.com/astro1961/gitshelf/releases)
+[![CI](https://img.shields.io/github/actions/workflow/status/astro1961/gitshelf/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/astro1961/gitshelf/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
+[![Built with Rust + Slint](https://img.shields.io/badge/Rust%20%2B%20Slint-native%20GUI-orange.svg?style=flat-square)](https://slint.dev)
 
-Browse GitHub releases with infinite scroll, inspect rich native-rendered READMEs with inline images and Lightbox preview, pick the right release asset for your system (or download binaries for Windows, macOS, and Android), translate READMEs on the fly, and install/update/uninstall Linux apps cleanly in one click — with built-in Catppuccin Mocha styling and optional live Omarchy theme sync.
+**A fast, native Linux app store for GitHub, GitLab, Codeberg/Forgejo, Flathub, and AUR — built with Rust and Slint. Zero Electron, zero WebView, single binary.**
+
+Browse releases with infinite scroll, read rich natively rendered READMEs with inline images and Lightbox zoom, pick the right release asset for your Linux architecture (or grab Windows/macOS/Android builds), translate READMEs on the fly, and install, update, or uninstall apps cleanly in one click.
 
 ![GitShelf Discovery Grid](docs/screenshots/grid.png)
 
-## Arch User Repository
+## Why GitShelf?
 
-Select **AUR** with Linux or all platforms enabled. An empty search shows a small selection of packages. Enter a name or description and press Enter to search the AUR. Exact names come first. GitShelf caches the last result for five minutes and pages through it locally.
+- **Truly native desktop performance** — Compiled Rust + Slint UI (~15 MB binary, low RAM footprint, instant startup) with crisp 2px pixel-bordered styling, Catppuccin Mocha default theme, and live [Omarchy](https://omarchy.org) `colors.toml` theme hot-reload.
+- **Five ecosystems, one storefront** — Switch seamlessly between **GitHub**, **Codeberg / Forgejo / Gitea** (including self-hosted), **GitLab** (including self-hosted), **Flathub**, and **AUR** from a single top bar.
+- **Transactional Linux installer** — Installs `AppImage`, `.tar.gz`/`.tar.xz`/`.tar.zst`/`.zip` ELF archives, standalone binaries, and `.flatpakref` / `.flatpak` (`flatpak --user`) with staging, validation, automatic rollback on failure, `.desktop` shortcut creation, `~/.local/bin` symlinks (protecting non-GitShelf user binaries), and clean uninstalls.
+- **Native Storefront README Renderer** — Parses GFM + HTML5 (`comrak` + `scraper`) into native Slint widgets: headings, GitHub callout alerts (`[!NOTE]`, `[!TIP]`, `[!WARNING]`), copyable code blocks, tables, `<details>` accordions, progressive rendering for huge READMEs, and dark/light `<picture>`-aware inline images with fullscreen Lightbox.
+- **Built-in README translation** — Translate app descriptions and READMEs with DeepL, Google Translate, LibreTranslate, OpenAI-compatible LLMs, Yandex, or Microsoft while protecting fenced code blocks and caching results in SQLite.
+- **Multi-language UI** — American English (`EN`) by default, plus Russian (`RU`), Ukrainian (`UA`), and Chinese (`ZH`), with `AUTO` system locale detection and instant live switching in Settings.
 
-The package view shows versions, votes, licenses, dependencies and maintainer information. GitShelf checks the installed version with `pacman -Q` and compares it with `vercmp`. Use **Проверить версию** to refresh the package after a transaction.
+## Screenshots
 
-Installation and updates open `paru` or `yay` in a terminal with `-S --aur --needed`. GitShelf prefers `paru` and looks for `xdg-terminal-exec`, Alacritty or Kitty. Review the community-maintained PKGBUILD and any install scripts before confirming. The system package manager owns these packages. They are excluded from GitShelf’s managed installation list.
-
-Run `cargo test --lib live_aur -- --ignored --nocapture` to check the public API and local version lookup without installing packages.
-
-For repository catalogs, **TOP** ranks loaded projects by stars + 10 × forks + one point per thousand downloads. **STARS** sorts by stars and **UPDATED** by last update, newest first. Offline Codeberg picks use a snapshot from 2026-12-17.
-
-## GitLab
-
-Select **GitLab** above the catalog and press Enter to search public projects. Enter a namespace such as `gitlab-org/cli`, a nested project path or a full HTTPS project URL to open a specific project. GitShelf reads README.md, release links and explicit same-server Generic Package Registry links in release notes. GitLab-generated source archives are excluded. Projects without packaged binaries can still be browsed.
-
-For self-hosted GitLab, set the top-level `gitlab_host = "gitlab.example.org"` in `~/.config/gitshelf/config.toml` and restart. Use a dedicated HTTPS hostname serving API v4 at the root. Remove this setting to return to gitlab.com. Private projects and starring are unsupported.
-
-## Codeberg, Forgejo and Gitea
-
-Use the **Источник** buttons above the catalog to switch between GitHub, Codeberg, GitLab, Flathub and AUR even with the sidebar collapsed. Choose **+ Свой сервер** to enter a Forgejo or Gitea hostname and click **Открыть**. Clear the field to return to Codeberg.
-
-Open **Codeberg / Gitea** and press Enter to search public repositories. Enter an exact project such as `forgejo/forgejo` or its full HTTPS URL to bypass repository search when Codeberg limits requests. Open the result to view README content and release attachments.
-
-When search returns HTTP 429, GitShelf respects Retry-After or pauses search for five minutes if the header is missing. Results are cached for 15 minutes. During a pause, GitShelf can show saved results up to seven days old or a small built-in Codeberg selection. Direct project lookups remain available.
-
-Codeberg is the default server. To configure your own Forgejo or Gitea instance manually, set the top-level key below in `~/.config/gitshelf/config.toml` before any table headers and restart GitShelf. Use a lowercase HTTPS hostname with an optional port. The API must be served at `/api/v1`. Remove the key to return to Codeberg.
-
-```toml
-forge_host = "git.example.org"
-```
-
-To toggle stars, add a token for the selected hostname to the optional `[forge_tokens]` table. Use a separate token with user star permissions and keep the config file private. Public catalog and download requests do not use the token. The sidebar's starred list remains GitHub-only.
-
-```toml
-[forge_tokens]
-"git.example.org" = "YOUR_TOKEN"
-```
-
-## Flathub
-
-Select **Flathub** in the sidebar with Linux or all platforms selected. Search results use Flathub ordering. Download counts show installations over the last month. A checkmark indicates developer verification by Flathub. Open an app to view AppStream details and screenshots.
-
-Install the Flatpak CLI to install, update, launch or remove apps for the current user. GitShelf downloads the stable `.flatpakref` directly from Flathub. Update checks compare AppStream release versions, so packaging-only revisions may be missed.
-
-Run `cargo test live_flathub -- --ignored` to check search, metadata and the GIMP installation reference without installing anything.
-
-## Trackpad scrolling
-
-Use **Настройки → Прокрутка трекпада** to adjust scrolling between 40% and 300%. Changes take effect immediately and persist in the UI settings. The default is 160% on Linux systems reporting an Apple `bcm5974` trackpad and 100% elsewhere. At 100% GitShelf passes events through unchanged. Scaling applies to continuous pixel deltas, including devices that report this type of scrolling. Discrete wheel steps retain their normal speed.
-
-## New releases
-
-Opening **Новые релизы** clears the unread badge. GitShelf remembers viewed projects in SQLite across restarts and cache cleanup. The first successful check establishes a baseline for the first page of the Linux GitHub feed. Startup and manual update checks then count newly encountered projects once per repository. A new push to a known project does not count again.
-
-## Features
-
-- **Native Rust + Slint UI**: crisp 2px pixel-bordered desktop aesthetic, Catppuccin Mocha default theme with optional live Omarchy `colors.toml` hot-reload, Grid / Compact List / Split Master-Detail views, keyboard navigation (`Esc`, floating `←` button).
-- **Infinite Scroll Catalog & Live Search**: virtualized `ListView`, `100` repos per page, background prefetch at 75% scroll depth, automatic star and creation date pagination past GitHub Search API's 1,000-result cap, platform & category filters, and direct `owner/repo` lookup.
-- **Smart Release Picker**: displays all supported OS chips (`LINUX`, `WINDOWS`, `MACOS`, `ANDROID`) in the app header; defaults to compatible assets for your current Linux architecture with a `[ ] ВСЕ ПЛАТФОРМЫ` toggle to download assets for any OS straight into `~/Downloads`.
-- **Transactional Safe Installer**:
-  - Supports `AppImage`, `.tar.gz`/`.tar.xz`/`.tar.zst`/`.zip` ELF archives, standalone Linux binaries, and `.flatpakref` (`flatpak --user`).
-  - Stages and validates updates before swapping with automatic rollback on failure.
-  - Protects `~/.local/bin` from overwriting non-GitShelf user scripts or foreign symlinks.
-  - Tracks single-file `.flatpak` applications when the Flatpak CLI and Python 3 with PyGObject and the Flatpak 1.0 typelib are installed. Runtime bundles are rejected.
-  - Labels x86 builds on x86_64 and ARM32 builds on aarch64 with `32-BIT`. These may require additional libraries.
-  - Downloads `.pkg.tar.zst` and, when bundle tools are missing, `.flatpak` files into `~/Downloads` with a POSIX-escaped install command copied to clipboard.
-  - Zip-Slip path traversal protection and cancellable streaming downloads.
-- **Native Storefront README Renderer**: parses GFM + HTML5 (`comrak` + `scraper`) into native Slint blocks — headings, alerts (`[!NOTE]`, `[!TIP]`, `[!WARNING]`), copyable code blocks, checklists, tables, `<details>` accordions, progressive rendering for huge READMEs, and **inline images** (dark/light `<picture>` aware) with fullscreen Lightbox.
-- **Built-in README Translation**: DeepL, Google Translate, LibreTranslate, OpenAI-compatible LLMs, Yandex, Microsoft — protects fenced code blocks and caches translations in SQLite.
-- **GitHub Integration & Caching**: HTTP/2 + `gzip`, ETag (`304 Not Modified`), 15-minute SQLite WAL search cache, bounded RAM & auto-pruned disk image caches, GitHub OAuth Device Flow / PAT / `gh` CLI token import, starring, and one-click update checks.
-
+### App Detail, Release Picker & Native README
 ![GitShelf App Detail & Inline README](docs/screenshots/detail.png)
 
+### Multi-Service Accounts, Auth & Settings
 ![GitShelf Settings](docs/screenshots/settings.png)
 
 ## Installation
 
-### From Source (Linux)
+### Prebuilt Linux Binary (x86_64)
 
-Make sure you have Rust (`edition = 2024`, Rust 1.85+) and standard Linux GUI libraries (`wayland`, `libxkbcommon`, `mesa`/`opengl`, `fontconfig`).
+Download `gitshelf-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/astro1961/gitshelf/releases/latest), extract it, and place the binary on your `PATH`:
+
+```bash
+tar -xzf gitshelf-linux-x86_64.tar.gz
+install -Dm755 gitshelf ~/.local/bin/gitshelf
+```
+
+### Build from Source (Linux)
+
+Requires Rust 1.85+ (`edition = 2024`) and standard Linux GUI libraries (`wayland`, `libxkbcommon`, `mesa`/`opengl`, `fontconfig`).
 
 ```bash
 git clone https://github.com/astro1961/gitshelf.git
@@ -99,45 +54,80 @@ This builds the release binary and installs:
 - `~/.local/share/applications/gitshelf.desktop`
 - `~/.local/share/icons/hicolor/scalable/apps/gitshelf.svg`
 
-For development, run `./scripts/install-local.sh --link` once. The launcher then uses the binary in this checkout after each successful `cargo build --release`. Close any running instance and reopen GitShelf from the menu. The installer backs up an existing regular binary before linking. Run the installer without `--link` to return to an independent copy before moving or cleaning the checkout.
+For local development, run `./scripts/install-local.sh --link` once so the launcher symlinks directly to `target/release/gitshelf` after every `cargo build --release`.
 
-### From GitHub Releases
+## Supported Sources
 
-Download `gitshelf-linux-x86_64.tar.gz` from the [Releases](https://github.com/astro1961/gitshelf/releases) page, extract it, and copy `gitshelf` to `~/.local/bin/`.
+| Source | Discovery & Search | Auth & Starring | Installation |
+|---|---|---|---|
+| **GitHub** | Infinite scroll past the 1,000-result cap, categories, platforms, direct `owner/repo` lookup | `gh` CLI 1-click import, PAT, or OAuth Device Flow; starring & **My Stars** | Managed Linux binaries, AppImage, archives, Flatpak, or download any OS to `~/Downloads` |
+| **GitLab** | Public search, nested namespaces, full HTTPS URLs, self-hosted `gitlab_host` | `glab` CLI 1-click import or PAT (`read_api`/`api`); starring & **My Stars** | Release links + same-server Generic Package Registry assets |
+| **Codeberg / Forgejo / Gitea** | Public search with `Retry-After` / HTTP 429 cache fallback, direct lookup, custom `forge_host` | Access Token (`Settings → Applications`); starring & **My Stars** | Release attachments (source archives filtered out) |
+| **Flathub** | Native Flathub search, monthly install counts, verified developer badges, AppStream screenshots | Public API | Direct `.flatpakref` via `flatpak --user` |
+| **AUR** | Exact-match-first AUR RPC v5 search, votes, dependencies, maintainer & out-of-date flags | Public RPC | Checks local version via `pacman -Q` + `vercmp`; hands off build to `paru` / `yay` in your terminal |
+
+### Source Notes
+
+- **Smart Release Picker**: Shows supported OS chips (`LINUX`, `WINDOWS`, `MACOS`, `ANDROID`) in the app header and automatically selects the best asset for your Linux architecture. Toggle `[ ] ALL PLATFORMS` to download builds for other operating systems straight into `~/Downloads` (using atomic non-overwriting filenames).
+- **Source-only projects**: When a repository ships no prebuilt Linux binaries, GitShelf automatically extracts the installation section and primary one-liner command from its README.
+- **Background sync & New Releases**: Configure independent update-check and new-releases intervals (including `OFF`) in **Settings → Install & Sync**. Opening **New Releases** clears the unread badge and persists seen repositories in SQLite.
+- **Wayland / Hyprland & Trackpad**: Includes native `wl-paste`/`wl-copy` (`xclip`/`xsel` fallback) clipboard support, keyboard shortcuts across Latin & Cyrillic layouts, and configurable trackpad scroll speed (`40%–300%`) in **Settings → Interface & Cache**.
+
+## Interface Localization
+
+Switch languages immediately in **Settings → Interface & Cache** (`AUTO`, `EN`, `RU`, `UA`, `ZH`) without restarting.
+
+- `AUTO` checks `GITSHELF_LANG`, `LC_ALL`, `LC_MESSAGES`, and `LANG`, falling back to American English (`EN`).
+- Override for a single run with an environment variable:
+
+```bash
+GITSHELF_LANG=en gitshelf
+```
 
 ## Configuration & Data Paths
 
-- Config (permissions `0600`): `~/.config/gitshelf/config.toml`
-- SQLite cache & installed apps DB: `~/.local/share/gitshelf/gitshelf.db`
-- Installed apps: `~/.local/share/gitshelf/apps/`
-- CLI symlinks: `~/.local/bin/`
-- Desktop entries: `~/.local/share/applications/gitshelf-*.desktop`
-- Image cache (auto-pruned at 150 MB): `~/.cache/gitshelf/images/`
+| Purpose | Path |
+|---|---|
+| Config & tokens (`chmod 0600`) | `~/.config/gitshelf/config.toml` |
+| SQLite cache & installed apps DB | `~/.local/share/gitshelf/gitshelf.db` |
+| Managed installed apps | `~/.local/share/gitshelf/apps/` |
+| CLI symlinks | `~/.local/bin/` |
+| Desktop entries | `~/.local/share/applications/gitshelf-*.desktop` |
+| Image cache (auto-pruned at 150 MB) | `~/.cache/gitshelf/images/` |
 
 ## Development & Tests
 
 ```bash
-cargo test
+cargo test --all-features
+cargo clippy --all-targets --all-features -- -D warnings
 ```
 
-Render headless UI screenshots without launching a window:
+Render headless UI screenshots without launching a window (requires `--features screenshots`):
 
 ```bash
-cargo run --features screenshots -- --screenshot out.png --view detail   # grid | list | detail | aur | settings
+cargo run --features screenshots -- --screenshot out.png --view grid --lang en
+# Views: grid | list | detail | aur | settings | settings-system
+# Langs: en | ru | ua | zh
+```
+
+Live API smoke tests (opt-in, require network access):
+
+```bash
+cargo test --lib live_aur -- --ignored --nocapture
+cargo test --lib live_flathub -- --ignored --nocapture
 ```
 
 ## Roadmap
 
-See the full technical roadmap in [ROADMAP.md](ROADMAP.md). Key upcoming milestones:
+See [ROADMAP.md](ROADMAP.md) for the detailed plan. Upcoming milestones:
 
-- [ ] **Multi-Source App Providers (`v0.2`)**: pluggable `SourceProvider` architecture for **F-Droid / IzzyOnDroid**.
-- [ ] **Modular Architecture & Expanded Tests (`v0.2`)**: split `main.rs` into dedicated `app/`, `catalog/`, `sources/`, `installer/`, and `ui/` modules.
-- [ ] **Cross-Platform Desktop & Packaging (`v0.3`)**: native Windows & macOS builds, AUR `PKGBUILD`, and `.AppImage` releases.
-- [x] Removed unused `comrak` features, made screenshots optional and shared HTTP connections across GitHub, images and translation.
+- [ ] **Packaging & Distribution (`v0.3`)**: AUR `PKGBUILD`, `.AppImage` releases, and `aarch64` Linux builds.
+- [ ] **Cross-Platform Desktop (`v0.3`)**: Native Windows and macOS installers & builds.
+- [ ] **Additional Sources**: F-Droid / IzzyOnDroid provider support.
 
 ## Inspiration & Credits
 
-GitShelf was inspired by **[GitHub Store](https://github.com/rainxchzed/Github-Store)** and **[Komi-Store](https://github.com/komi-store/komi-store)** as the conceptual foundation for turning GitHub Releases into a clean, discoverable app storefront with smart platform-aware asset selection. GitShelf builds on those ideas as a lightweight, native **Rust + Slint** desktop client for Linux.
+GitShelf was inspired by **[GitHub Store](https://github.com/rainxchzed/Github-Store)** and **[Komi-Store](https://github.com/komi-store/komi-store)** for the concept of turning Git releases into a clean, platform-aware app storefront, reimagined as a lightweight native **Rust + Slint** desktop application.
 
 ## License
 
