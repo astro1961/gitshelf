@@ -1,5 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { Palette } from "theme.slint";
+import { Tr } from "i18n.slint";
 import { PxButton, PxChip, PxIcon, PxInput, PxSwitch } from "components.slint";
 
 component ProviderCard inherits Rectangle {
@@ -93,6 +94,7 @@ export component SettingsView inherits Rectangle {
     in-out property <int> sync-news-mins: 60;
 
     // UI & cache settings
+    in property <string> ui-language: "auto";
     in property <int> touchpad-speed: 100;
     in property <string> cache-size-text: "0 KB";
 
@@ -116,6 +118,7 @@ export component SettingsView inherits Rectangle {
     callback logout-forge();
 
     callback set-sync-intervals(int, int);
+    callback select-ui-language(string);
     callback change-touchpad-speed(int);
     callback clear-cache();
 
@@ -145,10 +148,10 @@ export component SettingsView inherits Rectangle {
                 alignment: start;
 
                 for tab in [
-                    { id: "accounts", label: "АККАУНТЫ И ИСТОЧНИКИ" },
-                    { id: "install", label: "УСТАНОВКА И ОБНОВЛЕНИЯ" },
-                    { id: "translate", label: "ПЕРЕВОД" },
-                    { id: "system", label: "ИНТЕРФЕЙС И КЭШ" },
+                    { id: "accounts", label: Tr.settings-tab-accounts },
+                    { id: "install", label: Tr.settings-tab-install },
+                    { id: "translate", label: Tr.settings-tab-translate },
+                    { id: "system", label: Tr.settings-tab-system },
                 ] : PxButton {
                     label: tab.label;
                     primary: root.active-tab == tab.id;
@@ -201,14 +204,14 @@ export component SettingsView inherits Rectangle {
                                     }
                                 }
                                 PxChip {
-                                    label: root.gh-authenticated ? ("@" + root.gh-login + " · " + root.gh-rate-text) : ("ГОСТЬ · " + root.gh-rate-text);
+                                    label: root.gh-authenticated ? ("@" + root.gh-login + " · " + root.gh-rate-text) : (Tr.settings-guest + " · " + root.gh-rate-text);
                                     border-tint: root.gh-authenticated ? Palette.green : Palette.muted;
                                     text-tint: root.gh-authenticated ? Palette.green : Palette.dark-fg;
                                 }
                             }
 
                             Text {
-                                text: "Поднимает лимит API до 5 000 req/h, открывает приватные релизы и раздел «Мои звёзды».";
+                                text: Tr.settings-gh-desc;
                                 font-family: Palette.font-family;
                                 font-size: 11px;
                                 color: Palette.dark-fg;
@@ -218,12 +221,12 @@ export component SettingsView inherits Rectangle {
                             HorizontalLayout {
                                 spacing: 8px;
                                 PxButton {
-                                    label: "ВОЙТИ ЧЕРЕЗ GH CLI";
+                                    label: Tr.settings-gh-cli-btn;
                                     primary: !root.gh-authenticated;
                                     clicked => { root.import-gh-cli(); }
                                 }
                                 if root.gh-authenticated : PxButton {
-                                    label: "ВЫЙТИ";
+                                    label: Tr.settings-logout;
                                     danger: true;
                                     clicked => { root.logout-gh(); }
                                 }
@@ -234,18 +237,18 @@ export component SettingsView inherits Rectangle {
                                 VerticalLayout {
                                     horizontal-stretch: 1;
                                     spacing: 4px;
-                                    Text { text: "PERSONAL ACCESS TOKEN (ИЛИ ENV GITHUB_TOKEN)"; font-family: Palette.font-family; font-size: 9.5px; font-weight: 800; color: Palette.dark-fg; }
+                                    Text { text: Tr.settings-gh-pat-label; font-family: Palette.font-family; font-size: 9.5px; font-weight: 800; color: Palette.dark-fg; }
                                     HorizontalLayout {
                                         spacing: 6px;
                                         PxInput {
                                             horizontal-stretch: 1;
                                             text <=> root.gh-token;
                                             password: true;
-                                            placeholder: "ghp_… или github_pat_…";
+                                            placeholder: Tr.settings-gh-pat-ph;
                                             accepted(_) => { root.verify-gh-token(); }
                                         }
                                         PxButton {
-                                            label: "ПРОВЕРИТЬ";
+                                            label: Tr.settings-verify;
                                             clicked => { root.verify-gh-token(); }
                                         }
                                     }
@@ -253,7 +256,7 @@ export component SettingsView inherits Rectangle {
                                 VerticalLayout {
                                     horizontal-stretch: 0.9;
                                     spacing: 4px;
-                                    Text { text: "OAUTH DEVICE FLOW CLIENT ID (ОПЦИОНАЛЬНО)"; font-family: Palette.font-family; font-size: 9.5px; font-weight: 800; color: Palette.dark-fg; }
+                                    Text { text: Tr.settings-gh-cid-label; font-family: Palette.font-family; font-size: 9.5px; font-weight: 800; color: Palette.dark-fg; }
                                     HorizontalLayout {
                                         spacing: 6px;
                                         PxInput {
@@ -277,11 +280,11 @@ export component SettingsView inherits Rectangle {
                                     padding: 10px;
                                     alignment: space-between;
                                     VerticalLayout {
-                                        Text { text: "КОД ПОДТВЕРЖДЕНИЯ:"; font-family: Palette.font-family; font-size: 9.5px; color: Palette.dark-fg; }
-                                        Text { text: root.device-code-text; font-family: Palette.font-family; font-size: 16px; font-weight: 800; color: Palette.yellow; }
+                                        Text { text: Tr.settings-device-code-label; font-family: Palette.font-family; font-size: 9.5px; color: Palette.dark-fg; }
+                                        Text { text: root.device-code-text; font-family: Palette.font-mono; font-size: 16px; font-weight: 800; color: Palette.yellow; }
                                     }
                                     PxButton {
-                                        label: "ОТКРЫТЬ БРАУЗЕР";
+                                        label: Tr.settings-open-browser;
                                         primary: true;
                                         clicked => { root.open-device-url(); }
                                     }
@@ -311,7 +314,7 @@ export component SettingsView inherits Rectangle {
                                         y: (parent.height - self.height) / 2;
                                     }
                                     Text {
-                                        text: "GITLAB (GITLAB.COM И SELF-HOSTED)";
+                                        text: Tr.settings-gl-title;
                                         font-family: Palette.font-family;
                                         font-size: 13px;
                                         font-weight: 800;
@@ -320,14 +323,14 @@ export component SettingsView inherits Rectangle {
                                     }
                                 }
                                 PxChip {
-                                    label: root.gitlab-authenticated ? ("@" + root.gitlab-login) : "ГОСТЬ";
+                                    label: root.gitlab-authenticated ? ("@" + root.gitlab-login) : Tr.settings-guest;
                                     border-tint: root.gitlab-authenticated ? Palette.green : Palette.muted;
                                     text-tint: root.gitlab-authenticated ? Palette.green : Palette.dark-fg;
                                 }
                             }
 
                             Text {
-                                text: "Для API нужен Personal Access Token (Preferences → Access Tokens, scope `read_api` или `api`) либо `glab auth login` — SSH-ключи работают только для git.";
+                                text: Tr.settings-gl-desc;
                                 font-family: Palette.font-family;
                                 font-size: 11px;
                                 color: Palette.dark-fg;
@@ -339,7 +342,7 @@ export component SettingsView inherits Rectangle {
                                 VerticalLayout {
                                     horizontal-stretch: 0.85;
                                     spacing: 4px;
-                                    Text { text: "СЕРВЕР GITLAB (ПУСТО = GITLAB.COM)"; font-family: Palette.font-family; font-size: 9.5px; font-weight: 800; color: Palette.dark-fg; }
+                                    Text { text: Tr.settings-gl-host-label; font-family: Palette.font-family; font-size: 9.5px; font-weight: 800; color: Palette.dark-fg; }
                                     HorizontalLayout {
                                         spacing: 6px;
                                         gl-host-input := PxInput {
@@ -349,7 +352,7 @@ export component SettingsView inherits Rectangle {
                                             accepted(h) => { root.apply-gitlab-host(h); }
                                         }
                                         PxButton {
-                                            label: "ПРИМЕНИТЬ";
+                                            label: Tr.settings-apply;
                                             clicked => { root.apply-gitlab-host(gl-host-input.text); }
                                         }
                                     }
@@ -357,7 +360,7 @@ export component SettingsView inherits Rectangle {
                                 VerticalLayout {
                                     horizontal-stretch: 1;
                                     spacing: 4px;
-                                    Text { text: "PERSONAL ACCESS TOKEN (ИЛИ ENV GITLAB_TOKEN)"; font-family: Palette.font-family; font-size: 9.5px; font-weight: 800; color: Palette.dark-fg; }
+                                    Text { text: Tr.settings-gl-pat-label; font-family: Palette.font-family; font-size: 9.5px; font-weight: 800; color: Palette.dark-fg; }
                                     HorizontalLayout {
                                         spacing: 6px;
                                         PxInput {
@@ -368,7 +371,7 @@ export component SettingsView inherits Rectangle {
                                             accepted(_) => { root.verify-gitlab-token(); }
                                         }
                                         PxButton {
-                                            label: "ПРОВЕРИТЬ";
+                                            label: Tr.settings-verify;
                                             primary: !root.gitlab-authenticated;
                                             clicked => { root.verify-gitlab-token(); }
                                         }
@@ -379,11 +382,11 @@ export component SettingsView inherits Rectangle {
                             HorizontalLayout {
                                 spacing: 8px;
                                 PxButton {
-                                    label: "ВОЙТИ ЧЕРЕЗ GLAB CLI";
+                                    label: Tr.settings-gl-cli-btn;
                                     clicked => { root.import-glab-cli(); }
                                 }
                                 if root.gitlab-authenticated : PxButton {
-                                    label: "ВЫЙТИ";
+                                    label: Tr.settings-logout;
                                     danger: true;
                                     clicked => { root.logout-gitlab(); }
                                 }
@@ -421,14 +424,14 @@ export component SettingsView inherits Rectangle {
                                     }
                                 }
                                 PxChip {
-                                    label: root.forge-authenticated ? ("@" + root.forge-login) : "ГОСТЬ";
+                                    label: root.forge-authenticated ? ("@" + root.forge-login) : Tr.settings-guest;
                                     border-tint: root.forge-authenticated ? Palette.green : Palette.muted;
                                     text-tint: root.forge-authenticated ? Palette.green : Palette.dark-fg;
                                 }
                             }
 
                             Text {
-                                text: "Для API нужен Access Token (Settings → Applications → Generate Token) — SSH-ключи работают только для git. Токен снимает HTTP 429 и включает звёзды.";
+                                text: Tr.settings-forge-desc;
                                 font-family: Palette.font-family;
                                 font-size: 11px;
                                 color: Palette.dark-fg;
@@ -440,7 +443,7 @@ export component SettingsView inherits Rectangle {
                                 VerticalLayout {
                                     horizontal-stretch: 0.85;
                                     spacing: 4px;
-                                    Text { text: "СЕРВЕР FORGEJO/GITEA (ПУСТО = CODEBERG.ORG)"; font-family: Palette.font-family; font-size: 9.5px; font-weight: 800; color: Palette.dark-fg; }
+                                    Text { text: Tr.settings-forge-host-label; font-family: Palette.font-family; font-size: 9.5px; font-weight: 800; color: Palette.dark-fg; }
                                     HorizontalLayout {
                                         spacing: 6px;
                                         host-input := PxInput {
@@ -450,7 +453,7 @@ export component SettingsView inherits Rectangle {
                                             accepted(host) => { root.apply-forge-host(host); }
                                         }
                                         PxButton {
-                                            label: "ПРИМЕНИТЬ";
+                                            label: Tr.settings-apply;
                                             clicked => { root.apply-forge-host(host-input.text); }
                                         }
                                     }
@@ -458,18 +461,18 @@ export component SettingsView inherits Rectangle {
                                 VerticalLayout {
                                     horizontal-stretch: 1;
                                     spacing: 4px;
-                                    Text { text: "ACCESS TOKEN (ИЛИ ENV CODEBERG_TOKEN / FORGE_TOKEN)"; font-family: Palette.font-family; font-size: 9.5px; font-weight: 800; color: Palette.dark-fg; }
+                                    Text { text: Tr.settings-forge-pat-label; font-family: Palette.font-family; font-size: 9.5px; font-weight: 800; color: Palette.dark-fg; }
                                     HorizontalLayout {
                                         spacing: 6px;
                                         PxInput {
                                             horizontal-stretch: 1;
                                             text <=> root.forge-token;
                                             password: true;
-                                            placeholder: "Токен из Settings → Applications";
+                                            placeholder: Tr.settings-forge-pat-ph;
                                             accepted(_) => { root.verify-forge-token(); }
                                         }
                                         PxButton {
-                                            label: "ПРОВЕРИТЬ";
+                                            label: Tr.settings-verify;
                                             primary: !root.forge-authenticated;
                                             clicked => { root.verify-forge-token(); }
                                         }
@@ -480,7 +483,7 @@ export component SettingsView inherits Rectangle {
                             if root.forge-authenticated : HorizontalLayout {
                                 spacing: 8px;
                                 PxButton {
-                                    label: "ВЫЙТИ";
+                                    label: Tr.settings-logout;
                                     danger: true;
                                     clicked => { root.logout-forge(); }
                                 }
@@ -511,7 +514,7 @@ export component SettingsView inherits Rectangle {
                                     y: (parent.height - self.height) / 2;
                                 }
                                 Text {
-                                    text: "УСТАНОВКА ГОТОВЫХ СБОРОК НА LINUX";
+                                    text: Tr.settings-inst-title;
                                     font-family: Palette.font-family;
                                     font-size: 13px;
                                     font-weight: 800;
@@ -520,7 +523,7 @@ export component SettingsView inherits Rectangle {
                                 }
                             }
                             Text {
-                                text: "GitShelf устанавливает только готовые бинарники (AppImage, Flatpak, Linux-сборки, AUR). Для проектов без сборок отображается секция «Установка» и команда из README.";
+                                text: Tr.settings-inst-desc;
                                 font-family: Palette.font-family;
                                 font-size: 11px;
                                 color: Palette.dark-fg;
@@ -531,8 +534,8 @@ export component SettingsView inherits Rectangle {
                                 alignment: space-between;
                                 VerticalLayout {
                                     horizontal-stretch: 1;
-                                    Text { text: "Авто-создание .desktop ярлыков"; font-family: Palette.font-family; font-size: 11.5px; font-weight: 700; color: Palette.bright-fg; }
-                                    Text { text: "AppImage и GUI-приложения сразу появляются в меню запуска (с авто-поддержкой FUSE2)"; font-family: Palette.font-family; font-size: 10px; color: Palette.dark-fg; }
+                                    Text { text: Tr.settings-inst-desktop-title; font-family: Palette.font-family; font-size: 11.5px; font-weight: 700; color: Palette.bright-fg; }
+                                    Text { text: Tr.settings-inst-desktop-desc; font-family: Palette.font-family; font-size: 10px; color: Palette.dark-fg; }
                                 }
                                 PxSwitch { checked <=> root.inst-desktop; toggled => { root.save-settings(); } }
                             }
@@ -541,8 +544,8 @@ export component SettingsView inherits Rectangle {
                                 alignment: space-between;
                                 VerticalLayout {
                                     horizontal-stretch: 1;
-                                    Text { text: "Симлинки CLI → ~/.local/bin"; font-family: Palette.font-family; font-size: 11.5px; font-weight: 700; color: Palette.bright-fg; }
-                                    Text { text: "Утилиты сразу доступны из терминала по имени"; font-family: Palette.font-family; font-size: 10px; color: Palette.dark-fg; }
+                                    Text { text: Tr.settings-inst-symlink-title; font-family: Palette.font-family; font-size: 11.5px; font-weight: 700; color: Palette.bright-fg; }
+                                    Text { text: Tr.settings-inst-symlink-desc; font-family: Palette.font-family; font-size: 10px; color: Palette.dark-fg; }
                                 }
                                 PxSwitch { checked <=> root.inst-symlink; toggled => { root.save-settings(); } }
                             }
@@ -551,8 +554,8 @@ export component SettingsView inherits Rectangle {
                                 alignment: space-between;
                                 VerticalLayout {
                                     horizontal-stretch: 1;
-                                    Text { text: "Скрывать пакеты других дистрибутивов (.deb / .rpm на Arch)"; font-family: Palette.font-family; font-size: 11.5px; font-weight: 700; color: Palette.bright-fg; }
-                                    Text { text: "Приоритет AppImage, Flatpak и нативных Linux-сборок"; font-family: Palette.font-family; font-size: 10px; color: Palette.dark-fg; }
+                                    Text { text: Tr.settings-inst-hide-title; font-family: Palette.font-family; font-size: 11.5px; font-weight: 700; color: Palette.bright-fg; }
+                                    Text { text: Tr.settings-inst-hide-desc; font-family: Palette.font-family; font-size: 10px; color: Palette.dark-fg; }
                                 }
                                 PxSwitch { checked <=> root.inst-hide-foreign; toggled => { root.save-settings(); } }
                             }
@@ -577,7 +580,7 @@ export component SettingsView inherits Rectangle {
                                     y: (parent.height - self.height) / 2;
                                 }
                                 Text {
-                                    text: "ФОНОВАЯ СИНХРОНИЗАЦИЯ И ОБНОВЛЕНИЯ";
+                                    text: Tr.settings-sync-title;
                                     font-family: Palette.font-family;
                                     font-size: 13px;
                                     font-weight: 800;
@@ -588,16 +591,16 @@ export component SettingsView inherits Rectangle {
 
                             VerticalLayout {
                                 spacing: 6px;
-                                Text { text: "ПРОВЕРКА ОБНОВЛЕНИЙ УСТАНОВЛЕННЫХ ПРИЛОЖЕНИЙ"; font-family: Palette.font-family; font-size: 9.5px; font-weight: 800; color: Palette.dark-fg; }
+                                Text { text: Tr.settings-sync-upd-label; font-family: Palette.font-family; font-size: 9.5px; font-weight: 800; color: Palette.dark-fg; }
                                 HorizontalLayout {
                                     spacing: 8px;
                                     alignment: start;
                                     for opt in [
-                                        { mins: 0, label: "ВЫКЛ" },
-                                        { mins: 15, label: "15 МИН" },
-                                        { mins: 30, label: "30 МИН" },
-                                        { mins: 60, label: "60 МИН" },
-                                        { mins: 360, label: "6 ЧАСОВ" },
+                                        { mins: 0, label: Tr.settings-sync-off },
+                                        { mins: 15, label: Tr.settings-sync-15m },
+                                        { mins: 30, label: Tr.settings-sync-30m },
+                                        { mins: 60, label: Tr.settings-sync-60m },
+                                        { mins: 360, label: Tr.settings-sync-6h },
                                     ] : PxButton {
                                         label: opt.label;
                                         primary: root.sync-updates-mins == opt.mins;
@@ -609,15 +612,15 @@ export component SettingsView inherits Rectangle {
 
                             VerticalLayout {
                                 spacing: 6px;
-                                Text { text: "ОБНОВЛЕНИЕ ЛЕНТЫ НОВЫХ РЕЛИЗОВ"; font-family: Palette.font-family; font-size: 9.5px; font-weight: 800; color: Palette.dark-fg; }
+                                Text { text: Tr.settings-sync-news-label; font-family: Palette.font-family; font-size: 9.5px; font-weight: 800; color: Palette.dark-fg; }
                                 HorizontalLayout {
                                     spacing: 8px;
                                     alignment: start;
                                     for opt in [
-                                        { mins: 0, label: "ВЫКЛ" },
-                                        { mins: 30, label: "30 МИН" },
-                                        { mins: 60, label: "60 МИН" },
-                                        { mins: 360, label: "6 ЧАСОВ" },
+                                        { mins: 0, label: Tr.settings-sync-off },
+                                        { mins: 30, label: Tr.settings-sync-30m },
+                                        { mins: 60, label: Tr.settings-sync-60m },
+                                        { mins: 360, label: Tr.settings-sync-6h },
                                     ] : PxButton {
                                         label: opt.label;
                                         primary: root.sync-news-mins == opt.mins;
@@ -649,7 +652,7 @@ export component SettingsView inherits Rectangle {
                                 y: (parent.height - self.height) / 2;
                             }
                             Text {
-                                text: "ПЕРЕВОД ОПИСАНИЙ И README";
+                                text: Tr.settings-tr-title;
                                 font-family: Palette.font-family;
                                 font-size: 13.5px;
                                 font-weight: 800;
@@ -658,7 +661,7 @@ export component SettingsView inherits Rectangle {
                             }
                         }
                         Text {
-                            text: "Переводит текстовые блоки AST, сохраняя code-блоки и CLI-команды в оригинале. Кэшируется в SQLite.";
+                            text: Tr.settings-tr-desc;
                             font-family: Palette.font-family;
                             font-size: 11px;
                             color: Palette.dark-fg;
@@ -672,14 +675,14 @@ export component SettingsView inherits Rectangle {
                                 ProviderCard {
                                     horizontal-stretch: 1;
                                     title: "DeepL API";
-                                    subtitle: "Free / Pro ключ · точный тех. перевод";
+                                    subtitle: Tr.settings-tr-deepl-sub;
                                     active: root.tr-provider == "deepl";
                                     clicked => { root.select-provider("deepl"); }
                                 }
                                 ProviderCard {
                                     horizontal-stretch: 1;
                                     title: "Google Translate";
-                                    subtitle: "Быстрый пакетный перевод (без ключа или Cloud API)";
+                                    subtitle: Tr.settings-tr-google-sub;
                                     active: root.tr-provider == "google";
                                     clicked => { root.select-provider("google"); }
                                 }
@@ -689,13 +692,13 @@ export component SettingsView inherits Rectangle {
                                 ProviderCard {
                                     horizontal-stretch: 1;
                                     title: "LibreTranslate";
-                                    subtitle: "Open-source / свой локальный инстанс";
+                                    subtitle: Tr.settings-tr-libre-sub;
                                     active: root.tr-provider == "libretranslate";
                                     clicked => { root.select-provider("libretranslate"); }
                                 }
                                 ProviderCard {
                                     horizontal-stretch: 1;
-                                    title: "OpenAI-совм. LLM";
+                                    title: Tr.settings-tr-openai-title;
                                     subtitle: "OpenAI, Gemini, Ollama, OpenRouter";
                                     active: root.tr-provider == "openai";
                                     clicked => { root.select-provider("openai"); }
@@ -719,8 +722,8 @@ export component SettingsView inherits Rectangle {
                                 }
                                 ProviderCard {
                                     horizontal-stretch: 0.7;
-                                    title: "Отключён";
-                                    subtitle: "Оригинал";
+                                    title: Tr.settings-tr-disabled-title;
+                                    subtitle: Tr.settings-tr-disabled-sub;
                                     active: root.tr-provider == "disabled";
                                     clicked => { root.select-provider("disabled"); }
                                 }
@@ -732,20 +735,20 @@ export component SettingsView inherits Rectangle {
                             VerticalLayout {
                                 horizontal-stretch: 1;
                                 spacing: 4px;
-                                Text { text: "API KEY (ХРАНИТСЯ С CHMOD 0600)"; font-family: Palette.font-family; font-size: 9.5px; font-weight: 800; color: Palette.dark-fg; }
+                                Text { text: Tr.settings-tr-apikey-label; font-family: Palette.font-family; font-size: 9.5px; font-weight: 800; color: Palette.dark-fg; }
                                 PxInput {
                                     text <=> root.tr-api-key;
                                     password: true;
-                                    placeholder: "Ключ API (для Google бесплатно можно оставить пустым)";
+                                    placeholder: Tr.settings-tr-apikey-ph;
                                 }
                             }
                             VerticalLayout {
-                                width: 130px;
+                                width: 145px;
                                 spacing: 4px;
-                                Text { text: "ЯЗЫК (RU/EN/DE…)"; font-family: Palette.font-family; font-size: 9.5px; font-weight: 800; color: Palette.dark-fg; }
+                                Text { text: Tr.settings-tr-lang-label; font-family: Palette.font-family; font-size: 9.5px; font-weight: 800; color: Palette.dark-fg; }
                                 PxInput {
                                     text <=> root.tr-target-lang;
-                                    placeholder: "ru";
+                                    placeholder: "en";
                                 }
                             }
                         }
@@ -784,12 +787,12 @@ export component SettingsView inherits Rectangle {
                         HorizontalLayout {
                             spacing: 8px;
                             PxButton {
-                                label: "СОХРАНИТЬ НАСТРОЙКИ";
+                                label: Tr.settings-tr-save;
                                 primary: true;
                                 clicked => { root.save-settings(); }
                             }
                             PxButton {
-                                label: "ТЕСТ ПЕРЕВОДА";
+                                label: Tr.settings-tr-test;
                                 clicked => { root.test-translator(); }
                             }
                             if root.tr-test-result != "" : Text {
@@ -809,8 +812,8 @@ export component SettingsView inherits Rectangle {
                             alignment: space-between;
                             VerticalLayout {
                                 horizontal-stretch: 1;
-                                Text { text: "Автоперевод открытой карточки"; font-family: Palette.font-family; font-size: 11.5px; font-weight: 700; color: Palette.bright-fg; }
-                                Text { text: "Если выкл — перевод запускается кнопкой [ПЕРЕВЕСТИ]"; font-family: Palette.font-family; font-size: 10px; color: Palette.dark-fg; }
+                                Text { text: Tr.settings-tr-auto-title; font-family: Palette.font-family; font-size: 11.5px; font-weight: 700; color: Palette.bright-fg; }
+                                Text { text: Tr.settings-tr-auto-desc; font-family: Palette.font-family; font-size: 10px; color: Palette.dark-fg; }
                             }
                             PxSwitch {
                                 checked <=> root.tr-auto;
@@ -823,8 +826,8 @@ export component SettingsView inherits Rectangle {
                             alignment: space-between;
                             VerticalLayout {
                                 horizontal-stretch: 1;
-                                Text { text: "Защита блоков кода и CLI-команд"; font-family: Palette.font-family; font-size: 11.5px; font-weight: 700; color: Palette.bright-fg; }
-                                Text { text: "Не отправляет fenced code blocks в переводчик"; font-family: Palette.font-family; font-size: 10px; color: Palette.dark-fg; }
+                                Text { text: Tr.settings-tr-code-title; font-family: Palette.font-family; font-size: 11.5px; font-weight: 700; color: Palette.bright-fg; }
+                                Text { text: Tr.settings-tr-code-desc; font-family: Palette.font-family; font-size: 10px; color: Palette.dark-fg; }
                             }
                             PxSwitch {
                                 checked <=> root.tr-protect-code;
@@ -846,10 +849,10 @@ export component SettingsView inherits Rectangle {
 
                         VerticalLayout {
                             padding: 16px;
-                            spacing: 12px;
+                            spacing: 14px;
 
                             Text {
-                                text: "ИНТЕРФЕЙС И ПРОКРУТКА";
+                                text: Tr.settings-ui-title;
                                 font-family: Palette.font-family;
                                 font-size: 13px;
                                 font-weight: 800;
@@ -858,10 +861,37 @@ export component SettingsView inherits Rectangle {
 
                             HorizontalLayout {
                                 alignment: space-between;
+                                spacing: 12px;
                                 VerticalLayout {
                                     horizontal-stretch: 1;
-                                    Text { text: "Скорость прокрутки трекпада"; font-family: Palette.font-family; font-size: 11.5px; font-weight: 700; color: Palette.bright-fg; }
-                                    Text { text: "Множитель скорости плавной прокрутки в списках и README"; font-family: Palette.font-family; font-size: 10px; color: Palette.dark-fg; }
+                                    Text { text: Tr.settings-lang-title; font-family: Palette.font-family; font-size: 11.5px; font-weight: 700; color: Palette.bright-fg; }
+                                    Text { text: Tr.settings-lang-desc; font-family: Palette.font-family; font-size: 10px; color: Palette.dark-fg; wrap: word-wrap; }
+                                }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    for opt in [
+                                        { id: "auto", label: Tr.settings-lang-auto },
+                                        { id: "en", label: "EN" },
+                                        { id: "ru", label: "RU" },
+                                        { id: "ua", label: "UA" },
+                                        { id: "zh", label: "ZH" },
+                                    ] : PxButton {
+                                        label: opt.label;
+                                        primary: root.ui-language == opt.id;
+                                        px-height: 28px;
+                                        clicked => { root.select-ui-language(opt.id); }
+                                    }
+                                }
+                            }
+
+                            Rectangle { height: 1px; background: Palette.muted; }
+
+                            HorizontalLayout {
+                                alignment: space-between;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    Text { text: Tr.settings-scroll-title; font-family: Palette.font-family; font-size: 11.5px; font-weight: 700; color: Palette.bright-fg; }
+                                    Text { text: Tr.settings-scroll-desc; font-family: Palette.font-family; font-size: 10px; color: Palette.dark-fg; }
                                 }
                                 HorizontalLayout {
                                     spacing: 6px;
@@ -873,6 +903,7 @@ export component SettingsView inherits Rectangle {
                                     Text {
                                         width: 56px;
                                         text: root.touchpad-speed + "%";
+                                        font-family: Palette.font-mono;
                                         color: Palette.accent;
                                         font-weight: 800;
                                         font-size: 13px;
@@ -885,7 +916,7 @@ export component SettingsView inherits Rectangle {
                                         clicked => { root.change-touchpad-speed(root.touchpad-speed + 20); }
                                     }
                                     PxButton {
-                                        label: "Сброс 100%";
+                                        label: Tr.settings-scroll-reset;
                                         clicked => { root.change-touchpad-speed(100); }
                                     }
                                 }
@@ -903,7 +934,7 @@ export component SettingsView inherits Rectangle {
                             spacing: 12px;
 
                             Text {
-                                text: "КЭШ ДАННЫХ И ИЗОБРАЖЕНИЙ";
+                                text: Tr.settings-cache-title;
                                 font-family: Palette.font-family;
                                 font-size: 13px;
                                 font-weight: 800;
@@ -914,11 +945,11 @@ export component SettingsView inherits Rectangle {
                                 alignment: space-between;
                                 VerticalLayout {
                                     horizontal-stretch: 1;
-                                    Text { text: "Занято на диске: " + root.cache-size-text; font-family: Palette.font-family; font-size: 11.5px; font-weight: 700; color: Palette.bright-fg; }
-                                    Text { text: "Очищает кэш поиска, README, переводов и картинок (установленные приложения сохраняются)"; font-family: Palette.font-family; font-size: 10px; color: Palette.dark-fg; }
+                                    Text { text: Tr.settings-cache-used-prefix + root.cache-size-text; font-family: Palette.font-family; font-size: 11.5px; font-weight: 700; color: Palette.bright-fg; }
+                                    Text { text: Tr.settings-cache-desc; font-family: Palette.font-family; font-size: 10px; color: Palette.dark-fg; }
                                 }
                                 PxButton {
-                                    label: "ОЧИСТИТЬ ВСЁ";
+                                    label: Tr.settings-cache-clear;
                                     danger: true;
                                     clicked => { root.clear-cache(); }
                                 }

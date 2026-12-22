@@ -1,4 +1,5 @@
 import { ClipboardBridge, Palette, UiAppItem, UiAppGridRow, UiReadmeBlock } from "theme.slint";
+import { Tr } from "i18n.slint";
 import { WaybarStrip } from "waybar_strip.slint";
 import { Sidebar } from "sidebar.slint";
 import { TopBar, CatalogGridPane, CatalogListPane, CatalogRailPane } from "catalog_view.slint";
@@ -6,7 +7,7 @@ import { DetailView } from "detail_view.slint";
 import { SettingsView } from "settings_view.slint";
 import { PxButton, PxFloatingBackButton } from "components.slint";
 
-export { ClipboardBridge, Palette, UiAppItem, UiAppGridRow, UiReadmeBlock }
+export { ClipboardBridge, Palette, Tr, UiAppItem, UiAppGridRow, UiReadmeBlock }
 
 export component MainWindow inherits Window {
     title: "GitShelf";
@@ -27,7 +28,7 @@ export component MainWindow inherits Window {
     in-out property <string> toast-level: "info"; // info | success | warn | error
     in-out property <int> toast-seq: 0;
     in-out property <bool> notifications-open: false;
-    in-out property <string> last-sync-text: "Ещё не проверялось";
+    in-out property <string> last-sync-text: "Not checked yet";
 
     changed toast-message => {
         if (root.toast-message != "") {
@@ -62,16 +63,16 @@ export component MainWindow inherits Window {
     in-out property <string> selected-category: "all";
     in-out property <string> view-mode: "grid";
     in-out property <string> sort-label: "TOP";
-    in-out property <string> page-title: "ОБЗОР";
+    in-out property <string> page-title: "DISCOVER";
     in-out property <string> search-query: "";
     in-out property <bool> searching: false;
     in-out property <int> new-count: 0;
 
     // Auth profiles (GitHub, GitLab, Codeberg / Forgejo)
     in-out property <bool> authenticated: false;
-    in-out property <string> profile-login: "Гость";
-    in-out property <string> profile-initials: "GH";
-    in-out property <string> accounts-summary: "○ Гость (войти)";
+    in-out property <string> profile-login: "Guest";
+    in-out property <string> profile-initials: "GS";
+    in-out property <string> accounts-summary: "○ Guest · Sign in";
     in-out property <bool> gh-authenticated: false;
     in-out property <string> gh-login: "";
     in-out property <bool> gitlab-authenticated: false;
@@ -116,10 +117,10 @@ export component MainWindow inherits Window {
     in-out property <int> detail-version-index: 0;
     in-out property <[string]> detail-assets;
     in-out property <int> detail-asset-index: 0;
-    in-out property <string> detail-asset-header: "ФАЙЛ РЕЛИЗА";
+    in-out property <string> detail-asset-header: "RELEASE FILE";
     in-out property <bool> detail-show-all-platforms: false;
     in-out property <string> detail-asset-badge: "";
-    in-out property <string> detail-install-label: "УСТАНОВИТЬ";
+    in-out property <string> detail-install-label: "INSTALL";
     in-out property <bool> detail-source-only: false;
     in-out property <string> detail-install-command: "";
     in-out property <bool> detail-has-install-guide: false;
@@ -144,6 +145,7 @@ export component MainWindow inherits Window {
     in-out property <string> lightbox-caption: "";
 
     // Settings state
+    in-out property <string> settings-tab: "accounts";
     in-out property <string> set-tr-provider: "google";
     in-out property <string> set-tr-api-key: "";
     in-out property <string> set-tr-target-lang: "ru";
@@ -155,6 +157,8 @@ export component MainWindow inherits Window {
     in-out property <string> set-tr-test-result: "";
     in-out property <int> touchpad-speed: 100;
     callback change-touchpad-speed(int);
+    in-out property <string> set-ui-language: "auto";
+    callback set-ui-language-clicked(string);
     in-out property <string> forge-host: "";
     in-out property <string> set-forge-token: "";
     callback apply-forge-host(string);
@@ -319,7 +323,7 @@ export component MainWindow inherits Window {
                             page-title: root.detail-open ? (root.page-title + " :: " + root.detail-name) : root.page-title;
                             search-query <=> root.search-query;
                             platform-chip: root.selected-platform == "all"
-                                ? "ВСЕ ОС"
+                                ? Tr.all-os-chip
                                 : (root.selected-platform == "windows"
                                     ? "WINDOWS"
                                     : (root.selected-platform == "macos"
@@ -354,7 +358,7 @@ export component MainWindow inherits Window {
                                 padding-right: 18px;
                                 alignment: space-between;
                                 Text {
-                                    text: "[ НАСТРОЙКИ ]";
+                                    text: Tr.settings-title;
                                     font-family: Palette.font-family;
                                     font-size: 13.5px;
                                     font-weight: 800;
@@ -362,7 +366,7 @@ export component MainWindow inherits Window {
                                     vertical-alignment: center;
                                 }
                                 Text {
-                                    text: "Токены хранятся локально в ~/.config/gitshelf/config.toml (chmod 0600)";
+                                    text: Tr.settings-tokens-hint;
                                     font-family: Palette.font-mono;
                                     font-size: 10.5px;
                                     color: Palette.dark-fg;
@@ -378,7 +382,7 @@ export component MainWindow inherits Window {
                             spacing: 8px;
                             alignment: start;
                             Text {
-                                text: "ИСТОЧНИК";
+                                text: Tr.source-label;
                                 font-size: 10px;
                                 font-weight: 800;
                                 color: Palette.dark-fg;
@@ -399,7 +403,7 @@ export component MainWindow inherits Window {
                                 clicked => { root.select-nav(source.id); }
                             }
                             PxButton {
-                                label: "+ Свой сервер";
+                                label: Tr.custom-server-btn;
                                 px-height: 28px;
                                 y: (parent.height - self.height) / 2;
                                 clicked => { root.select-nav("settings"); }
@@ -426,6 +430,7 @@ export component MainWindow inherits Window {
                             SettingsView {
                                 width: parent.width;
                                 height: parent.height;
+                                active-tab <=> root.settings-tab;
                                 tr-provider <=> root.set-tr-provider;
                                 tr-api-key <=> root.set-tr-api-key;
                                 tr-target-lang <=> root.set-tr-target-lang;
@@ -460,6 +465,7 @@ export component MainWindow inherits Window {
                                 sync-updates-mins <=> root.set-sync-updates-mins;
                                 sync-news-mins <=> root.set-sync-news-mins;
 
+                                ui-language: root.set-ui-language;
                                 touchpad-speed: root.touchpad-speed;
                                 cache-size-text: root.set-cache-size;
 
@@ -479,6 +485,7 @@ export component MainWindow inherits Window {
                                 verify-forge-token => { root.verify-forge-token(); }
                                 logout-forge => { root.logout-forge(); }
                                 set-sync-intervals(u, n) => { root.set-sync-intervals(u, n); }
+                                select-ui-language(l) => { root.set-ui-language-clicked(l); }
                                 change-touchpad-speed(s) => { root.change-touchpad-speed(s); }
                                 clear-cache => { root.clear-cache(); }
                             }
@@ -630,7 +637,7 @@ export component MainWindow inherits Window {
                     HorizontalLayout {
                         alignment: space-between;
                         Text {
-                            text: "УВЕДОМЛЕНИЯ И ОБНОВЛЕНИЯ";
+                            text: Tr.notif-title;
                             font-family: Palette.font-family;
                             font-size: 11px;
                             font-weight: 800;
@@ -659,14 +666,14 @@ export component MainWindow inherits Window {
                     HorizontalLayout {
                         alignment: space-between;
                         Text {
-                            text: root.updates-count > 0 ? ("Доступно обновлений: " + root.updates-count) : "Все приложения актуальны";
+                            text: root.updates-count > 0 ? (Tr.notif-updates-prefix + root.updates-count) : Tr.notif-up-to-date;
                             font-family: Palette.font-family;
                             font-size: 12px;
                             color: root.updates-count > 0 ? Palette.yellow : Palette.green;
                             vertical-alignment: center;
                         }
                         if root.updates-count > 0 : PxButton {
-                            label: "ОТКРЫТЬ";
+                            label: Tr.notif-open;
                             primary: true;
                             px-height: 24px;
                             clicked => {
@@ -679,14 +686,14 @@ export component MainWindow inherits Window {
                     HorizontalLayout {
                         alignment: space-between;
                         Text {
-                            text: root.new-count > 0 ? ("Новых релизов: " + root.new-count) : "Новых релизов нет";
+                            text: root.new-count > 0 ? (Tr.notif-new-prefix + root.new-count) : Tr.notif-no-new;
                             font-family: Palette.font-family;
                             font-size: 12px;
                             color: root.new-count > 0 ? Palette.cyan : Palette.dark-fg;
                             vertical-alignment: center;
                         }
                         if root.new-count > 0 : PxButton {
-                            label: "СМОТРЕТЬ";
+                            label: Tr.notif-view;
                             px-height: 24px;
                             clicked => {
                                 root.notifications-open = false;
@@ -707,7 +714,7 @@ export component MainWindow inherits Window {
                             vertical-alignment: center;
                         }
                         PxButton {
-                            label: "↻ ПРОВЕРИТЬ";
+                            label: Tr.notif-check;
                             px-height: 26px;
                             clicked => {
                                 root.notifications-open = false;
@@ -787,7 +794,7 @@ export component MainWindow inherits Window {
                             vertical-alignment: center;
                         }
                         PxButton {
-                            label: "✕ ЗАКРЫТЬ (ESC)";
+                            label: Tr.lightbox-close;
                             clicked => { root.lightbox-open = false; }
                         }
                     }

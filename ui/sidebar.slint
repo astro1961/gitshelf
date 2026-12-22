@@ -1,5 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { Palette } from "theme.slint";
+import { Tr } from "i18n.slint";
 import { PxIcon, PxIconButton } from "components.slint";
 
 component NavRow inherits Rectangle {
@@ -158,9 +159,9 @@ export component Sidebar inherits Rectangle {
     in property <int> new-count: 0;
     in property <int> updates-count: 0;
     in property <bool> authenticated: false;
-    in property <string> profile-login: "Гость";
-    in property <string> profile-initials: "GH";
-    in property <string> accounts-summary: "○ Гость (войти)";
+    in property <string> profile-login: "Guest";
+    in property <string> profile-initials: "GS";
+    in property <string> accounts-summary: "○ Guest · Sign in";
 
     in-out property <bool> platforms-open: true;
     in-out property <bool> categories-open: true;
@@ -217,7 +218,7 @@ export component Sidebar inherits Rectangle {
             PxIconButton {
                 icon: @image-url("../assets/icons/collapse_l.svg");
                 icon-size: 17px;
-                tooltip: "Свернуть панель";
+                tooltip: Tr.tooltip-collapse-sidebar;
                 tooltip-pos: "bottom-right";
                 y: (parent.height - self.height) / 2;
                 clicked => { root.toggle-collapse(); }
@@ -235,7 +236,7 @@ export component Sidebar inherits Rectangle {
                 padding-right: 2px;
 
                 Text {
-                    text: "// НАВИГАЦИЯ";
+                    text: Tr.nav-header;
                     font-family: Palette.font-family;
                     font-size: 10px;
                     font-weight: 700;
@@ -245,20 +246,20 @@ export component Sidebar inherits Rectangle {
                 }
 
                 NavRow {
-                    label: "Обзор / Discovery";
+                    label: Tr.nav-discover;
                     icon: @image-url("../assets/icons/compass.svg");
                     active: root.active-nav == "discover";
                     clicked => { root.select-nav("discover"); }
                 }
                 NavRow {
-                    label: "Новые релизы";
+                    label: Tr.nav-new;
                     icon: @image-url("../assets/icons/sparkle.svg");
                     active: root.active-nav == "new";
                     badge: root.new-count > 0 ? "" + root.new-count : "";
                     clicked => { root.select-nav("new"); }
                 }
                 NavRow {
-                    label: "Популярное";
+                    label: Tr.nav-popular;
                     icon: @image-url("../assets/icons/flame.svg");
                     active: root.active-nav == "popular";
                     clicked => { root.select-nav("popular"); }
@@ -288,14 +289,14 @@ export component Sidebar inherits Rectangle {
                     clicked => { root.select-nav("aur"); }
                 }
                 NavRow {
-                    label: "Мои звёзды";
+                    label: Tr.nav-starred;
                     icon: @image-url("../assets/icons/star.svg");
                     active: root.active-nav == "starred";
                     clicked => { root.select-nav("starred"); }
                 }
 
                 Text {
-                    text: "// ФИЛЬТРЫ";
+                    text: Tr.filters-header;
                     font-family: Palette.font-family;
                     font-size: 10px;
                     font-weight: 700;
@@ -306,7 +307,7 @@ export component Sidebar inherits Rectangle {
 
                 // Collapsible Platforms Accordion
                 AccordionHeader {
-                    title: "ПЛАТФОРМЫ";
+                    title: Tr.filter-platforms;
                     expanded: root.platforms-open;
                     toggled => { root.platforms-open = !root.platforms-open; }
                 }
@@ -316,7 +317,7 @@ export component Sidebar inherits Rectangle {
 
                     FilterItem {
                         prefix: root.selected-platform == "all" ? "[x]" : "[ ]";
-                        label: "Все платформы";
+                        label: Tr.filter-all-platforms;
                         selected: root.selected-platform == "all";
                         clicked => { root.select-platform("all"); }
                     }
@@ -342,7 +343,7 @@ export component Sidebar inherits Rectangle {
 
                 // Collapsible Categories Accordion
                 AccordionHeader {
-                    title: "КАТЕГОРИИ";
+                    title: Tr.filter-categories;
                     expanded: root.categories-open;
                     toggled => { root.categories-open = !root.categories-open; }
                 }
@@ -350,15 +351,15 @@ export component Sidebar inherits Rectangle {
                     padding-left: 8px;
                     spacing: 2px;
 
-                    FilterItem { prefix: root.selected-category == "all" ? "▸" : "·"; label: "Все категории"; selected: root.selected-category == "all"; clicked => { root.select-category("all"); } }
-                    FilterItem { prefix: root.selected-category == "ai" ? "▸" : "·"; label: "ИИ и агенты"; selected: root.selected-category == "ai"; clicked => { root.select-category("ai"); } }
-                    FilterItem { prefix: root.selected-category == "dev" ? "▸" : "·"; label: "Разработка / CLI"; selected: root.selected-category == "dev"; clicked => { root.select-category("dev"); } }
-                    FilterItem { prefix: root.selected-category == "privacy" ? "▸" : "·"; label: "Приватность"; selected: root.selected-category == "privacy"; clicked => { root.select-category("privacy"); } }
-                    FilterItem { prefix: root.selected-category == "network" ? "▸" : "·"; label: "Сеть и файлы"; selected: root.selected-category == "network"; clicked => { root.select-category("network"); } }
-                    FilterItem { prefix: root.selected-category == "media" ? "▸" : "·"; label: "Медиа и графика"; selected: root.selected-category == "media"; clicked => { root.select-category("media"); } }
-                    FilterItem { prefix: root.selected-category == "reading" ? "▸" : "·"; label: "Чтение и заметки"; selected: root.selected-category == "reading"; clicked => { root.select-category("reading"); } }
-                    FilterItem { prefix: root.selected-category == "social" ? "▸" : "·"; label: "Соцсети"; selected: root.selected-category == "social"; clicked => { root.select-category("social"); } }
-                    FilterItem { prefix: root.selected-category == "utils" ? "▸" : "·"; label: "Утилиты"; selected: root.selected-category == "utils"; clicked => { root.select-category("utils"); } }
+                    FilterItem { prefix: root.selected-category == "all" ? "▸" : "·"; label: Tr.cat-all; selected: root.selected-category == "all"; clicked => { root.select-category("all"); } }
+                    FilterItem { prefix: root.selected-category == "ai" ? "▸" : "·"; label: Tr.cat-ai; selected: root.selected-category == "ai"; clicked => { root.select-category("ai"); } }
+                    FilterItem { prefix: root.selected-category == "dev" ? "▸" : "·"; label: Tr.cat-dev; selected: root.selected-category == "dev"; clicked => { root.select-category("dev"); } }
+                    FilterItem { prefix: root.selected-category == "privacy" ? "▸" : "·"; label: Tr.cat-privacy; selected: root.selected-category == "privacy"; clicked => { root.select-category("privacy"); } }
+                    FilterItem { prefix: root.selected-category == "network" ? "▸" : "·"; label: Tr.cat-network; selected: root.selected-category == "network"; clicked => { root.select-category("network"); } }
+                    FilterItem { prefix: root.selected-category == "media" ? "▸" : "·"; label: Tr.cat-media; selected: root.selected-category == "media"; clicked => { root.select-category("media"); } }
+                    FilterItem { prefix: root.selected-category == "reading" ? "▸" : "·"; label: Tr.cat-reading; selected: root.selected-category == "reading"; clicked => { root.select-category("reading"); } }
+                    FilterItem { prefix: root.selected-category == "social" ? "▸" : "·"; label: Tr.cat-social; selected: root.selected-category == "social"; clicked => { root.select-category("social"); } }
+                    FilterItem { prefix: root.selected-category == "utils" ? "▸" : "·"; label: Tr.cat-utils; selected: root.selected-category == "utils"; clicked => { root.select-category("utils"); } }
                 }
             }
         }
@@ -370,7 +371,7 @@ export component Sidebar inherits Rectangle {
             spacing: 4px;
 
             NavRow {
-                label: "Установленные";
+                label: Tr.nav-installed;
                 icon: @image-url("../assets/icons/box.svg");
                 active: root.active-nav == "installed";
                 badge: root.updates-count > 0 ? ("↑" + root.updates-count) : "";
@@ -379,7 +380,7 @@ export component Sidebar inherits Rectangle {
             }
 
             NavRow {
-                label: "Настройки";
+                label: Tr.nav-settings;
                 icon: @image-url("../assets/icons/gear.svg");
                 active: root.active-nav == "settings";
                 clicked => { root.open-settings(); }
@@ -424,7 +425,7 @@ export component Sidebar inherits Rectangle {
                     spacing: 1px;
 
                     Text {
-                        text: root.authenticated ? ("@" + root.profile-login) : "Аккаунты сервисов";
+                        text: root.authenticated ? ("@" + root.profile-login) : Tr.profile-accounts;
                         font-family: Palette.font-family;
                         font-size: 12px;
                         font-weight: 700;
@@ -467,33 +468,33 @@ export component Sidebar inherits Rectangle {
         PxIconButton {
             icon: @image-url("../assets/icons/expand_r.svg");
             icon-size: 17px;
-            tooltip: "Развернуть панель";
+            tooltip: Tr.tooltip-expand-sidebar;
             tooltip-pos: "right";
             clicked => { root.toggle-collapse(); }
         }
 
         Rectangle { height: 2px; background: Palette.lighter-bg; }
 
-        PxIconButton { icon: @image-url("../assets/icons/compass.svg"); tooltip: "Обзор"; tooltip-pos: "right"; active: root.active-nav == "discover"; clicked => { root.select-nav("discover"); } }
-        PxIconButton { icon: @image-url("../assets/icons/sparkle.svg"); tooltip: "Новые релизы"; tooltip-pos: "right"; active: root.active-nav == "new"; clicked => { root.select-nav("new"); } }
-        PxIconButton { icon: @image-url("../assets/icons/flame.svg"); tooltip: "Популярное"; tooltip-pos: "right"; active: root.active-nav == "popular"; clicked => { root.select-nav("popular"); } }
+        PxIconButton { icon: @image-url("../assets/icons/compass.svg"); tooltip: Tr.nav-discover; tooltip-pos: "right"; active: root.active-nav == "discover"; clicked => { root.select-nav("discover"); } }
+        PxIconButton { icon: @image-url("../assets/icons/sparkle.svg"); tooltip: Tr.nav-new; tooltip-pos: "right"; active: root.active-nav == "new"; clicked => { root.select-nav("new"); } }
+        PxIconButton { icon: @image-url("../assets/icons/flame.svg"); tooltip: Tr.nav-popular; tooltip-pos: "right"; active: root.active-nav == "popular"; clicked => { root.select-nav("popular"); } }
         PxIconButton { icon: @image-url("../assets/icons/globe.svg"); tooltip: "Codeberg / Gitea"; tooltip-pos: "right"; active: root.active-nav == "forge"; clicked => { root.select-nav("forge"); } }
         PxIconButton { icon: @image-url("../assets/icons/gitlab.svg"); tooltip: "GitLab"; tooltip-pos: "right"; active: root.active-nav == "gitlab"; clicked => { root.select-nav("gitlab"); } }
         PxIconButton { icon: @image-url("../assets/icons/box.svg"); tooltip: "Flathub"; tooltip-pos: "right"; active: root.active-nav == "flathub"; clicked => { root.select-nav("flathub"); } }
         PxIconButton { icon: @image-url("../assets/icons/terminal.svg"); tooltip: "AUR"; tooltip-pos: "right"; active: root.active-nav == "aur"; clicked => { root.select-nav("aur"); } }
-        PxIconButton { icon: @image-url("../assets/icons/star.svg"); tooltip: "Мои звёзды"; tooltip-pos: "right"; active: root.active-nav == "starred"; clicked => { root.select-nav("starred"); } }
+        PxIconButton { icon: @image-url("../assets/icons/star.svg"); tooltip: Tr.nav-starred; tooltip-pos: "right"; active: root.active-nav == "starred"; clicked => { root.select-nav("starred"); } }
 
         Rectangle { height: 2px; background: Palette.lighter-bg; }
 
-        PxIconButton { icon: @image-url("../assets/icons/linux.svg"); tooltip: "Платформы"; tooltip-pos: "right"; active: root.selected-platform == "linux"; clicked => { root.toggle-collapse(); } }
-        PxIconButton { icon: @image-url("../assets/icons/tag.svg"); tooltip: "Категории"; tooltip-pos: "right"; active: root.selected-category != "all"; clicked => { root.toggle-collapse(); } }
+        PxIconButton { icon: @image-url("../assets/icons/linux.svg"); tooltip: Tr.filter-platforms; tooltip-pos: "right"; active: root.selected-platform == "linux"; clicked => { root.toggle-collapse(); } }
+        PxIconButton { icon: @image-url("../assets/icons/tag.svg"); tooltip: Tr.filter-categories; tooltip-pos: "right"; active: root.selected-category != "all"; clicked => { root.toggle-collapse(); } }
 
         Rectangle { vertical-stretch: 1; }
 
         Rectangle { height: 2px; background: Palette.lighter-bg; }
 
-        PxIconButton { icon: @image-url("../assets/icons/box.svg"); tooltip: "Установленные"; tooltip-pos: "right"; active: root.active-nav == "installed"; clicked => { root.select-nav("installed"); } }
-        PxIconButton { icon: @image-url("../assets/icons/gear.svg"); tooltip: "Настройки"; tooltip-pos: "right"; active: root.active-nav == "settings"; clicked => { root.open-settings(); } }
+        PxIconButton { icon: @image-url("../assets/icons/box.svg"); tooltip: Tr.nav-installed; tooltip-pos: "right"; active: root.active-nav == "installed"; clicked => { root.select-nav("installed"); } }
+        PxIconButton { icon: @image-url("../assets/icons/gear.svg"); tooltip: Tr.nav-settings; tooltip-pos: "right"; active: root.active-nav == "settings"; clicked => { root.open-settings(); } }
 
         Rectangle {
             width: 30px;

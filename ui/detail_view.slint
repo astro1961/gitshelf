@@ -1,5 +1,6 @@
 import { ScrollView, ComboBox } from "std-widgets.slint";
 import { Palette, UiReadmeBlock } from "theme.slint";
+import { Tr } from "i18n.slint";
 import { PxIcon, PxButton, PxChip, PxSpriteTile, PxFloatingBackButton } from "components.slint";
 import { ReadmeBlockList } from "readme_view.slint";
 
@@ -34,10 +35,10 @@ export component DetailView inherits Rectangle {
     in-out property <int> selected-version-index: 0;
     in property <[string]> asset-options;
     in-out property <int> selected-asset-index: 0;
-    in property <string> asset-header: "ФАЙЛ РЕЛИЗА";
+    in property <string> asset-header: "RELEASE FILE";
     in property <bool> show-all-platforms: false;
     in property <string> selected-asset-badge: "";
-    in property <string> install-btn-label: "УСТАНОВИТЬ";
+    in property <string> install-btn-label: "INSTALL";
 
     // Source-only / README install fallback
     in property <bool> source-only: false;
@@ -157,7 +158,7 @@ export component DetailView inherits Rectangle {
                             }
 
                             PxChip {
-                                label: root.aur ? "↗ AUR" : root.owner == "flathub.org" ? "↗ FLATHUB" : root.gitlab ? "↗ GITLAB" : root.forge ? "↗ ПРОЕКТ" : "↗ GITHUB";
+                                label: root.aur ? "↗ AUR" : root.owner == "flathub.org" ? "↗ FLATHUB" : root.gitlab ? "↗ GITLAB" : root.forge ? Tr.detail-project-link : "↗ GITHUB";
                                 clickable: true;
                                 y: (parent.height - self.height) / 2;
                                 clicked => { root.open-github(); }
@@ -165,7 +166,7 @@ export component DetailView inherits Rectangle {
                         }
 
                         Text {
-                            text: (root.aur ? "AUR" : "@" + root.owner) + " · " + root.license + (root.pushed-text != "" ? ((root.aur ? " · Обновлено: " : " · PUSH: ") + root.pushed-text) : "");
+                            text: (root.aur ? "AUR" : "@" + root.owner) + " · " + root.license + (root.pushed-text != "" ? ((root.aur ? Tr.detail-updated-prefix : " · PUSH: ") + root.pushed-text) : "");
                             font-family: Palette.font-mono;
                             font-size: 11px;
                             color: Palette.dark-fg;
@@ -184,7 +185,7 @@ export component DetailView inherits Rectangle {
                             alignment: start;
 
                             Text {
-                                text: "ПЛАТФОРМЫ:";
+                                text: Tr.detail-platforms-label;
                                 font-family: Palette.font-family;
                                 font-size: 9.5px;
                                 font-weight: 800;
@@ -212,7 +213,7 @@ export component DetailView inherits Rectangle {
                     overflow: elide;
                 }
                 Text {
-                    text: "Пакеты AUR создаёт сообщество. Проверьте PKGBUILD и подтвердите сборку в терминале.";
+                    text: Tr.detail-aur-warning;
                     font-family: Palette.font-family;
                     font-size: 12px;
                     wrap: word-wrap;
@@ -227,7 +228,7 @@ export component DetailView inherits Rectangle {
                         clicked => { root.install-clicked(); }
                     }
                     PxButton {
-                        label: "Проверить версию";
+                        label: Tr.detail-aur-check-version;
                         enabled: !root.readme-loading;
                         clicked => { root.refresh-aur(); }
                     }
@@ -251,9 +252,9 @@ export component DetailView inherits Rectangle {
 
                         HorizontalLayout {
                             for ch in [
-                                { id: "stable", label: "СТАБИЛЬНАЯ" },
+                                { id: "stable", label: Tr.detail-channel-stable },
                                 { id: "prerelease", label: "PRE-RELEASE" },
-                                { id: "all", label: "ВСЕ" },
+                                { id: "all", label: Tr.detail-channel-all },
                             ] : Rectangle {
                                 min-width: 94px;
                                 background: root.channel == ch.id ? Palette.accent : (c-ta.has-hover ? Palette.lighter-bg : transparent);
@@ -279,7 +280,7 @@ export component DetailView inherits Rectangle {
                     HorizontalLayout {
                         spacing: 8px;
                         if root.installed : Text {
-                            text: "● УСТАНОВЛЕНО: " + root.installed-version;
+                            text: Tr.detail-installed-prefix + root.installed-version;
                             font-family: Palette.font-family;
                             font-size: 11px;
                             font-weight: 800;
@@ -287,7 +288,7 @@ export component DetailView inherits Rectangle {
                             vertical-alignment: center;
                         }
                         PxChip {
-                            label: root.show-all-platforms ? "[x] ВСЕ ПЛАТФОРМЫ" : "[ ] ВСЕ ПЛАТФОРМЫ";
+                            label: root.show-all-platforms ? Tr.detail-all-platforms-on : Tr.detail-all-platforms-off;
                             clickable: true;
                             border-tint: root.show-all-platforms ? Palette.accent : Palette.muted;
                             text-tint: root.show-all-platforms ? Palette.accent : Palette.dark-fg;
@@ -323,7 +324,7 @@ export component DetailView inherits Rectangle {
                         width: 150px;
                         spacing: 4px;
                         Text {
-                            text: "ВЕРСИЯ";
+                            text: Tr.detail-version-label;
                             font-family: Palette.font-family;
                             font-size: 9.5px;
                             font-weight: 800;
@@ -342,7 +343,7 @@ export component DetailView inherits Rectangle {
                         width: 245px;
                         spacing: 4px;
                         Text {
-                            text: root.installing ? root.install-stage : "ДЕЙСТВИЕ";
+                            text: root.installing ? root.install-stage : Tr.detail-action-label;
                             font-family: Palette.font-family;
                             font-size: 9.5px;
                             font-weight: 800;
@@ -358,7 +359,7 @@ export component DetailView inherits Rectangle {
                         }
 
                         if !root.installing && !root.installed && root.source-only : PxButton {
-                            label: root.has-install-guide ? "≡ УСТАНОВКА (README)" : "⎘ GIT CLONE";
+                            label: root.has-install-guide ? Tr.detail-install-readme : "⎘ GIT CLONE";
                             primary: true;
                             px-height: 34px;
                             clicked => {
@@ -374,20 +375,20 @@ export component DetailView inherits Rectangle {
                             spacing: 6px;
                             if root.has-update : PxButton {
                                 horizontal-stretch: 1;
-                                label: "↑ ОБНОВИТЬ";
+                                label: Tr.detail-update-btn;
                                 primary: true;
                                 px-height: 34px;
                                 clicked => { root.install-clicked(); }
                             }
                             if !root.has-update : PxButton {
                                 horizontal-stretch: 1;
-                                label: "▶ ОТКРЫТЬ";
+                                label: Tr.detail-open-btn;
                                 success: true;
                                 px-height: 34px;
                                 clicked => { root.launch-clicked(); }
                             }
                             PxButton {
-                                label: "УДАЛИТЬ";
+                                label: Tr.detail-uninstall-btn;
                                 danger: true;
                                 px-height: 34px;
                                 clicked => { root.uninstall-clicked(); }
@@ -444,7 +445,7 @@ export component DetailView inherits Rectangle {
                             alignment: space-between;
                             spacing: 8px;
                             Text {
-                                text: "ГОТОВЫХ БИНАРНИКОВ ДЛЯ LINUX НЕТ · УСТАНОВКА ПО README";
+                                text: Tr.detail-source-only-banner;
                                 font-family: Palette.font-family;
                                 font-size: 10.5px;
                                 font-weight: 800;
@@ -452,7 +453,7 @@ export component DetailView inherits Rectangle {
                                 vertical-alignment: center;
                             }
                             if root.has-install-guide : PxButton {
-                                label: "ОТКРЫТЬ РАЗДЕЛ «УСТАНОВКА»";
+                                label: Tr.detail-open-install-section;
                                 px-height: 26px;
                                 clicked => { root.open-install-guide(); }
                             }
@@ -484,7 +485,7 @@ export component DetailView inherits Rectangle {
                             }
 
                             PxButton {
-                                label: "КОПИРОВАТЬ";
+                                label: Tr.detail-copy-btn;
                                 primary: true;
                                 px-height: 32px;
                                 clicked => { root.copy-install-command(); }
@@ -507,10 +508,10 @@ export component DetailView inherits Rectangle {
                 alignment: stretch;
 
                 for st in [
-                    { k: "ЗВЁЗДЫ", v: "★ " + root.stars-text, c: Palette.yellow },
-                    { k: "ФОРКИ", v: root.forks-text, c: Palette.bright-fg },
+                    { k: Tr.detail-stat-stars, v: "★ " + root.stars-text, c: Palette.yellow },
+                    { k: Tr.detail-stat-forks, v: root.forks-text, c: Palette.bright-fg },
                     { k: "ISSUES", v: root.issues-text, c: Palette.red },
-                    { k: "ЦЕЛЬ УСТАНОВКИ", v: root.install-target-text, c: Palette.green },
+                    { k: Tr.detail-stat-target, v: root.install-target-text, c: Palette.green },
                 ] : Rectangle {
                     horizontal-stretch: 1;
                     height: 52px;
@@ -542,7 +543,7 @@ export component DetailView inherits Rectangle {
                         spacing: 10px;
 
                         if root.aur: Text {
-                            text: "СВЕДЕНИЯ О ПАКЕТЕ";
+                            text: Tr.detail-aur-info;
                             color: Palette.bright-fg;
                             font-family: Palette.font-family;
                             font-size: 12px;
@@ -557,10 +558,10 @@ export component DetailView inherits Rectangle {
 
                             HorizontalLayout {
                                 for tab in [
-                                    { id: "overview", label: "ОБЗОР" },
-                                    { id: "install", label: "УСТАНОВКА" },
-                                    { id: "changelog", label: "ЧТО НОВОГО" },
-                                    { id: "full", label: "ПОЛНЫЙ README" },
+                                    { id: "overview", label: Tr.detail-tab-overview },
+                                    { id: "install", label: Tr.detail-tab-install },
+                                    { id: "changelog", label: Tr.detail-tab-changelog },
+                                    { id: "full", label: Tr.detail-tab-full },
                                 ] : Rectangle {
                                     min-width: 96px;
                                     background: root.readme-tab == tab.id ? Palette.accent : (t-ta.has-hover ? Palette.lighter-bg : transparent);
@@ -591,8 +592,8 @@ export component DetailView inherits Rectangle {
                             spacing: 8px;
                             PxChip {
                                 label: root.translating
-                                    ? "ПЕРЕВОД…"
-                                    : (root.translated ? ("✓ " + root.translator-label + " · ОРИГИНАЛ") : ("[TR] ПЕРЕВЕСТИ (" + root.translator-label + ")"));
+                                    ? Tr.detail-translating
+                                    : (root.translated ? ("✓ " + root.translator-label + Tr.detail-original-suffix) : (Tr.detail-translate-prefix + root.translator-label + ")"));
                                 border-tint: root.translated ? Palette.green : Palette.accent;
                                 text-tint: root.translated ? Palette.green : Palette.accent;
                                 clickable: !root.translating;

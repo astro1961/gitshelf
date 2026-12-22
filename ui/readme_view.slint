@@ -1,4 +1,5 @@
 import { Palette, UiReadmeBlock } from "theme.slint";
+import { Tr } from "i18n.slint";
 import { PxIcon } from "components.slint";
 
 component DetailsAccordion inherits Rectangle {
@@ -62,7 +63,7 @@ export component ReadmeBlockList inherits VerticalLayout {
         border-width: 2px;
         border-color: Palette.muted;
         Text {
-            text: "Загрузка и разбор README (GFM + HTML5 AST)…";
+            text: Tr.readme-loading;
             font-family: Palette.font-family;
             font-size: 12px;
             color: Palette.accent;
@@ -74,7 +75,7 @@ export component ReadmeBlockList inherits VerticalLayout {
     }
 
     if !root.loading && root.blocks.length == 0 : Text {
-        text: "Описание отсутствует для данного раздела.";
+        text: Tr.readme-empty;
         font-family: Palette.font-family;
         font-size: 12px;
         color: Palette.dark-fg;
@@ -318,7 +319,7 @@ export component ReadmeBlockList inherits VerticalLayout {
                         vertical-alignment: center;
                     }
                     Text {
-                        text: img-ta.has-hover ? "[ УВЕЛИЧИТЬ ]" : "";
+                        text: img-ta.has-hover ? Tr.readme-zoom : "";
                         font-family: Palette.font-family;
                         font-size: 9.5px;
                         font-weight: 800;
@@ -347,7 +348,7 @@ export component ReadmeBlockList inherits VerticalLayout {
                 padding: 12px;
                 spacing: 8px;
                 Text {
-                    text: "⟳ Загрузка изображения" + (blk.text != "" ? (" · " + blk.text) : "…");
+                    text: Tr.readme-loading-image + (blk.text != "" ? (" · " + blk.text) : "…");
                     font-family: Palette.font-family;
                     font-size: 10.5px;
                     color: Palette.accent;
@@ -401,7 +402,7 @@ export component ReadmeBlockList inherits VerticalLayout {
         border-color: Palette.accent;
 
         Text {
-            text: "↓ ПОКАЗАТЬ ОСТАЛЬНОЙ README (ЕЩЁ " + root.hidden-blocks-count + " БЛОКОВ)";
+            text: Tr.readme-expand-prefix + root.hidden-blocks-count + Tr.readme-expand-suffix;
             font-family: Palette.font-family;
             font-size: 11px;
             font-weight: 800;

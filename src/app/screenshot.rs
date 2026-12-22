@@ -2,12 +2,15 @@ use crate::app::icons::{IconLoader, compute_inline_image_height};
 use crate::app::state::{
     AppState, apply_catalog_snapshot_ui, snapshot_catalog_ui, to_ui_readme_blocks,
 };
-use crate::app::{apply_theme_to_window, sync_settings_to_ui};
+use crate::app::{
+    apply_locale_to_window, apply_theme_to_window, sync_settings_to_ui, update_accounts_summary_ui,
+};
 use crate::{MainWindow, UiAppItem, UiReadmeBlock};
 use anyhow::Result;
 use gitshelf::aur::AUR;
 use gitshelf::config::AppConfig;
 use gitshelf::db::StoreDb;
+use gitshelf::i18n::{Lang, LangPref};
 use gitshelf::image_cache::{DecodedRgba, ImageCache};
 use gitshelf::models::InstalledApp;
 use gitshelf::readme_parser::{RepoContext, parse_readme};
@@ -60,7 +63,7 @@ fn make_sample_readme_banner() -> DecodedRgba {
     }
 }
 
-pub fn run_headless_screenshot(out_path: &str, view: &str) -> Result<()> {
+pub fn run_headless_screenshot(out_path: &str, view: &str, lang_code: &str) -> Result<()> {
     use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
     use slint::platform::{Platform, WindowAdapter};
 
@@ -86,7 +89,12 @@ pub fn run_headless_screenshot(out_path: &str, view: &str) -> Result<()> {
     let theme = OmarchyTheme::load_live();
     apply_theme_to_window(&main_win, &theme);
 
-    let cfg = AppConfig::default();
+    let lang = LangPref::parse(lang_code).resolve();
+    apply_locale_to_window(&main_win, lang);
+
+    let mut cfg = AppConfig::default();
+    cfg.ui.language = lang.code().into();
+    cfg.translation.target_lang = lang.translation_target_code().into();
     let dir = std::env::temp_dir().join("gitshelf_headless_check.db");
     let db = StoreDb::open(&dir)?;
     let mut state = AppState::new(cfg.clone(), Vec::new(), theme.is_light);
@@ -128,10 +136,11 @@ pub fn run_headless_screenshot(out_path: &str, view: &str) -> Result<()> {
     );
 
     main_win.set_host_label(state.host.label().into());
-    main_win.set_authenticated(true);
-    main_win.set_profile_login("astro1961".into());
-    main_win.set_profile_initials("AS".into());
+    main_win.set_gh_authenticated(true);
+    main_win.set_gh_login("astro1961".into());
+    update_accounts_summary_ui(&main_win, lang);
     main_win.set_rate_limit_text("GH API 4980/5000".into());
+    main_win.set_last_sync_text(lang.format_synced_at("14:30", true).into());
     sync_settings_to_ui(&main_win, &cfg, &db, None);
     let headless_icons = ImageCache::new().ok().map(IconLoader::new);
     if let Some(ref ic) = headless_icons
@@ -206,11 +215,19 @@ pub fn run_headless_screenshot(out_path: &str, view: &str) -> Result<()> {
             main_win.set_detail_description("Feature packed AUR helper".into());
             main_win.set_detail_license("GPL-3.0-or-later".into());
             main_win.set_detail_asset_badge("AUR".into());
-            main_win.set_detail_install_target("AUR  2.1.0-1    ·    Не установлен".into());
-            main_win.set_detail_install_label("УСТАНОВИТЬ · yay".into());
+            main_win.set_detail_install_target(
+                match lang {
+                    Lang::En => "AUR  2.1.0-1    ·    Not installed",
+                    Lang::Ru => "AUR  2.1.0-1    ·    Не установлен",
+                    Lang::Ua => "AUR  2.1.0-1    ·    Не встановлено",
+                    Lang::Zh => "AUR  2.1.0-1    ·    未安装",
+                }
+                .into(),
+            );
+            main_win.set_detail_install_label(format!("{} · yay", lang.ui().action_install).into());
             main_win.set_aur_enabled(true);
             let doc = parse_readme(
-                "## Пакет AUR\n\n- База пакета: `paru`\n- Лицензия: GPL-3.0-or-later\n\n## Зависимости\n\n`pacman`, `git`",
+                "## AUR Package\n\n- Package base: `paru`\n- License: GPL-3.0-or-later\n\n## Dependencies\n\n`pacman`, `git`",
                 &RepoContext::new(AUR, "paru", ""),
             );
             let (model, _) = to_ui_readme_blocks(&doc.overview_blocks, theme.is_light, None);
@@ -231,15 +248,27 @@ pub fn run_headless_screenshot(out_path: &str, view: &str) -> Result<()> {
                 SharedString::from("WINDOWS"),
                 SharedString::from("MACOS"),
             ]))));
-            main_win.set_detail_asset_header("ФАЙЛ ДЛЯ ТЕКУЩЕЙ СИСТЕМЫ (ARCH · x86_64)".into());
+            main_win.set_detail_asset_header(
+                lang.format_asset_header_for_host(&state.host.label()).into(),
+            );
             main_win.set_detail_license("MIT".into());
-            main_win.set_detail_pushed("2 дн. назад".into());
+            main_win.set_detail_pushed(
+                match lang {
+                    Lang::En => "2d ago",
+                    Lang::Ru => "2 дн. назад",
+                    Lang::Ua => "2 дн. тому",
+                    Lang::Zh => "2天前",
+                }
+                .into(),
+            );
             main_win.set_detail_stars("90k".into());
             main_win.set_detail_forks("5.1k".into());
             main_win.set_detail_issues("142".into());
             main_win.set_detail_starred(true);
             main_win.set_detail_asset_badge("v1.3.0 · ARCH MATCH".into());
-            main_win.set_detail_install_label("УСТАНОВИТЬ v1.3.0 · 4.8 MB".into());
+            main_win.set_detail_install_label(
+                format!("{} v1.3.0 · 4.8 MB", lang.ui().action_install).into(),
+            );
             main_win.set_detail_install_target("~/.local/bin/rtk".into());
             main_win.set_detail_versions(ModelRc::from(Rc::new(VecModel::from(vec![
                 SharedString::from("v1.3.0"),
@@ -250,7 +279,8 @@ pub fn run_headless_screenshot(out_path: &str, view: &str) -> Result<()> {
                 SharedString::from("rtk-x86_64-unknown-linux-musl.tar.gz  [TAR.GZ] · 4.9 MB"),
             ]))));
 
-            let sample_md = r#"
+            let sample_md = match lang {
+                Lang::Ru => r#"
 # rtk — Rust Token Killer
 
 > [!NOTE]
@@ -261,7 +291,32 @@ pub fn run_headless_screenshot(out_path: &str, view: &str) -> Result<()> {
 ```bash
 rtk init --global && rtk gain
 ```
-"#;
+"#,
+                Lang::Ua => r#"
+# rtk — Rust Token Killer
+
+> [!NOTE]
+> Нативний Storefront-рендер README (`comrak` + `scraper`): бейджі shields.io не ламають ширину, скриншоти вбудовані в текст, а код захищений під час перекладу.
+
+![rtk Terminal Dashboard — 84% економії токенів](https://gitshelf.local/rtk-preview.png)
+
+```bash
+rtk init --global && rtk gain
+```
+"#,
+                _ => r#"
+# rtk — Rust Token Killer
+
+> [!NOTE]
+> Native storefront README renderer (`comrak` + `scraper`): shields.io badges wrap cleanly, inline screenshots load asynchronously, and code blocks stay untouched during translation.
+
+![rtk Terminal Dashboard — 84% token savings](https://gitshelf.local/rtk-preview.png)
+
+```bash
+rtk init --global && rtk gain
+```
+"#,
+            };
             let doc = parse_readme(sample_md, &RepoContext::new("rtk-ai", "rtk", "main"));
             let (model, _) = to_ui_readme_blocks(&doc.overview_blocks, theme.is_light, None);
             if let Some(vec_model) = model.as_any().downcast_ref::<VecModel<UiReadmeBlock>>() {
@@ -286,8 +341,21 @@ rtk init --global && rtk gain
             main_win.set_active_nav("settings".into());
             main_win.set_set_tr_provider("deepl".into());
             main_win.set_set_tr_endpoint("https://api-free.deepl.com/v2/translate".into());
-            main_win.set_set_tr_test_result("✓ DeepL готов к работе".into());
+            main_win.set_set_tr_test_result(
+                match lang {
+                    Lang::En => "✓ DeepL is ready",
+                    Lang::Ru => "✓ DeepL готов к работе",
+                    Lang::Ua => "✓ DeepL готовий до роботи",
+                    Lang::Zh => "✓ DeepL 已就绪",
+                }
+                .into(),
+            );
             main_win.set_status_text("SETTINGS".into());
+        }
+        "settings-system" => {
+            main_win.set_active_nav("settings".into());
+            main_win.set_settings_tab("system".into());
+            main_win.set_status_text("SETTINGS · INTERFACE".into());
         }
         _ => {
             main_win.set_status_text("DISCOVERY GRID".into());

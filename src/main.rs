@@ -12,9 +12,9 @@ use app::state::{
     to_ui_app_item, update_selected_asset_cta,
 };
 use app::{
-    ToastLevel, ToastManager, apply_theme_to_window, copy_to_clipboard, open_external_url,
-    read_from_clipboard, sync_settings_to_ui, total_cache_size_text, update_accounts_summary_ui,
-    update_waybar_provider_badge,
+    ToastLevel, ToastManager, apply_locale_to_window, apply_theme_to_window, copy_to_clipboard,
+    open_external_url, read_from_clipboard, sync_settings_to_ui, total_cache_size_text,
+    update_accounts_summary_ui, update_waybar_provider_badge,
 };
 use gitshelf::aur::{self, AUR, Aur};
 use gitshelf::catalog::{SEARCH_PER_PAGE, filter_catalog, merge_unique_apps};
@@ -23,11 +23,12 @@ use gitshelf::db::{NewsBatch, StoreDb};
 use gitshelf::forge::Forge;
 use gitshelf::github::GitHubClient;
 use gitshelf::gitlab::GitLab;
+use gitshelf::i18n::{Lang, LangPref};
 use gitshelf::image_cache::ImageCache;
 use gitshelf::installer::{
     AppInstaller, InstallOutcome, InstallPaths, is_direct_managed_install,
 };
-use gitshelf::models::{ReadmeDocument, format_compact_count, format_relative_date};
+use gitshelf::models::{ReadmeDocument, format_compact_count};
 use gitshelf::readme_parser::{RepoContext, parse_readme};
 use gitshelf::sources::{FLATHUB, Flathub, SourceProvider};
 use gitshelf::theme::spawn_theme_watcher;
@@ -49,11 +50,11 @@ fn main() -> Result<()> {
         )
         .init();
 
-    // Check CLI headless screenshot mode: `gitshelf --screenshot out.png [--view grid|list|detail|aur|settings]`
+    // Check CLI headless screenshot mode: `gitshelf --screenshot out.png [--view grid|list|detail|aur|settings|settings-system] [--lang en|ru|ua|zh]`
     let args: Vec<String> = std::env::args().collect();
     #[cfg(not(feature = "screenshots"))]
     if args.iter().any(|a| a == "--screenshot") {
-        anyhow::bail!("Для --screenshot соберите GitShelf с --features screenshots");
+        anyhow::bail!("Build GitShelf with `--features screenshots` to use `--screenshot`");
     }
     #[cfg(feature = "screenshots")]
     if let Some(pos) = args.iter().position(|a| a == "--screenshot") {
@@ -67,7 +68,13 @@ fn main() -> Result<()> {
             .and_then(|p| args.get(p + 1))
             .map(|s| s.as_str())
             .unwrap_or("grid");
-        return run_headless_screenshot(&out_path, view);
+        let lang = args
+            .iter()
+            .position(|a| a == "--lang")
+            .and_then(|p| args.get(p + 1))
+            .map(|s| s.as_str())
+            .unwrap_or("en");
+        return run_headless_screenshot(&out_path, view, lang);
     }
 
     let rt = Arc::new(Runtime::new()?);
@@ -149,10 +156,14 @@ fn main() -> Result<()> {
                 snapshot_catalog_ui(&st, Some(&icon_loader)),
             )
         };
+        let init_lang = cfg_snap.effective_lang();
+        apply_locale_to_window(&win, init_lang);
+        win.set_last_sync_text(init_lang.ui().notif_never_checked.into());
         win.set_host_label(host_label.into());
         win.set_sidebar_collapsed(collapsed);
         win.set_view_mode(view_mode.into());
         sync_settings_to_ui(&win, &cfg_snap, &db, Some(&image_cache));
+        update_accounts_summary_ui(&win, init_lang);
         apply_catalog_snapshot_ui(&win, cat_snap, Some((&icon_loader, &rt)));
     }
 
@@ -177,6 +188,7 @@ fn main() -> Result<()> {
     // Background startup: verify GitHub, GitLab & Forgejo profiles in parallel
     {
         let gh_c = gh.clone();
+        let st_startup = state.clone();
         let cfg_startup = state.lock().unwrap().config.clone();
         let weak = win.as_weak();
         rt.spawn(async move {
@@ -215,7 +227,8 @@ fn main() -> Result<()> {
                         win.set_forge_authenticated(prof.authenticated);
                         win.set_forge_login(prof.login.into());
                     }
-                    update_accounts_summary_ui(&win);
+                    let lang = st_startup.lock().unwrap().lang();
+                    update_accounts_summary_ui(&win, lang);
                 }
             });
         });
@@ -255,14 +268,16 @@ fn main() -> Result<()> {
             };
 
             if let Some(w) = weak.upgrade() {
-                let (inst_present, inst_update, inst_ver, host_hdr, active_inst) = {
+                let (inst_present, inst_update, inst_ver, lang, host_hdr, active_inst) = {
                     let st = state.lock().unwrap();
+                    let lang = st.lang();
                     let inst = st.installed_map.get(&app.full_name().to_lowercase());
                     (
                         inst.is_some(),
                         inst.map(|i| i.has_update()).unwrap_or(false),
                         inst.map(|i| i.version.clone()).unwrap_or_default(),
-                        format!("ФАЙЛ ДЛЯ ТЕКУЩЕЙ СИСТЕМЫ ({})", st.host.label()),
+                        lang,
+                        lang.format_asset_header_for_host(&st.host.label()),
                         st.active_install_for(&app.full_name()).cloned(),
                     )
                 };
@@ -298,7 +313,7 @@ fn main() -> Result<()> {
                     initial_plats,
                 ))));
                 w.set_detail_license(app.license.clone().into());
-                w.set_detail_pushed(format_relative_date(&app.pushed_at).into());
+                w.set_detail_pushed(lang.format_relative_date(&app.pushed_at).into());
                 w.set_detail_stars(format_compact_count(app.stars).into());
                 w.set_detail_forks(format_compact_count(app.forks).into());
                 w.set_detail_issues(format_compact_count(app.open_issues).into());
@@ -320,8 +335,8 @@ fn main() -> Result<()> {
                 w.set_detail_asset_header(host_hdr.into());
                 w.set_detail_versions(ModelRc::from(Rc::new(VecModel::<SharedString>::default())));
                 w.set_detail_assets(ModelRc::from(Rc::new(VecModel::<SharedString>::default())));
-                w.set_detail_asset_badge("ЗАГРУЗКА…".into());
-                w.set_detail_install_label("ЗАГРУЗКА…".into());
+                w.set_detail_asset_badge(lang.ui().action_loading.into());
+                w.set_detail_install_label(lang.ui().action_loading.into());
                 w.set_detail_install_target("—".into());
                 w.set_detail_source_only(false);
                 w.set_detail_install_command("".into());
@@ -364,17 +379,21 @@ fn main() -> Result<()> {
                     Ok(data) => data,
                     Err(err) => {
                         let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(w) = w_weak.upgrade()
-                                && st_c.lock().unwrap().detail_generation == detail_gen
-                            {
-                                w.set_detail_readme_loading(false);
-                                w.set_status_text("ERROR".into());
-                                if owner == AUR {
-                                    w.set_detail_asset_badge("AUR".into());
-                                    w.set_detail_install_label("НЕТ ДАННЫХ".into());
-                                    w.set_detail_install_target("Не удалось загрузить сведения о пакете".into());
+                            if let Some(w) = w_weak.upgrade() {
+                                let (matches, lang) = {
+                                    let s = st_c.lock().unwrap();
+                                    (s.detail_generation == detail_gen, s.lang())
+                                };
+                                if matches {
+                                    w.set_detail_readme_loading(false);
+                                    w.set_status_text("ERROR".into());
+                                    if owner == AUR {
+                                        w.set_detail_asset_badge("AUR".into());
+                                        w.set_detail_install_label(lang.ui().action_no_data.into());
+                                        w.set_detail_install_target(format!("{err}").into());
+                                    }
+                                    w.set_toast_message(format!("{owner}: {err}").into());
                                 }
-                                w.set_toast_message(format!("{owner}: {err}").into());
                             }
                         });
                         return;
@@ -422,12 +441,13 @@ fn main() -> Result<()> {
                         let mut st = st1.lock().unwrap();
                         if st.detail_generation == detail_gen {
                             if let Some(ref cur) = st.current_app {
+                                let lang = st.lang();
                                 w.set_detail_description(cur.description.clone().into());
                                 w.set_detail_stars(format_compact_count(cur.stars).into());
                                 w.set_detail_forks(format_compact_count(cur.forks).into());
                                 w.set_detail_issues(format_compact_count(cur.open_issues).into());
                                 w.set_detail_license(cur.license.clone().into());
-                                w.set_detail_pushed(format_relative_date(&cur.pushed_at).into());
+                                w.set_detail_pushed(lang.format_relative_date(&cur.pushed_at).into());
                             }
                             w.set_detail_starred(starred);
                             w.set_rate_limit_text(format!("GH API {rem}/{lim}").into());
@@ -771,10 +791,8 @@ fn main() -> Result<()> {
                                     update_waybar_provider_badge(&w, &nav, (rem, lim));
                                     w.set_status_text("READY".into());
                                     if show_starred_guest_hint && !w.get_authenticated() {
-                                        w.set_toast_message(
-                                            "Войдите в GitHub, GitLab или Codeberg в настройках, чтобы видеть ваши звёзды"
-                                                .into(),
-                                        );
+                                        let lang = st_ui.lock().unwrap().lang();
+                                        w.set_toast_message(lang.ui().toast_starred_hint.into());
                                     }
                                 }
                             });
@@ -1263,6 +1281,7 @@ fn main() -> Result<()> {
                 w.set_detail_star_busy(true);
             }
             let target_full = format!("{owner}/{repo}");
+            let st_inner = st.clone();
             let gh_inner = gh_c.clone();
             let w_inner = w_weak.clone();
             rt_c.spawn(async move {
@@ -1292,14 +1311,18 @@ fn main() -> Result<()> {
                                 if same_card {
                                     w.set_detail_starred(target_star);
                                 }
-                                w.set_toast_message(
-                                    if target_star {
-                                        format!("★ Звезда поставлена на {owner}/{repo}")
-                                    } else {
-                                        format!("☆ Звезда снята с {owner}/{repo}")
-                                    }
-                                    .into(),
-                                );
+                                let lang = st_inner.lock().unwrap().lang();
+                                let msg = match (lang, target_star) {
+                                    (Lang::En, true) => format!("★ Starred {owner}/{repo}"),
+                                    (Lang::En, false) => format!("☆ Unstarred {owner}/{repo}"),
+                                    (Lang::Ru, true) => format!("★ Звезда поставлена на {owner}/{repo}"),
+                                    (Lang::Ru, false) => format!("☆ Звезда снята с {owner}/{repo}"),
+                                    (Lang::Ua, true) => format!("★ Зірку додано: {owner}/{repo}"),
+                                    (Lang::Ua, false) => format!("☆ Зірку знято: {owner}/{repo}"),
+                                    (Lang::Zh, true) => format!("★ 已收藏 {owner}/{repo}"),
+                                    (Lang::Zh, false) => format!("☆ 已取消收藏 {owner}/{repo}"),
+                                };
+                                w.set_toast_message(msg.into());
                             }
                             Err(e) => {
                                 w.set_toast_message(format!("{e}").into());
@@ -1390,15 +1413,23 @@ fn main() -> Result<()> {
         let w_weak = win.as_weak();
 
         win.on_install_clicked(move || {
-            let package = st.lock().unwrap().current_app.as_ref()
-                .filter(|app| app.owner == AUR).map(|app| app.repo.clone());
+            let (package, lang) = {
+                let s = st.lock().unwrap();
+                (
+                    s.current_app
+                        .as_ref()
+                        .filter(|app| app.owner == AUR)
+                        .map(|app| app.repo.clone()),
+                    s.lang(),
+                )
+            };
             if let Some(name) = package {
                 if let Some(w) = w_weak.upgrade() && w.get_aur_enabled() {
                     match aur::handoff(&name) {
                         Ok(()) => {
                             w.set_aur_enabled(false);
-                            w.set_detail_install_label("В ТЕРМИНАЛЕ".into());
-                            w.set_toast_message("После завершения нажмите «Проверить версию»".into());
+                            w.set_detail_install_label(lang.ui().action_in_terminal.into());
+                            w.set_toast_message(lang.ui().toast_aur_done_hint.into());
                         }
                         Err(err) => w.set_toast_message(err.to_string().into()),
                     }
@@ -1417,11 +1448,10 @@ fn main() -> Result<()> {
                     return;
                 };
                 let Some((op_id, cancel)) = s.start_install(app.full_name()) else {
+                    let busy_msg = s.lang().ui().toast_install_busy;
                     drop(s);
                     if let Some(w) = w_weak.upgrade() {
-                        w.set_toast_message(
-                            "Уже идёт установка/скачивание — дождитесь завершения или отмените".into(),
-                        );
+                        w.set_toast_message(busy_msg.into());
                     }
                     return;
                 };
@@ -1458,7 +1488,7 @@ fn main() -> Result<()> {
             if let Some(w) = w_weak.upgrade() {
                 w.set_detail_installing(true);
                 w.set_detail_install_progress(0.0);
-                w.set_detail_install_stage("ПОДГОТОВКА…".into());
+                w.set_detail_install_stage(lang.ui().action_preparing.into());
                 let st_verb = if managed { "INSTALLING" } else { "DOWNLOADING" };
                 w.set_status_text(format!("{st_verb} {}", app.name).into());
             }
@@ -1506,7 +1536,11 @@ fn main() -> Result<()> {
                     let res = inst_inner
                         .download_asset_with_auth(&ranked, auth_header, cancel, progress_cb)
                         .await;
-                    st_inner.lock().unwrap().finish_install(op_id);
+                    let lang = {
+                        let mut s = st_inner.lock().unwrap();
+                        s.finish_install(op_id);
+                        s.lang()
+                    };
                     let t_full = target_full.clone();
                     let app_name = app.name.clone();
                     let _ = slint::invoke_from_event_loop(move || {
@@ -1520,14 +1554,16 @@ fn main() -> Result<()> {
                             w.set_status_text("READY".into());
                             match res {
                                 Ok(path) => {
-                                    w.set_toast_message(
-                                        format!("Скачано {app_name} → {}", path.display()).into(),
-                                    );
+                                    let msg = match lang {
+                                        Lang::En => format!("Downloaded {app_name} → {}", path.display()),
+                                        Lang::Ru => format!("Скачано {app_name} → {}", path.display()),
+                                        Lang::Ua => format!("Завантажено {app_name} → {}", path.display()),
+                                        Lang::Zh => format!("已下载 {app_name} → {}", path.display()),
+                                    };
+                                    w.set_toast_message(msg.into());
                                 }
                                 Err(e) => {
-                                    w.set_toast_message(
-                                        format!("Ошибка скачивания {app_name}: {e}").into(),
-                                    );
+                                    w.set_toast_message(format!("{app_name}: {e}").into());
                                 }
                             }
                         }
@@ -1582,6 +1618,7 @@ fn main() -> Result<()> {
                         }
                         w.set_status_text("READY".into());
                         refresh_catalog_badges_from_state(&w, &st_ui, &ic_ui, &rt_ui);
+                        let lang = st_ui.lock().unwrap().lang();
                         match res {
                             Ok(InstallOutcome::Installed(installed)) => {
                                 if same_card {
@@ -1591,28 +1628,50 @@ fn main() -> Result<()> {
                                         installed.version.clone().into(),
                                     );
                                 }
-                                w.set_toast_message(
-                                    format!(
+                                let msg = match lang {
+                                    Lang::En => format!(
+                                        "Installed {} {} → {}",
+                                        installed.name, installed.version, installed.exec_path
+                                    ),
+                                    Lang::Ru => format!(
                                         "Установлено {} {} → {}",
                                         installed.name, installed.version, installed.exec_path
-                                    )
-                                    .into(),
-                                );
+                                    ),
+                                    Lang::Ua => format!(
+                                        "Встановлено {} {} → {}",
+                                        installed.name, installed.version, installed.exec_path
+                                    ),
+                                    Lang::Zh => format!(
+                                        "已安装 {} {} → {}",
+                                        installed.name, installed.version, installed.exec_path
+                                    ),
+                                };
+                                w.set_toast_message(msg.into());
                             }
                             Ok(InstallOutcome::DownloadedWithHint { path, hint_cmd }) => {
                                 copy_to_clipboard(&hint_cmd);
-                                w.set_toast_message(
-                                    format!(
+                                let msg = match lang {
+                                    Lang::En => format!(
+                                        "Downloaded → {} · Command copied: {hint_cmd}",
+                                        path.display()
+                                    ),
+                                    Lang::Ru => format!(
                                         "Скачано → {} · Команда скопирована: {hint_cmd}",
                                         path.display()
-                                    )
-                                    .into(),
-                                );
+                                    ),
+                                    Lang::Ua => format!(
+                                        "Завантажено → {} · Команду скопійовано: {hint_cmd}",
+                                        path.display()
+                                    ),
+                                    Lang::Zh => format!(
+                                        "已下载 → {} · 命令已复制：{hint_cmd}",
+                                        path.display()
+                                    ),
+                                };
+                                w.set_toast_message(msg.into());
                             }
                             Err(e) => {
-                                w.set_toast_message(
-                                    format!("Ошибка установки {app_name}: {e}").into(),
-                                );
+                                w.set_toast_message(format!("{app_name}: {e}").into());
                             }
                         }
                     }
@@ -1696,10 +1755,17 @@ fn main() -> Result<()> {
                                     w.set_detail_installed_version("".into());
                                 }
                                 refresh_catalog_badges_from_state(&w, &st_inner, &ic_inner, &rt_inner);
-                                w.set_toast_message(format!("Удалено: {app_name}").into());
+                                let lang = st_inner.lock().unwrap().lang();
+                                let msg = match lang {
+                                    Lang::En => format!("Uninstalled: {app_name}"),
+                                    Lang::Ru => format!("Удалено: {app_name}"),
+                                    Lang::Ua => format!("Видалено: {app_name}"),
+                                    Lang::Zh => format!("已卸载：{app_name}"),
+                                };
+                                w.set_toast_message(msg.into());
                             }
                             Err(e) => {
-                                w.set_toast_message(format!("Ошибка удаления: {e}").into());
+                                w.set_toast_message(format!("{e}").into());
                             }
                         }
                     }
@@ -1798,7 +1864,8 @@ fn main() -> Result<()> {
             }
             if cfg.provider == TranslateProviderKind::Disabled {
                 if let Some(w) = w_weak.upgrade() {
-                    w.set_toast_message("Выберите провайдер перевода в настройках".into());
+                    let msg = st.lock().unwrap().lang().ui().toast_select_translator;
+                    w.set_toast_message(msg.into());
                 }
                 return;
             }
@@ -1855,11 +1922,13 @@ fn main() -> Result<()> {
 
     // Copy code, copy README install command, open README install tab & open URL
     {
+        let st = state.clone();
         let w_weak = win.as_weak();
         win.on_copy_code(move |code| {
             copy_to_clipboard(&code);
             if let Some(w) = w_weak.upgrade() {
-                w.set_toast_message("Скопировано в буфер обмена".into());
+                let msg = st.lock().unwrap().lang().ui().toast_copied;
+                w.set_toast_message(msg.into());
             }
         });
     }
@@ -1867,17 +1936,17 @@ fn main() -> Result<()> {
         let st = state.clone();
         let w_weak = win.as_weak();
         win.on_copy_install_command(move || {
-            let cmd = st
-                .lock()
-                .unwrap()
-                .readme_doc
-                .install_guide
-                .primary_command()
-                .to_string();
+            let (cmd, lang) = {
+                let s = st.lock().unwrap();
+                (
+                    s.readme_doc.install_guide.primary_command().to_string(),
+                    s.lang(),
+                )
+            };
             if !cmd.is_empty() {
                 copy_to_clipboard(&cmd);
                 if let Some(w) = w_weak.upgrade() {
-                    w.set_toast_message(format!("Команда скопирована: {cmd}").into());
+                    w.set_toast_message(format!("{}: {cmd}", lang.ui().toast_copied).into());
                 }
             }
         });
@@ -1966,7 +2035,7 @@ fn main() -> Result<()> {
                 w.invoke_check_updates();
                 return;
             }
-            let snap = {
+            let (snap, msg) = {
                 let mut s = st.lock().unwrap();
                 let keep_live = s.feed.live_search && !s.filter.query.trim().is_empty();
                 if nav == "starred" {
@@ -1975,16 +2044,20 @@ fn main() -> Result<()> {
                     s.reset_feed(keep_live);
                 }
                 s.feed.force_refresh = true;
-                snapshot_catalog_ui(&s, Some(&ic))
+                (
+                    snapshot_catalog_ui(&s, Some(&ic)),
+                    s.lang().ui().toast_refreshing_feed,
+                )
             };
             apply_catalog_snapshot_ui(&w, snap, Some((&ic, &rt_c)));
-            toast_c.show(&w, "Обновление ленты…", ToastLevel::Info);
+            toast_c.show(&w, msg, ToastLevel::Info);
             load_more();
         });
     }
 
     // Force-refresh open detail card
     {
+        let st = state.clone();
         let loader = load_app_detail.clone();
         let toast_c = toast.clone();
         let w_weak = win.as_weak();
@@ -1992,7 +2065,8 @@ fn main() -> Result<()> {
             if let Some(w) = w_weak.upgrade() {
                 let full = w.get_selected_full_name().to_string();
                 if !full.is_empty() {
-                    toast_c.show(&w, "Обновление карточки…", ToastLevel::Info);
+                    let msg = st.lock().unwrap().lang().ui().toast_refreshing_card;
+                    toast_c.show(&w, msg, ToastLevel::Info);
                     loader(full);
                 }
             }
@@ -2000,6 +2074,58 @@ fn main() -> Result<()> {
     }
 
     // --- Settings Callbacks ---
+    {
+        let state = state.clone();
+        let db_c = db.clone();
+        let img_c = image_cache.clone();
+        let ic_c = icon_loader.clone();
+        let rm_c = readme_images.clone();
+        let rt_c = rt.clone();
+        let toast_c = toast.clone();
+        let weak = win.as_weak();
+        win.on_set_ui_language_clicked(move |code| {
+            let Some(w) = weak.upgrade() else { return };
+            let pref = LangPref::parse(&code);
+            let (lang, cfg_snap, cat_snap, detail_pushed_opt, refresh_detail_assets) = {
+                let mut s = state.lock().unwrap();
+                s.config.ui.language = pref.as_config_str().into();
+                if let Err(err) = s.config.save() {
+                    toast_c.show(&w, format!("{err}"), ToastLevel::Error);
+                    return;
+                }
+                let lang = s.lang();
+                let pushed = s
+                    .current_app
+                    .as_ref()
+                    .map(|a| lang.format_relative_date(&a.pushed_at));
+                let is_non_aur = s
+                    .current_app
+                    .as_ref()
+                    .is_some_and(|a| a.owner != AUR);
+                (
+                    lang,
+                    s.config.clone(),
+                    snapshot_catalog_ui(&s, Some(&ic_c)),
+                    pushed,
+                    is_non_aur,
+                )
+            };
+            apply_locale_to_window(&w, lang);
+            sync_settings_to_ui(&w, &cfg_snap, &db_c, Some(&img_c));
+            update_accounts_summary_ui(&w, lang);
+            apply_catalog_snapshot_ui(&w, cat_snap, Some((&ic_c, &rt_c)));
+            if w.get_detail_open() {
+                if let Some(pushed) = detail_pushed_opt {
+                    w.set_detail_pushed(pushed.into());
+                }
+                if refresh_detail_assets {
+                    let mut s = state.lock().unwrap();
+                    refresh_selected_release_assets(&w, &mut s, &rm_c);
+                }
+            }
+            toast_c.show(&w, lang.ui().toast_settings_saved, ToastLevel::Success);
+        });
+    }
     {
         let state = state.clone();
         let weak = win.as_weak();
@@ -2038,11 +2164,11 @@ fn main() -> Result<()> {
                     sync_settings_to_ui(&w, &cfg, &db_c, Some(&img_c));
                     w.set_forge_authenticated(false);
                     w.set_forge_login("".into());
-                    update_accounts_summary_ui(&w);
+                    update_accounts_summary_ui(&w, cfg.effective_lang());
                     let label = if host.is_empty() { "codeberg.org".to_string() } else { host };
-                    toast_c.show(&w, format!("Сервер Forgejo/Gitea: {label}"), ToastLevel::Success);
+                    toast_c.show(&w, format!("Forgejo/Gitea: {label}"), ToastLevel::Success);
                 }
-                Err(err) => toast_c.show(&w, format!("Ошибка сервера: {err}"), ToastLevel::Error),
+                Err(err) => toast_c.show(&w, format!("{err}"), ToastLevel::Error),
             }
         });
     }
@@ -2067,11 +2193,11 @@ fn main() -> Result<()> {
                     sync_settings_to_ui(&w, &cfg, &db_c, Some(&img_c));
                     w.set_gitlab_authenticated(false);
                     w.set_gitlab_login("".into());
-                    update_accounts_summary_ui(&w);
+                    update_accounts_summary_ui(&w, cfg.effective_lang());
                     let label = if host.is_empty() { "gitlab.com".to_string() } else { host };
-                    toast_c.show(&w, format!("Сервер GitLab: {label}"), ToastLevel::Success);
+                    toast_c.show(&w, format!("GitLab: {label}"), ToastLevel::Success);
                 }
-                Err(err) => toast_c.show(&w, format!("Ошибка сервера GitLab: {err}"), ToastLevel::Error),
+                Err(err) => toast_c.show(&w, format!("{err}"), ToastLevel::Error),
             }
         });
     }
@@ -2101,17 +2227,19 @@ fn main() -> Result<()> {
                     },
                     Err(e) => Err(e),
                 };
+                let st_ui = st_inner.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(w) = w_inner.upgrade() {
                         match res {
                             Ok((prof, tok)) => {
+                                let lang = st_ui.lock().unwrap().lang();
                                 w.set_set_gitlab_token(tok.into());
                                 w.set_gitlab_authenticated(true);
                                 w.set_gitlab_login(prof.login.clone().into());
-                                update_accounts_summary_ui(&w);
+                                update_accounts_summary_ui(&w, lang);
                                 toast_inner.show(
                                     &w,
-                                    format!("GitLab ({host}): вход выполнен @{}", prof.login),
+                                    format!("GitLab ({host}): @{}", prof.login),
                                     ToastLevel::Success,
                                 );
                             }
@@ -2148,19 +2276,22 @@ fn main() -> Result<()> {
                     if let Some(w) = w_inner.upgrade() {
                         match res {
                             Ok(prof) if prof.authenticated => {
-                                let mut s = st_inner.lock().unwrap();
-                                s.config.gitlab_tokens.insert(host.clone(), token);
-                                let _ = s.config.save();
+                                let lang = {
+                                    let mut s = st_inner.lock().unwrap();
+                                    s.config.gitlab_tokens.insert(host.clone(), token);
+                                    let _ = s.config.save();
+                                    s.lang()
+                                };
                                 w.set_gitlab_authenticated(true);
                                 w.set_gitlab_login(prof.login.clone().into());
-                                update_accounts_summary_ui(&w);
+                                update_accounts_summary_ui(&w, lang);
                                 toast_inner.show(
                                     &w,
-                                    format!("GitLab ({host}) подтверждён: @{}", prof.login),
+                                    format!("GitLab ({host}): @{}", prof.login),
                                     ToastLevel::Success,
                                 );
                             }
-                            Ok(_) => toast_inner.show(&w, "Токен GitLab пустой", ToastLevel::Warn),
+                            Ok(_) => toast_inner.show(&w, "GitLab token is empty", ToastLevel::Warn),
                             Err(e) => toast_inner.show(&w, format!("{e}"), ToastLevel::Error),
                         }
                     }
@@ -2173,19 +2304,19 @@ fn main() -> Result<()> {
         let toast_c = toast.clone();
         let w_weak = win.as_weak();
         win.on_logout_gitlab(move || {
-            let host = {
+            let (host, lang) = {
                 let mut s = st.lock().unwrap();
                 let h = s.config.effective_gitlab_host();
                 s.config.gitlab_tokens.remove(&h);
                 let _ = s.config.save();
-                h
+                (h, s.lang())
             };
             if let Some(w) = w_weak.upgrade() {
                 w.set_gitlab_authenticated(false);
                 w.set_gitlab_login("".into());
                 w.set_set_gitlab_token("".into());
-                update_accounts_summary_ui(&w);
-                toast_c.show(&w, format!("Выход из GitLab ({host}) выполнен"), ToastLevel::Info);
+                update_accounts_summary_ui(&w, lang);
+                toast_c.show(&w, format!("GitLab ({host}): {}", lang.ui().settings_logout), ToastLevel::Info);
             }
         });
     }
@@ -2215,19 +2346,22 @@ fn main() -> Result<()> {
                     if let Some(w) = w_inner.upgrade() {
                         match res {
                             Ok(prof) if prof.authenticated => {
-                                let mut s = st_inner.lock().unwrap();
-                                s.config.forge_tokens.insert(host.clone(), token);
-                                let _ = s.config.save();
+                                let lang = {
+                                    let mut s = st_inner.lock().unwrap();
+                                    s.config.forge_tokens.insert(host.clone(), token);
+                                    let _ = s.config.save();
+                                    s.lang()
+                                };
                                 w.set_forge_authenticated(true);
                                 w.set_forge_login(prof.login.clone().into());
-                                update_accounts_summary_ui(&w);
+                                update_accounts_summary_ui(&w, lang);
                                 toast_inner.show(
                                     &w,
-                                    format!("{host} подтверждён: @{}", prof.login),
+                                    format!("{host}: @{}", prof.login),
                                     ToastLevel::Success,
                                 );
                             }
-                            Ok(_) => toast_inner.show(&w, "Токен пустой", ToastLevel::Warn),
+                            Ok(_) => toast_inner.show(&w, "Token is empty", ToastLevel::Warn),
                             Err(e) => toast_inner.show(&w, format!("{e}"), ToastLevel::Error),
                         }
                     }
@@ -2240,19 +2374,19 @@ fn main() -> Result<()> {
         let toast_c = toast.clone();
         let w_weak = win.as_weak();
         win.on_logout_forge(move || {
-            let host = {
+            let (host, lang) = {
                 let mut s = st.lock().unwrap();
                 let h = s.config.effective_forge_host();
                 s.config.forge_tokens.remove(&h);
                 let _ = s.config.save();
-                h
+                (h, s.lang())
             };
             if let Some(w) = w_weak.upgrade() {
                 w.set_forge_authenticated(false);
                 w.set_forge_login("".into());
                 w.set_set_forge_token("".into());
-                update_accounts_summary_ui(&w);
-                toast_c.show(&w, format!("Выход из {host} выполнен"), ToastLevel::Info);
+                update_accounts_summary_ui(&w, lang);
+                toast_c.show(&w, format!("{host}: {}", lang.ui().settings_logout), ToastLevel::Info);
             }
         });
     }
@@ -2263,16 +2397,17 @@ fn main() -> Result<()> {
         win.on_set_sync_intervals(move |upd_mins, news_mins| {
             let upd = upd_mins.max(0) as u32;
             let news = news_mins.max(0) as u32;
-            {
+            let msg = {
                 let mut s = st.lock().unwrap();
                 s.config.sync.updates_interval_mins = upd;
                 s.config.sync.news_interval_mins = news;
                 let _ = s.config.save();
-            }
+                s.lang().ui().toast_settings_saved
+            };
             if let Some(w) = w_weak.upgrade() {
                 w.set_set_sync_updates_mins(upd as i32);
                 w.set_set_sync_news_mins(news as i32);
-                toast_c.show(&w, "Интервалы синхронизации обновлены", ToastLevel::Success);
+                toast_c.show(&w, msg, ToastLevel::Success);
             }
         });
     }
@@ -2318,7 +2453,7 @@ fn main() -> Result<()> {
                 s.config.install.hide_foreign_linux_pkgs = w.get_set_inst_hide_foreign();
                 let _ = s.config.save();
                 sync_settings_to_ui(&w, &s.config, &db_c, Some(&img_c));
-                w.set_toast_message("Настройки сохранены (chmod 0600)".into());
+                w.set_toast_message(s.lang().ui().toast_settings_saved.into());
             }
         });
     }
@@ -2339,7 +2474,7 @@ fn main() -> Result<()> {
                 s.config.translation.model = w.get_set_tr_model().to_string();
                 s.config.translation.folder_id = w.get_set_tr_folder_id().to_string();
                 let _ = s.config.save();
-                w.set_set_tr_test_result("Тестирование…".into());
+                w.set_set_tr_test_result(s.lang().ui().action_loading.into());
                 s.config.translation.clone()
             } else {
                 return;
@@ -2387,17 +2522,19 @@ fn main() -> Result<()> {
                     }
                     Err(e) => Err(e),
                 };
+                let st_ui = st_inner.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(w) = w_inner.upgrade() {
                         match res {
                             Ok(prof) => {
+                                let lang = st_ui.lock().unwrap().lang();
                                 w.set_gh_authenticated(true);
                                 w.set_gh_login(prof.login.clone().into());
-                                update_accounts_summary_ui(&w);
+                                update_accounts_summary_ui(&w, lang);
                                 w.set_rate_limit_text(
                                     format!("GH API {}/{}", prof.rate_remaining, prof.rate_limit).into(),
                                 );
-                                w.set_toast_message(format!("Вход выполнен: @{}", prof.login).into());
+                                w.set_toast_message(format!("GitHub: @{}", prof.login).into());
                             }
                             Err(e) => w.set_toast_message(format!("{e}").into()),
                         }
@@ -2428,19 +2565,22 @@ fn main() -> Result<()> {
                     if let Some(w) = w_inner.upgrade() {
                         match res {
                             Ok(prof) if prof.authenticated => {
-                                let mut s = st_inner.lock().unwrap();
-                                s.config.github_token = token;
-                                s.feed.load_error = None;
-                                let _ = s.config.save();
+                                let lang = {
+                                    let mut s = st_inner.lock().unwrap();
+                                    s.config.github_token = token;
+                                    s.feed.load_error = None;
+                                    let _ = s.config.save();
+                                    s.lang()
+                                };
                                 w.set_gh_authenticated(true);
                                 w.set_gh_login(prof.login.clone().into());
-                                update_accounts_summary_ui(&w);
+                                update_accounts_summary_ui(&w, lang);
                                 w.set_rate_limit_text(
                                     format!("GH API {}/{}", prof.rate_remaining, prof.rate_limit).into(),
                                 );
-                                w.set_toast_message(format!("Токен подтверждён: @{}", prof.login).into());
+                                w.set_toast_message(format!("GitHub: @{}", prof.login).into());
                             }
-                            Ok(_) => w.set_toast_message("Токен пустой".into()),
+                            Ok(_) => w.set_toast_message("Token is empty".into()),
                             Err(e) => w.set_toast_message(format!("{e}").into()),
                         }
                     }
@@ -2498,17 +2638,20 @@ fn main() -> Result<()> {
                                 Ok(Some(tok)) => {
                                     gh_inner.set_token(Some(tok.clone()));
                                     if let Ok(prof) = gh_inner.fetch_profile().await {
-                                        let mut s = st_inner.lock().unwrap();
-                                        s.config.github_token = tok;
-                                        let _ = s.config.save();
+                                        let lang = {
+                                            let mut s = st_inner.lock().unwrap();
+                                            s.config.github_token = tok;
+                                            let _ = s.config.save();
+                                            s.lang()
+                                        };
                                         let w2 = w_inner.clone();
                                         let _ = slint::invoke_from_event_loop(move || {
                                             if let Some(w) = w2.upgrade() {
                                                 w.set_gh_authenticated(true);
                                                 w.set_gh_login(prof.login.clone().into());
-                                                update_accounts_summary_ui(&w);
+                                                update_accounts_summary_ui(&w, lang);
                                                 w.set_set_device_code("".into());
-                                                w.set_toast_message(format!("Device Flow успешен: @{}", prof.login).into());
+                                                w.set_toast_message(format!("GitHub Device Flow: @{}", prof.login).into());
                                             }
                                         });
                                     }
@@ -2559,24 +2702,26 @@ fn main() -> Result<()> {
         let w_weak = win.as_weak();
         win.on_logout_gh(move || {
             gh_c.set_token(None);
-            {
+            let lang = {
                 let mut s = st.lock().unwrap();
                 s.config.github_token.clear();
                 let _ = s.config.save();
-            }
+                s.lang()
+            };
             if let Some(w) = w_weak.upgrade() {
                 w.set_gh_authenticated(false);
                 w.set_gh_login("".into());
                 w.set_set_gh_token("".into());
-                update_accounts_summary_ui(&w);
+                update_accounts_summary_ui(&w, lang);
                 w.set_rate_limit_text("GH API 60/60".into());
-                w.set_toast_message("Выход из GitHub выполнен".into());
+                w.set_toast_message(format!("GitHub: {}", lang.ui().settings_logout).into());
             }
         });
     }
 
     // Clear SQLite + image disk cache
     {
+        let st = state.clone();
         let db_c = db.clone();
         let img_c = image_cache.clone();
         let ic_c = icon_loader.clone();
@@ -2586,20 +2731,18 @@ fn main() -> Result<()> {
         win.on_clear_cache(move || {
             ic_c.clear_memory();
             rm_c.clear_memory();
+            let lang = st.lock().unwrap().lang();
             let db_inner = db_c.clone();
             let img_inner = img_c.clone();
             let w_inner = w_weak.clone();
             rt_c.spawn_blocking(move || {
                 let _ = db_inner.clear_caches();
                 let _ = img_inner.clear_disk_cache();
-                let size_text = total_cache_size_text(&db_inner, Some(&img_inner));
+                let size_text = total_cache_size_text(&db_inner, Some(&img_inner), lang);
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(w) = w_inner.upgrade() {
                         w.set_set_cache_size(size_text.into());
-                        w.set_toast_message(
-                            "Кэш БД и изображений очищен (установленные приложения сохранены)"
-                                .into(),
-                        );
+                        w.set_toast_message(lang.ui().toast_cache_cleared.into());
                     }
                 });
             });

@@ -8,6 +8,7 @@ pub mod forge;
 pub mod gitlab;
 pub mod github;
 pub mod http;
+pub mod i18n;
 pub mod image_cache;
 pub mod installer;
 pub mod models;

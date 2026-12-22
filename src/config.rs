@@ -82,7 +82,9 @@ impl Default for TranslationConfig {
     fn default() -> Self {
         Self {
             provider: TranslateProviderKind::Google,
-            target_lang: "ru".into(),
+            target_lang: crate::i18n::Lang::detect_system()
+                .translation_target_code()
+                .into(),
             api_key: String::new(),
             endpoint: TranslateProviderKind::Google.default_endpoint().into(),
             model: "gpt-4o-mini".into(),
@@ -116,6 +118,12 @@ pub struct UiConfig {
     pub sidebar_collapsed: bool,
     #[serde(default = "default_touchpad_speed")]
     pub touchpad_speed: i32,
+    #[serde(default = "default_language")]
+    pub language: String, // "auto" | "en" | "ru" | "ua" | "zh"
+}
+
+fn default_language() -> String {
+    "auto".into()
 }
 
 fn default_touchpad_speed() -> i32 {
@@ -134,6 +142,7 @@ impl Default for UiConfig {
             view_mode: "grid".into(),
             sidebar_collapsed: false,
             touchpad_speed: default_touchpad_speed(),
+            language: default_language(),
         }
     }
 }
@@ -224,6 +233,10 @@ impl AppConfig {
         fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
         fs::rename(&tmp, path)?;
         Ok(())
+    }
+
+    pub fn effective_lang(&self) -> crate::i18n::Lang {
+        crate::i18n::LangPref::parse(&self.ui.language).resolve()
     }
 
     pub fn effective_github_token(&self) -> Option<String> {

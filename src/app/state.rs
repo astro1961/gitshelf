@@ -12,6 +12,7 @@ use gitshelf::catalog::{
 use gitshelf::config::AppConfig;
 use gitshelf::db::StoreDb;
 use gitshelf::gitlab::GitLab;
+use gitshelf::i18n::Lang;
 use gitshelf::installer::is_direct_managed_install;
 use gitshelf::models::{
     AppSummary, AssetKind, InstalledApp, RankedAsset, ReadmeBlock, ReadmeBlockKind, ReadmeDocument,
@@ -125,6 +126,10 @@ impl AppState {
         s
     }
 
+    pub fn lang(&self) -> Lang {
+        self.config.effective_lang()
+    }
+
     pub fn source_kind_for(&self, owner: &str) -> RepoSourceKind {
         if owner == AUR {
             RepoSourceKind::Aur
@@ -152,11 +157,12 @@ impl AppState {
         let op_id = self.next_install_op_id;
         self.next_install_op_id = self.next_install_op_id.wrapping_add(1);
         let cancel = CancellationToken::new();
+        let stage = self.lang().ui().action_preparing.into();
         self.active_install = Some(ActiveInstall {
             op_id,
             full_name,
             progress: 0.0,
-            stage: "ПОДГОТОВКА…".into(),
+            stage,
             cancel: cancel.clone(),
         });
         Some((op_id, cancel))
@@ -276,7 +282,7 @@ impl AppState {
                                 description: if !inst.description.is_empty() {
                                     inst.description.clone()
                                 } else {
-                                    format!("Установлено: {}", inst.exec_path)
+                                    self.lang().format_installed_prefix(&inst.exec_path)
                                 },
                                 category: "utils".into(),
                                 platforms: vec!["linux".into()],
@@ -585,23 +591,9 @@ pub fn snapshot_catalog_ui(state: &AppState, icons: Option<&IconLoader>) -> Cata
         .values()
         .filter(|i| i.has_update())
         .count() as i32;
-    let page_title = match state.filter.nav_section.as_str() {
-        "gitlab" => "GITLAB",
-        "forge" => {
-            if state.config.forge_host.is_empty() {
-                "CODEBERG"
-            } else {
-                "FORGEJO / GITEA"
-            }
-        }
-        "aur" => "AUR",
-        "flathub" => "FLATHUB",
-        "new" => "НОВЫЕ РЕЛИЗЫ",
-        "popular" => "ПОПУЛЯРНОЕ",
-        "starred" => "МОИ ЗВЁЗДЫ",
-        "installed" => "УСТАНОВЛЕННЫЕ",
-        _ => "ОБЗОР",
-    };
+    let page_title = state
+        .lang()
+        .page_title(&state.filter.nav_section, &state.config.forge_host);
     CatalogUiSnapshot {
         items,
         grid_rows,
@@ -847,10 +839,12 @@ pub fn refresh_selected_release_assets(
     state: &mut AppState,
     readme_images: &ReadmeImageLoader,
 ) {
+    let lang = state.lang();
+    let s = lang.ui();
     let header = if state.show_all_platforms {
-        "ФАЙЛ РЕЛИЗА (ВСЕ ПЛАТФОРМЫ)".to_string()
+        s.detail_asset_header_all.to_string()
     } else {
-        format!("ФАЙЛ ДЛЯ ТЕКУЩЕЙ СИСТЕМЫ ({})", state.host.label())
+        lang.format_asset_header_for_host(&state.host.label())
     };
     win.set_detail_asset_header(header.into());
     win.set_detail_show_all_platforms(state.show_all_platforms);
@@ -858,9 +852,9 @@ pub fn refresh_selected_release_assets(
     let Some(rel) = state.filtered_releases.get(state.selected_release_idx).cloned() else {
         state.ranked_assets.clear();
         win.set_detail_assets(ModelRc::from(Rc::new(VecModel::<SharedString>::default())));
-        win.set_detail_install_label("УСТАНОВКА (README)".into());
+        win.set_detail_install_label(s.detail_install_readme.into());
         win.set_detail_asset_badge("README INSTALL".into());
-        win.set_detail_install_target("По инструкции из README".into());
+        win.set_detail_install_target(s.target_follow_readme.into());
         sync_source_only_ui(win, state, true);
         return;
     };
@@ -919,9 +913,15 @@ pub fn update_selected_asset_cta(win: &MainWindow, state: &AppState) {
         .map(|r| r.tag_name.as_str())
         .unwrap_or("");
 
+    let lang = state.lang();
+    let s = lang.ui();
     if let Some(r) = state.ranked_assets.get(state.selected_asset_idx) {
         let managed = is_direct_managed_install(r);
-        let action_verb = if managed { "УСТАНОВИТЬ" } else { "СКАЧАТЬ" };
+        let action_verb = if managed {
+            s.action_install
+        } else {
+            s.action_download
+        };
         win.set_detail_install_label(
             format!(
                 "{action_verb} {version} · {}",
@@ -953,7 +953,7 @@ pub fn update_selected_asset_cta(win: &MainWindow, state: &AppState) {
             }
         };
         let target = if r.badge.contains("32-BIT") {
-            format!("{target} · Могут понадобиться 32-битные библиотеки")
+            format!("{target} · {}", s.target_32bit_hint)
         } else {
             target
         };
@@ -966,14 +966,14 @@ pub fn update_selected_asset_cta(win: &MainWindow, state: &AppState) {
             .map(|rel| !select_release_assets(&rel.assets, &state.host, false, true).is_empty())
             .unwrap_or(false);
         if has_other_os && !state.show_all_platforms {
-            win.set_detail_install_label("НЕТ ПОД LINUX".into());
-            win.set_detail_asset_badge("ТОЛЬКО ДРУГИЕ ОС".into());
-            win.set_detail_install_target("Вкл. «ВСЕ ПЛАТФОРМЫ» или README".into());
+            win.set_detail_install_label(s.action_no_linux.into());
+            win.set_detail_asset_badge(s.badge_other_os_only.into());
+            win.set_detail_install_target(s.target_enable_all_or_readme.into());
             sync_source_only_ui(win, state, true);
         } else {
-            win.set_detail_install_label("УСТАНОВКА (README)".into());
+            win.set_detail_install_label(s.detail_install_readme.into());
             win.set_detail_asset_badge("README INSTALL".into());
-            win.set_detail_install_target("По инструкции из README".into());
+            win.set_detail_install_target(s.target_follow_readme.into());
             sync_source_only_ui(win, state, true);
         }
     }

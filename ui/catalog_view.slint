@@ -1,5 +1,6 @@
 import { ListView } from "std-widgets.slint";
 import { ClipboardBridge, Palette, UiAppItem, UiAppGridRow } from "theme.slint";
+import { Tr } from "i18n.slint";
 import { PxIcon, PxIconButton, PxChip, PxSpriteTile } from "components.slint";
 
 component AppGridCard inherits Rectangle {
@@ -130,7 +131,7 @@ component AppGridCard inherits Rectangle {
                         }
                     }
                     Text {
-                        text: root.item.owner == "aur.archlinux.org" ? "Голоса: " + root.item.stars_text : "↓ " + root.item.downloads_text;
+                        text: root.item.owner == "aur.archlinux.org" ? Tr.votes-prefix + root.item.stars_text : "↓ " + root.item.downloads_text;
                         font-family: Palette.font-mono;
                         font-size: 10.5px;
                         color: Palette.dark-fg;
@@ -290,7 +291,7 @@ component AppListRow inherits Rectangle {
             // Rating
             Text {
                 width: 116px;
-                text: root.item.owner == "aur.archlinux.org" ? "Голоса: " + root.item.stars_text : (root.item.owner == "flathub.org" ? "" : "★ " + root.item.stars_text + " · ") + "↓ " + root.item.downloads_text;
+                text: root.item.owner == "aur.archlinux.org" ? Tr.votes-prefix + root.item.stars_text : (root.item.owner == "flathub.org" ? "" : "★ " + root.item.stars_text + " · ") + "↓ " + root.item.downloads_text;
                 font-family: Palette.font-mono;
                 font-size: 10.5px;
                 color: Palette.dark-fg;
@@ -384,7 +385,7 @@ component AppRailCard inherits Rectangle {
                         overflow: elide;
                     }
                     Text {
-                        text: root.item.owner == "aur.archlinux.org" ? "Голоса: " + root.item.stars_text : root.item.owner == "flathub.org" ? "↓ " + root.item.downloads_text : "★ " + root.item.stars_text;
+                        text: root.item.owner == "aur.archlinux.org" ? Tr.votes-prefix + root.item.stars_text : root.item.owner == "flathub.org" ? "↓ " + root.item.downloads_text : "★ " + root.item.stars_text;
                         font-family: Palette.font-mono;
                         font-size: 10px;
                         font-weight: 700;
@@ -410,7 +411,7 @@ component AppRailCard inherits Rectangle {
 
 export component TopBar inherits Rectangle {
     in property <bool> aur: false;
-    in property <string> page-title: "ОБЗОР";
+    in property <string> page-title: "DISCOVER";
     in-out property <string> search-query: "";
     in property <string> platform-chip: "LINUX · x86_64";
     in property <string> sort-label: "TOP";
@@ -521,7 +522,7 @@ export component TopBar inherits Rectangle {
                         clip: true;
 
                         if root.search-query == "" : Text {
-                            text: root.aur ? "Поиск пакетов AUR (Enter)…" : root.page-title == "FLATHUB" ? "Поиск приложений Flathub…" : "Поиск репозитория или owner/repo (Enter)…";
+                            text: root.aur ? Tr.search-placeholder-aur : root.page-title == "FLATHUB" ? Tr.search-placeholder-flathub : Tr.search-placeholder;
                             font-family: Palette.font-family;
                             font-size: 11.5px;
                             color: Palette.dark-fg;
@@ -589,7 +590,7 @@ export component TopBar inherits Rectangle {
         PxIconButton {
             icon: @image-url("../assets/icons/refresh.svg");
             icon-size: 15px;
-            tooltip: "Обновить каталог";
+            tooltip: Tr.tooltip-refresh;
             tooltip-pos: "bottom-right";
             y: (parent.height - self.height) / 2;
             clicked => { root.refresh-clicked(); }
@@ -622,7 +623,7 @@ export component TopBar inherits Rectangle {
                             y: (parent.height - self.height) / 2;
                         }
                         Text {
-                            text: "ПЛИТКИ";
+                            text: Tr.view-grid;
                             font-family: Palette.font-family;
                             font-size: 10.5px;
                             font-weight: 700;
@@ -652,7 +653,7 @@ export component TopBar inherits Rectangle {
                             y: (parent.height - self.height) / 2;
                         }
                         Text {
-                            text: "СПИСОК";
+                            text: Tr.view-list;
                             font-family: Palette.font-family;
                             font-size: 10.5px;
                             font-weight: 700;
@@ -689,7 +690,7 @@ component CatalogFeedFooter inherits Rectangle {
         border-color: Palette.accent;
 
         Text {
-            text: root.compact ? "⟳ ЗАГРУЗКА…" : "⟳ ЗАГРУЗКА СЛЕДУЮЩИХ ПРОЕКТОВ ИЗ GITHUB…";
+            text: root.compact ? Tr.feed-loading-compact : Tr.feed-loading-more;
             font-family: Palette.font-family;
             font-size: 11px;
             font-weight: 800;
@@ -735,7 +736,7 @@ component CatalogFeedFooter inherits Rectangle {
                 border-color: Palette.yellow;
 
                 Text {
-                    text: "[ ↻ ПОВТОР ]";
+                    text: Tr.feed-retry;
                     font-family: Palette.font-family;
                     font-size: 10px;
                     font-weight: 800;
@@ -764,8 +765,8 @@ component CatalogFeedFooter inherits Rectangle {
 
         Text {
             text: root.compact
-                ? "[ ↓ ЗАГРУЗИТЬ ЕЩЁ ]"
-                : ("[ ↓ ЗАГРУЗИТЬ ЕЩЁ ПРОЕКТОВ · ПОКАЗАНО " + root.item-count + " ]");
+                ? Tr.feed-load-more-compact
+                : (Tr.feed-load-more-prefix + root.item-count + " ]");
             font-family: Palette.font-family;
             font-size: 11px;
             font-weight: 800;
@@ -790,8 +791,8 @@ component CatalogFeedFooter inherits Rectangle {
 
         Text {
             text: root.compact
-                ? ("— ВСЕ ПРОЕКТЫ (" + root.item-count + ") —")
-                : ("— ВСЕ ДОСТУПНЫЕ ПРОЕКТЫ ЗАГРУЖЕНЫ (" + root.item-count + ") —");
+                ? (Tr.feed-all-compact-prefix + root.item-count + ") —")
+                : (Tr.feed-all-loaded-prefix + root.item-count + ") —");
             font-family: Palette.font-family;
             font-size: 10.5px;
             font-weight: 700;
@@ -808,7 +809,7 @@ export component CatalogGridPane inherits Rectangle {
     in property <[UiAppGridRow]> grid-rows;
     in property <int> item-count: 0;
     in property <string> selected-full-name: "";
-    in property <string> empty-message: "Ничего не найдено. Нажмите Enter для поиска.";
+    in property <string> empty-message: "";
     in property <bool> loading-more: false;
     in property <bool> has-more: true;
     in property <string> load-error: "";
@@ -825,7 +826,7 @@ export component CatalogGridPane inherits Rectangle {
         padding: 24px;
 
         Text {
-            text: root.loading-more ? "⟳ Загрузка приложений…" : root.load-error != "" ? "Не удалось загрузить каталог." : root.empty-message;
+            text: root.loading-more ? Tr.feed-loading-apps : root.load-error != "" ? Tr.feed-load-failed : (root.empty-message != "" ? root.empty-message : Tr.feed-empty);
             font-family: Palette.font-family;
             font-size: 12.5px;
             color: root.loading-more ? Palette.accent : Palette.dark-fg;
@@ -931,7 +932,7 @@ export component CatalogGridPane inherits Rectangle {
 export component CatalogListPane inherits Rectangle {
     in property <[UiAppItem]> items;
     in property <string> selected-full-name: "";
-    in property <string> empty-message: "Ничего не найдено. Нажмите Enter для поиска.";
+    in property <string> empty-message: "";
     in property <bool> loading-more: false;
     in property <bool> has-more: true;
     in property <string> load-error: "";
@@ -949,7 +950,7 @@ export component CatalogListPane inherits Rectangle {
         padding: 24px;
 
         Text {
-            text: root.loading-more ? "⟳ Загрузка приложений…" : root.load-error != "" ? "Не удалось загрузить каталог." : root.empty-message;
+            text: root.loading-more ? Tr.feed-loading-apps : root.load-error != "" ? Tr.feed-load-failed : (root.empty-message != "" ? root.empty-message : Tr.feed-empty);
             font-family: Palette.font-family;
             font-size: 12.5px;
             color: root.loading-more ? Palette.accent : Palette.dark-fg;
@@ -985,12 +986,12 @@ export component CatalogListPane inherits Rectangle {
                 padding-left: 11px;
                 padding-right: 24px;
                 spacing: 12px;
-                Text { width: 225px; text: "ПРИЛОЖЕНИЕ"; font-family: Palette.font-family; font-size: 10px; font-weight: 800; color: Palette.dark-fg; vertical-alignment: center; }
-                Text { horizontal-stretch: 1; text: "ОПИСАНИЕ"; font-family: Palette.font-family; font-size: 10px; font-weight: 800; color: Palette.dark-fg; vertical-alignment: center; }
-                Text { width: 86px; text: "ФОРМАТ"; font-family: Palette.font-family; font-size: 10px; font-weight: 800; color: Palette.dark-fg; horizontal-alignment: center; vertical-alignment: center; }
-                Text { width: 78px; text: "ВЕРСИЯ"; font-family: Palette.font-family; font-size: 10px; font-weight: 800; color: Palette.dark-fg; vertical-alignment: center; }
-                Text { width: 116px; text: "РЕЙТИНГ"; font-family: Palette.font-family; font-size: 10px; font-weight: 800; color: Palette.dark-fg; vertical-alignment: center; }
-                Text { width: 104px; text: "ДЕЙСТВИЕ"; font-family: Palette.font-family; font-size: 10px; font-weight: 800; color: Palette.dark-fg; horizontal-alignment: center; vertical-alignment: center; }
+                Text { width: 225px; text: Tr.col-app; font-family: Palette.font-family; font-size: 10px; font-weight: 800; color: Palette.dark-fg; vertical-alignment: center; }
+                Text { horizontal-stretch: 1; text: Tr.col-description; font-family: Palette.font-family; font-size: 10px; font-weight: 800; color: Palette.dark-fg; vertical-alignment: center; }
+                Text { width: 86px; text: Tr.col-format; font-family: Palette.font-family; font-size: 10px; font-weight: 800; color: Palette.dark-fg; horizontal-alignment: center; vertical-alignment: center; }
+                Text { width: 78px; text: Tr.col-version; font-family: Palette.font-family; font-size: 10px; font-weight: 800; color: Palette.dark-fg; vertical-alignment: center; }
+                Text { width: 116px; text: Tr.col-rating; font-family: Palette.font-family; font-size: 10px; font-weight: 800; color: Palette.dark-fg; vertical-alignment: center; }
+                Text { width: 104px; text: Tr.col-action; font-family: Palette.font-family; font-size: 10px; font-weight: 800; color: Palette.dark-fg; horizontal-alignment: center; vertical-alignment: center; }
             }
         }
 
@@ -1070,7 +1071,7 @@ export component CatalogRailPane inherits Rectangle {
         spacing: 6px;
 
         Text {
-            text: "// КАТАЛОГ (1 КОЛОНКА)";
+            text: Tr.rail-header;
             font-family: Palette.font-family;
             font-size: 10px;
             font-weight: 800;

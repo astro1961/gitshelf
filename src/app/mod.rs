@@ -4,9 +4,10 @@ pub mod screenshot;
 pub mod state;
 pub mod sync;
 
-use crate::{MainWindow, Palette};
+use crate::{MainWindow, Palette, Tr};
 use gitshelf::config::{AppConfig, TranslateProviderKind};
 use gitshelf::db::StoreDb;
+use gitshelf::i18n::{Lang, LangPref};
 use gitshelf::image_cache::ImageCache;
 use gitshelf::models::format_bytes;
 use gitshelf::theme::OmarchyTheme;
@@ -80,14 +81,193 @@ pub fn apply_theme_to_window(win: &MainWindow, theme: &OmarchyTheme) {
     p.set_red(theme.red.to_slint_color());
 }
 
-pub fn total_cache_size_text(db: &StoreDb, images: Option<&ImageCache>) -> String {
+pub fn apply_locale_to_window(win: &MainWindow, lang: Lang) {
+    let tr = win.global::<Tr>();
+    let s = lang.ui();
+
+    // Sidebar navigation & filters
+    tr.set_nav_header(s.nav_header.into());
+    tr.set_nav_discover(s.nav_discover.into());
+    tr.set_nav_new(s.nav_new.into());
+    tr.set_nav_popular(s.nav_popular.into());
+    tr.set_nav_starred(s.nav_starred.into());
+    tr.set_nav_installed(s.nav_installed.into());
+    tr.set_nav_settings(s.nav_settings.into());
+    tr.set_filters_header(s.filters_header.into());
+    tr.set_filter_platforms(s.filter_platforms.into());
+    tr.set_filter_all_platforms(s.filter_all_platforms.into());
+    tr.set_filter_categories(s.filter_categories.into());
+    tr.set_cat_all(s.cat_all.into());
+    tr.set_cat_ai(s.cat_ai.into());
+    tr.set_cat_dev(s.cat_dev.into());
+    tr.set_cat_privacy(s.cat_privacy.into());
+    tr.set_cat_network(s.cat_network.into());
+    tr.set_cat_media(s.cat_media.into());
+    tr.set_cat_reading(s.cat_reading.into());
+    tr.set_cat_social(s.cat_social.into());
+    tr.set_cat_utils(s.cat_utils.into());
+    tr.set_tooltip_collapse_sidebar(s.tooltip_collapse_sidebar.into());
+    tr.set_tooltip_expand_sidebar(s.tooltip_expand_sidebar.into());
+    tr.set_profile_accounts(s.profile_accounts.into());
+
+    // Top bar & catalog
+    tr.set_source_label(s.source_label.into());
+    tr.set_custom_server_btn(s.custom_server_btn.into());
+    tr.set_all_os_chip(s.all_os_chip.into());
+    tr.set_search_placeholder(s.search_placeholder.into());
+    tr.set_search_placeholder_aur(s.search_placeholder_aur.into());
+    tr.set_search_placeholder_flathub(s.search_placeholder_flathub.into());
+    tr.set_tooltip_refresh(s.tooltip_refresh.into());
+    tr.set_view_grid(s.view_grid.into());
+    tr.set_view_list(s.view_list.into());
+    tr.set_votes_prefix(s.votes_prefix.into());
+    tr.set_col_app(s.col_app.into());
+    tr.set_col_description(s.col_description.into());
+    tr.set_col_format(s.col_format.into());
+    tr.set_col_version(s.col_version.into());
+    tr.set_col_rating(s.col_rating.into());
+    tr.set_col_action(s.col_action.into());
+    tr.set_rail_header(s.rail_header.into());
+    tr.set_feed_loading_compact(s.feed_loading_compact.into());
+    tr.set_feed_loading_more(s.feed_loading_more.into());
+    tr.set_feed_retry(s.feed_retry.into());
+    tr.set_feed_load_more_compact(s.feed_load_more_compact.into());
+    tr.set_feed_load_more_prefix(s.feed_load_more_prefix.into());
+    tr.set_feed_all_compact_prefix(s.feed_all_compact_prefix.into());
+    tr.set_feed_all_loaded_prefix(s.feed_all_loaded_prefix.into());
+    tr.set_feed_empty(s.feed_empty.into());
+    tr.set_feed_loading_apps(s.feed_loading_apps.into());
+    tr.set_feed_load_failed(s.feed_load_failed.into());
+
+    // Notifications popover & lightbox
+    tr.set_notif_title(s.notif_title.into());
+    tr.set_notif_updates_prefix(s.notif_updates_prefix.into());
+    tr.set_notif_up_to_date(s.notif_up_to_date.into());
+    tr.set_notif_open(s.notif_open.into());
+    tr.set_notif_new_prefix(s.notif_new_prefix.into());
+    tr.set_notif_no_new(s.notif_no_new.into());
+    tr.set_notif_view(s.notif_view.into());
+    tr.set_notif_check(s.notif_check.into());
+    tr.set_lightbox_close(s.lightbox_close.into());
+
+    // Detail view & README
+    tr.set_detail_project_link(s.detail_project_link.into());
+    tr.set_detail_updated_prefix(s.detail_updated_prefix.into());
+    tr.set_detail_platforms_label(s.detail_platforms_label.into());
+    tr.set_detail_aur_warning(s.detail_aur_warning.into());
+    tr.set_detail_aur_check_version(s.detail_aur_check_version.into());
+    tr.set_detail_channel_stable(s.detail_channel_stable.into());
+    tr.set_detail_channel_all(s.detail_channel_all.into());
+    tr.set_detail_installed_prefix(s.detail_installed_prefix.into());
+    tr.set_detail_all_platforms_on(s.detail_all_platforms_on.into());
+    tr.set_detail_all_platforms_off(s.detail_all_platforms_off.into());
+    tr.set_detail_version_label(s.detail_version_label.into());
+    tr.set_detail_action_label(s.detail_action_label.into());
+    tr.set_detail_install_readme(s.detail_install_readme.into());
+    tr.set_detail_update_btn(s.detail_update_btn.into());
+    tr.set_detail_open_btn(s.detail_open_btn.into());
+    tr.set_detail_uninstall_btn(s.detail_uninstall_btn.into());
+    tr.set_detail_source_only_banner(s.detail_source_only_banner.into());
+    tr.set_detail_open_install_section(s.detail_open_install_section.into());
+    tr.set_detail_copy_btn(s.detail_copy_btn.into());
+    tr.set_detail_stat_stars(s.detail_stat_stars.into());
+    tr.set_detail_stat_forks(s.detail_stat_forks.into());
+    tr.set_detail_stat_target(s.detail_stat_target.into());
+    tr.set_detail_aur_info(s.detail_aur_info.into());
+    tr.set_detail_tab_overview(s.detail_tab_overview.into());
+    tr.set_detail_tab_install(s.detail_tab_install.into());
+    tr.set_detail_tab_changelog(s.detail_tab_changelog.into());
+    tr.set_detail_tab_full(s.detail_tab_full.into());
+    tr.set_detail_translating(s.detail_translating.into());
+    tr.set_detail_original_suffix(s.detail_original_suffix.into());
+    tr.set_detail_translate_prefix(s.detail_translate_prefix.into());
+    tr.set_readme_loading(s.readme_loading.into());
+    tr.set_readme_empty(s.readme_empty.into());
+    tr.set_readme_zoom(s.readme_zoom.into());
+    tr.set_readme_loading_image(s.readme_loading_image.into());
+    tr.set_readme_expand_prefix(s.readme_expand_prefix.into());
+    tr.set_readme_expand_suffix(s.readme_expand_suffix.into());
+
+    // Settings
+    tr.set_settings_title(s.settings_title.into());
+    tr.set_settings_tokens_hint(s.settings_tokens_hint.into());
+    tr.set_settings_tab_accounts(s.settings_tab_accounts.into());
+    tr.set_settings_tab_install(s.settings_tab_install.into());
+    tr.set_settings_tab_translate(s.settings_tab_translate.into());
+    tr.set_settings_tab_system(s.settings_tab_system.into());
+    tr.set_settings_guest(s.settings_guest.into());
+    tr.set_settings_verify(s.settings_verify.into());
+    tr.set_settings_apply(s.settings_apply.into());
+    tr.set_settings_logout(s.settings_logout.into());
+    tr.set_settings_gh_desc(s.settings_gh_desc.into());
+    tr.set_settings_gh_cli_btn(s.settings_gh_cli_btn.into());
+    tr.set_settings_gh_pat_label(s.settings_gh_pat_label.into());
+    tr.set_settings_gh_pat_ph(s.settings_gh_pat_ph.into());
+    tr.set_settings_gh_cid_label(s.settings_gh_cid_label.into());
+    tr.set_settings_device_code_label(s.settings_device_code_label.into());
+    tr.set_settings_open_browser(s.settings_open_browser.into());
+    tr.set_settings_gl_title(s.settings_gl_title.into());
+    tr.set_settings_gl_desc(s.settings_gl_desc.into());
+    tr.set_settings_gl_host_label(s.settings_gl_host_label.into());
+    tr.set_settings_gl_pat_label(s.settings_gl_pat_label.into());
+    tr.set_settings_gl_cli_btn(s.settings_gl_cli_btn.into());
+    tr.set_settings_forge_desc(s.settings_forge_desc.into());
+    tr.set_settings_forge_host_label(s.settings_forge_host_label.into());
+    tr.set_settings_forge_pat_label(s.settings_forge_pat_label.into());
+    tr.set_settings_forge_pat_ph(s.settings_forge_pat_ph.into());
+    tr.set_settings_inst_title(s.settings_inst_title.into());
+    tr.set_settings_inst_desc(s.settings_inst_desc.into());
+    tr.set_settings_inst_desktop_title(s.settings_inst_desktop_title.into());
+    tr.set_settings_inst_desktop_desc(s.settings_inst_desktop_desc.into());
+    tr.set_settings_inst_symlink_title(s.settings_inst_symlink_title.into());
+    tr.set_settings_inst_symlink_desc(s.settings_inst_symlink_desc.into());
+    tr.set_settings_inst_hide_title(s.settings_inst_hide_title.into());
+    tr.set_settings_inst_hide_desc(s.settings_inst_hide_desc.into());
+    tr.set_settings_sync_title(s.settings_sync_title.into());
+    tr.set_settings_sync_upd_label(s.settings_sync_upd_label.into());
+    tr.set_settings_sync_news_label(s.settings_sync_news_label.into());
+    tr.set_settings_sync_off(s.settings_sync_off.into());
+    tr.set_settings_sync_15m(s.settings_sync_15m.into());
+    tr.set_settings_sync_30m(s.settings_sync_30m.into());
+    tr.set_settings_sync_60m(s.settings_sync_60m.into());
+    tr.set_settings_sync_6h(s.settings_sync_6h.into());
+    tr.set_settings_tr_title(s.settings_tr_title.into());
+    tr.set_settings_tr_desc(s.settings_tr_desc.into());
+    tr.set_settings_tr_deepl_sub(s.settings_tr_deepl_sub.into());
+    tr.set_settings_tr_google_sub(s.settings_tr_google_sub.into());
+    tr.set_settings_tr_libre_sub(s.settings_tr_libre_sub.into());
+    tr.set_settings_tr_openai_title(s.settings_tr_openai_title.into());
+    tr.set_settings_tr_disabled_title(s.settings_tr_disabled_title.into());
+    tr.set_settings_tr_disabled_sub(s.settings_tr_disabled_sub.into());
+    tr.set_settings_tr_apikey_label(s.settings_tr_apikey_label.into());
+    tr.set_settings_tr_apikey_ph(s.settings_tr_apikey_ph.into());
+    tr.set_settings_tr_lang_label(s.settings_tr_lang_label.into());
+    tr.set_settings_tr_save(s.settings_tr_save.into());
+    tr.set_settings_tr_test(s.settings_tr_test.into());
+    tr.set_settings_tr_auto_title(s.settings_tr_auto_title.into());
+    tr.set_settings_tr_auto_desc(s.settings_tr_auto_desc.into());
+    tr.set_settings_tr_code_title(s.settings_tr_code_title.into());
+    tr.set_settings_tr_code_desc(s.settings_tr_code_desc.into());
+    tr.set_settings_ui_title(s.settings_ui_title.into());
+    tr.set_settings_lang_title(s.settings_lang_title.into());
+    tr.set_settings_lang_desc(s.settings_lang_desc.into());
+    tr.set_settings_lang_auto(s.settings_lang_auto.into());
+    tr.set_settings_scroll_title(s.settings_scroll_title.into());
+    tr.set_settings_scroll_desc(s.settings_scroll_desc.into());
+    tr.set_settings_scroll_reset(s.settings_scroll_reset.into());
+    tr.set_settings_cache_title(s.settings_cache_title.into());
+    tr.set_settings_cache_used_prefix(s.settings_cache_used_prefix.into());
+    tr.set_settings_cache_desc(s.settings_cache_desc.into());
+    tr.set_settings_cache_clear(s.settings_cache_clear.into());
+}
+
+pub fn total_cache_size_text(db: &StoreDb, images: Option<&ImageCache>, lang: Lang) -> String {
     let db_bytes = db.cache_size_bytes();
     let img_bytes = images.map(ImageCache::disk_size_bytes).unwrap_or(0);
-    format!(
-        "{} (БД {} + картинки {})",
-        format_bytes(db_bytes.saturating_add(img_bytes)),
-        format_bytes(db_bytes),
-        format_bytes(img_bytes)
+    lang.format_cache_size(
+        &format_bytes(db_bytes.saturating_add(img_bytes)),
+        &format_bytes(db_bytes),
+        &format_bytes(img_bytes),
     )
 }
 
@@ -129,8 +309,10 @@ pub fn sync_settings_to_ui(
             .into(),
     );
 
+    let lang = cfg.effective_lang();
+    win.set_set_ui_language(LangPref::parse(&cfg.ui.language).as_config_str().into());
     win.set_touchpad_speed(cfg.ui.touchpad_speed.clamp(40, 300));
-    win.set_set_cache_size(total_cache_size_text(db, images).into());
+    win.set_set_cache_size(total_cache_size_text(db, images, lang).into());
 
     win.set_set_inst_desktop(cfg.install.create_desktop_entry);
     win.set_set_inst_symlink(cfg.install.symlink_cli_binaries);
@@ -150,7 +332,7 @@ pub fn sync_settings_to_ui(
     win.set_translator_badge(badge.into());
 }
 
-pub fn update_accounts_summary_ui(win: &MainWindow) {
+pub fn update_accounts_summary_ui(win: &MainWindow, lang: Lang) {
     let gh = win.get_gh_authenticated();
     let gl = win.get_gitlab_authenticated();
     let fg = win.get_forge_authenticated();
@@ -164,7 +346,7 @@ pub fn update_accounts_summary_ui(win: &MainWindow) {
     } else if fg {
         win.get_forge_login().to_string()
     } else {
-        "Гость".to_string()
+        lang.ui().profile_guest.to_string()
     };
     let initials: String = primary_login
         .chars()
@@ -189,7 +371,7 @@ pub fn update_accounts_summary_ui(win: &MainWindow) {
             if fg { "✓" } else { "○" }
         )
     } else {
-        "○ Гость · Войти в сервисы".to_string()
+        lang.ui().profile_guest_summary.to_string()
     };
     win.set_accounts_summary(summary.into());
 }

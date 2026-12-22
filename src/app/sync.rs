@@ -41,6 +41,7 @@ pub async fn run_news_refresh(
             return;
         }
         let count = s.unread_new;
+        let lang = s.lang();
         let snapshot = (viewing && s.feed.remote_apps.len() != before)
             .then(|| snapshot_catalog_ui(&s, Some(&icons_c)));
         drop(s);
@@ -49,7 +50,7 @@ pub async fn run_news_refresh(
         } else {
             w.set_new_count(count);
         }
-        w.set_last_sync_text(format!("Обновлено в {}", format_now_hhmm()).into());
+        w.set_last_sync_text(lang.format_synced_at(&format_now_hhmm(), false).into());
     });
 }
 
@@ -80,76 +81,42 @@ pub async fn run_updates_check(
     let w = weak.clone();
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(win) = w.upgrade() {
+            let lang = st_ref.lock().unwrap().lang();
             win.set_status_text("READY".into());
-            win.set_last_sync_text(format!("Проверено в {}", format_now_hhmm()).into());
+            win.set_last_sync_text(lang.format_synced_at(&format_now_hhmm(), true).into());
             refresh_catalog_badges_from_state(&win, &st_ref, &ic_ref, &rt_ref);
             match res {
-                Ok(summary) if summary.updates > 0 => {
-                    if summary.failed > 0 {
-                        toast_ref.show(
-                            &win,
-                            format!(
-                                "Доступно обновлений: {} (ошибок проверки: {})",
-                                summary.updates, summary.failed
-                            ),
-                            ToastLevel::Warn,
-                        );
-                    } else {
-                        toast_ref.show(
-                            &win,
-                            format!("Доступно обновлений: {}", summary.updates),
-                            ToastLevel::Info,
-                        );
+                Ok(summary) => {
+                    if let Some((msg, is_error, is_warn)) = lang.format_updates_toast(
+                        summary.updates,
+                        summary.checked,
+                        summary.failed,
+                    ) {
+                        if summary.updates > 0 || manual {
+                            let level = if is_error {
+                                ToastLevel::Error
+                            } else if is_warn {
+                                ToastLevel::Warn
+                            } else {
+                                ToastLevel::Info
+                            };
+                            toast_ref.show(&win, msg, level);
+                        } else {
+                            tracing::warn!(
+                                "Background update check had {} failures ({} checked)",
+                                summary.failed,
+                                summary.checked
+                            );
+                        }
+                    } else if manual {
+                        toast_ref.show(&win, lang.ui().toast_all_up_to_date, ToastLevel::Success);
                     }
                 }
-                Ok(summary) if summary.failed > 0 && summary.checked == 0 => {
-                    if manual {
-                        toast_ref.show(
-                            &win,
-                            format!(
-                                "Не удалось проверить обновления (ошибок: {})",
-                                summary.failed
-                            ),
-                            ToastLevel::Error,
-                        );
-                    } else {
-                        tracing::warn!(
-                            "Фоновая проверка обновлений завершилась ошибками: {}",
-                            summary.failed
-                        );
-                    }
-                }
-                Ok(summary) if summary.failed > 0 => {
-                    if manual {
-                        toast_ref.show(
-                            &win,
-                            format!(
-                                "Обновлений нет среди {} проверенных (ошибок: {})",
-                                summary.checked, summary.failed
-                            ),
-                            ToastLevel::Warn,
-                        );
-                    } else {
-                        tracing::warn!(
-                            "Часть проверок обновлений не удалась: {} из {}",
-                            summary.failed,
-                            summary.checked + summary.failed
-                        );
-                    }
-                }
-                Ok(_) if manual => {
-                    toast_ref.show(
-                        &win,
-                        "Все установленные приложения актуальны",
-                        ToastLevel::Success,
-                    );
-                }
-                Ok(_) => {}
                 Err(e) if manual => {
-                    toast_ref.show(&win, format!("Ошибка проверки: {e}"), ToastLevel::Error);
+                    toast_ref.show(&win, format!("{e}"), ToastLevel::Error);
                 }
                 Err(e) => {
-                    tracing::warn!("Фоновая проверка обновлений не удалась: {e}");
+                    tracing::warn!("Background update check failed: {e}");
                 }
             }
         }
