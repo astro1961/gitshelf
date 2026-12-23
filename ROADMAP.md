@@ -48,6 +48,12 @@ Split the monolithic `src/main.rs` into focused, independently testable modules:
 - [x] Inspect single-file Flatpak bundles through libflatpak and track the confirmed app ref. Live installation verification pending.
 - [x] Split dense star groups by creation date down to one-second intervals. Queries with an explicit `created:` qualifier retain the previous pagination behavior.
 
+## v0.2.x — UI & UX Fixes
+
+- [ ] **Interface language selector**: add/expose a clear setting to choose the UI language.
+- [ ] **System-native scrolling**: stop overriding screen scroll behavior inside the app and follow the system scroll settings instead.
+- [ ] **Notifications section redesign**: rework the notifications panel layout (currently appears misaligned/broken) and ensure actual notifications are properly displayed.
+
 ## v0.3.0 — Cross-Platform Desktop & Distribution Packaging
 
 - **Windows & macOS Native Builds**: abstract Unix-only helpers (`PermissionsExt`, symlinks, `.desktop` files, `xdg-open`, `wl-copy`/`xclip`) behind platform traits so the Rust + Slint client runs natively on Windows and macOS too.
