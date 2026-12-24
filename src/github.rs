@@ -888,6 +888,7 @@ struct GhRepo {
     forks_count: Option<u64>,
     open_issues_count: Option<u64>,
     default_branch: Option<String>,
+    created_at: Option<String>,
     pushed_at: Option<String>,
     license: Option<GhLicense>,
     topics: Option<Vec<String>>,
@@ -901,14 +902,24 @@ impl From<GhRepo> for AppSummary {
         let platforms = infer_platforms(&topics, desc);
         let best_format = infer_format_tag(&topics);
         let pushed_at = r.pushed_at.unwrap_or_default();
-        let is_new = chrono::DateTime::parse_from_rfc3339(&pushed_at)
-            .map(|dt| {
-                let days = chrono::Utc::now()
-                    .signed_duration_since(dt.with_timezone(&chrono::Utc))
-                    .num_days();
-                days <= 30
-            })
-            .unwrap_or(false);
+        let is_new = match r.created_at.as_deref().filter(|s| !s.is_empty()) {
+            Some(created) => chrono::DateTime::parse_from_rfc3339(created)
+                .map(|dt| {
+                    let days = chrono::Utc::now()
+                        .signed_duration_since(dt.with_timezone(&chrono::Utc))
+                        .num_days();
+                    days <= 90
+                })
+                .unwrap_or(false),
+            None => chrono::DateTime::parse_from_rfc3339(&pushed_at)
+                .map(|dt| {
+                    let days = chrono::Utc::now()
+                        .signed_duration_since(dt.with_timezone(&chrono::Utc))
+                        .num_days();
+                    days <= 30
+                })
+                .unwrap_or(false),
+        };
         let license = r
             .license
             .and_then(|l| l.spdx_id.or(l.name))

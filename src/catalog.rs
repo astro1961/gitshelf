@@ -176,9 +176,11 @@ pub fn build_github_search_plan(
             let cutoff = (chrono::Utc::now() - chrono::Duration::days(90))
                 .format("%Y-%m-%d")
                 .to_string();
-            parts.push(format!("pushed:>{cutoff}"));
+            parts.push(format!("created:>{cutoff}"));
             parts.push("stars:>20".into());
-            if filter.sort_by == "stars" {
+            if filter.sort_by == "updated" {
+                ("updated", false)
+            } else {
                 if let Some(max) = star_cursor {
                     if max <= 20 {
                         return None;
@@ -187,8 +189,6 @@ pub fn build_github_search_plan(
                     parts.push(format!("stars:21..{max}"));
                 }
                 ("stars", true)
-            } else {
-                ("updated", false)
             }
         }
         "popular" if filter.sort_by == "updated" => {
@@ -339,10 +339,11 @@ impl SearchWindowCursor {
         } else if supports_star_cursor && reached_window_cap {
             self.window_min_stars.and_then(|min| {
                 if self.star_cursor == Some(min) {
-                    if filter
-                        .query
-                        .split_whitespace()
-                        .any(|q| q.starts_with("created:"))
+                    if filter.nav_section == "new"
+                        || filter
+                            .query
+                            .split_whitespace()
+                            .any(|q| q.starts_with("created:"))
                     {
                         return min.checked_sub(1);
                     }
@@ -403,6 +404,18 @@ mod tests {
 
         // Exhausted cursor returns None
         assert!(build_github_search_plan(&f, false, Some(5)).is_none());
+
+        // New releases section filters by repository creation date (not just recent pushes)
+        let new_filter = CatalogFilter {
+            nav_section: "new".into(),
+            ..Default::default()
+        };
+        let new_plan = build_github_search_plan(&new_filter, false, None).unwrap();
+        assert!(new_plan.query.contains("created:>"));
+        assert!(!new_plan.query.contains("pushed:>"));
+        assert!(new_plan.query.contains("stars:>20"));
+        assert_eq!(new_plan.sort, "stars");
+        assert!(new_plan.supports_star_cursor);
 
         // Installed / starred do not use search plan
         let mut inst = f.clone();
