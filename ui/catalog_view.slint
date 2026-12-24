@@ -547,23 +547,33 @@ export component TopBar inherits Rectangle {
                     }
                 }
 
-                Rectangle {
-                    height: 18px;
-                    min-width: 20px;
+                if root.search-query != "" : Rectangle {
+                    height: 20px;
+                    width: 20px;
                     y: (parent.height - self.height) / 2;
-                    background: Palette.lighter-bg;
-                    border-width: 1px;
+                    background: clear-ta.has-hover ? Palette.lighter-bg : transparent;
+                    border-width: clear-ta.has-hover ? 1px : 0px;
                     border-color: Palette.muted;
+
                     Text {
-                        text: "/";
+                        text: "✕";
                         font-family: Palette.font-mono;
-                        font-size: 10px;
+                        font-size: 10.5px;
                         font-weight: 700;
-                        color: Palette.bright-fg;
+                        color: clear-ta.has-hover ? Palette.bright-fg : Palette.dark-fg;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                         width: parent.width;
                         height: parent.height;
+                    }
+
+                    clear-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.search-query = "";
+                            root.search-edited("");
+                            search-inp.focus();
+                        }
                     }
                 }
             }
