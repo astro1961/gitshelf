@@ -1,4 +1,5 @@
 mod app;
+mod scroll;
 
 use anyhow::Result;
 use app::icons::{IconLoader, ReadmeImageLoader};
@@ -82,6 +83,9 @@ fn main() -> Result<()> {
 
     let rt = Arc::new(Runtime::new()?);
     let config = AppConfig::load();
+    slint::BackendSelector::new()
+        .with_winit_custom_application_handler(scroll::NativeTouchpadScroll)
+        .select()?;
     let db = StoreDb::open_default()?;
     let installed = db.list_installed().unwrap_or_default();
     let theme = OmarchyTheme::load_live();
