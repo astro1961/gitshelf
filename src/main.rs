@@ -51,6 +51,10 @@ fn main() -> Result<()> {
 
     // Check CLI headless screenshot mode: `gitshelf --screenshot out.png [--view grid|list|detail|aur|settings|settings-system] [--lang en|ru|ua|zh]`
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        println!("gitshelf {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     #[cfg(not(feature = "screenshots"))]
     if args.iter().any(|a| a == "--screenshot") {
         anyhow::bail!("Build GitShelf with `--features screenshots` to use `--screenshot`");

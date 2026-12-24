@@ -23,6 +23,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             pkg-config \
+            librsvg2-bin \
             libfontconfig1-dev \
             libxkbcommon-dev \
             libwayland-dev \
@@ -55,21 +56,41 @@ jobs:
 
       - name: Package AppImage & checksum
         run: |
-          mkdir -p AppDir/usr/bin
+          APPIMAGETOOL_SHA256="e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03"
+          RUNTIME_SHA256="617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46"
+          curl -fsSL -o appimagetool.AppImage \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          curl -fsSL -o runtime-x86_64 \
+            https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
+          printf "%s  appimagetool.AppImage\n%s  runtime-x86_64\n" \
+            "$APPIMAGETOOL_SHA256" "$RUNTIME_SHA256" | sha256sum -c -
+          chmod +x appimagetool.AppImage
+
+          mkdir -p AppDir/usr/bin AppDir/usr/share/icons/hicolor/256x256/apps AppDir/usr/share/icons/hicolor/scalable/apps
           cp target/release/gitshelf AppDir/usr/bin/gitshelf
           cp share/gitshelf.desktop AppDir/gitshelf.desktop
-          cp assets/icons/gitshelf.svg AppDir/gitshelf.svg
-          ln -sf gitshelf.svg AppDir/.DirIcon
+          rsvg-convert -w 256 -h 256 assets/icons/gitshelf.svg -o AppDir/gitshelf.png
+          cp AppDir/gitshelf.png AppDir/usr/share/icons/hicolor/256x256/apps/gitshelf.png
+          cp assets/icons/gitshelf.svg AppDir/usr/share/icons/hicolor/scalable/apps/gitshelf.svg
+          ln -sf gitshelf.png AppDir/.DirIcon
           cat <<'EOF' > AppDir/AppRun
           #!/usr/bin/env sh
           HERE="$(dirname "$(readlink -f "$0")")"
           exec "$HERE/usr/bin/gitshelf" "$@"
           EOF
           chmod +x AppDir/AppRun
-          curl -fsSL -o appimagetool.AppImage \
-            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
-          chmod +x appimagetool.AppImage
-          ARCH=x86_64 ./appimagetool.AppImage --appimage-extract-and-run AppDir gitshelf-linux-x86_64.AppImage
+
+          ARCH=x86_64 ./appimagetool.AppImage --appimage-extract-and-run \
+            --runtime-file runtime-x86_64 \
+            AppDir gitshelf-linux-x86_64.AppImage
+
+          # Verify extraction and binary startup before publishing
+          ./gitshelf-linux-x86_64.AppImage --appimage-extract
+          test -x squashfs-root/AppRun
+          test -x squashfs-root/usr/bin/gitshelf
+          test -f squashfs-root/gitshelf.png
+          rm -rf squashfs-root
+          ./gitshelf-linux-x86_64.AppImage --appimage-extract-and-run --version
           sha256sum gitshelf-linux-x86_64.AppImage > gitshelf-linux-x86_64.AppImage.sha256
 
       - name: Publish GitHub Release
