@@ -516,6 +516,15 @@ impl StoreDb {
         Ok(apps)
     }
 
+    pub fn mark_news_read(&self, full_name: &str) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let changed = conn.execute(
+            "UPDATE new_apps SET unread_json = NULL WHERE lower(full_name) = lower(?1) AND unread_json IS NOT NULL",
+            params![full_name],
+        )?;
+        Ok(changed > 0)
+    }
+
     pub fn prune_expired_caches(
         &self,
         search_max_age_secs: i64,

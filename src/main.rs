@@ -1382,6 +1382,34 @@ fn main() -> Result<()> {
         });
     }
 
+    // Open a specific notification item by full_name without clearing unrelated unread news
+    {
+        let st = state.clone();
+        let db_c = db.clone();
+        let loader = load_app_detail.clone();
+        let w_weak = win.as_weak();
+        win.on_notification_item_clicked(move |kind, full_name| {
+            let key = full_name.to_string();
+            loader(key.clone());
+            let Some(w) = w_weak.upgrade() else { return };
+            let opened = w.get_detail_open()
+                && st
+                    .lock()
+                    .unwrap()
+                    .current_app
+                    .as_ref()
+                    .is_some_and(|a| a.full_name().eq_ignore_ascii_case(&key));
+            if opened && kind.as_str() == "new" {
+                let notifs = {
+                    let mut s = st.lock().unwrap();
+                    let _ = s.mark_news_item_read(&db_c, &key);
+                    crate::app::state::snapshot_notifications(&s)
+                };
+                crate::app::state::apply_notifications_ui(&w, notifs);
+            }
+        });
+    }
+
     // Quick action in Compact List row
     {
         let st = state.clone();
@@ -3266,5 +3294,54 @@ mod engine_tests {
         let uninstalled = crate::app::state::snapshot_notifications(&state);
         assert_eq!(uninstalled.updates_count, 0);
         assert!(uninstalled.items.is_empty());
+    }
+
+    #[test]
+    fn notification_click_finds_app_and_marks_only_selected_news_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = StoreDb::open(&dir.path().join("store.db")).unwrap();
+        db.record_news(&[], NewsBatch::Refresh).unwrap();
+        let make_news = |repo: &str, name: &str| gitshelf::models::AppSummary {
+            owner: "acme".into(),
+            repo: repo.into(),
+            name: name.into(),
+            description: "Desc".into(),
+            category: "dev".into(),
+            platforms: vec!["linux".into()],
+            stars: 5,
+            forks: 0,
+            open_issues: 0,
+            downloads: 0,
+            latest_version: "v1.0.0".into(),
+            best_format: "AppImage".into(),
+            license: "MIT".into(),
+            pushed_at: "2026-01-01T00:00:00Z".into(),
+            default_branch: "main".into(),
+            is_new: true,
+            avatar_url: String::new(),
+        };
+        db.record_news(
+            &[
+                make_news("first", "First App"),
+                make_news("second", "Second App"),
+            ],
+            NewsBatch::Refresh,
+        )
+        .unwrap();
+        let mut state = AppState::new(AppConfig::default(), Vec::new(), false);
+        state.filter.query = "unrelated-search".into();
+        state.sync_news(&db, false).unwrap();
+
+        // Even with an active search query, clicking a notification finds the app by full_name
+        assert!(state.find_app("acme/first").is_some());
+        assert_eq!(state.unread_new, 2);
+
+        // Marking only the clicked news item read leaves the other unread in state and DB
+        assert!(state.mark_news_item_read(&db, "acme/first").unwrap());
+        let notifs = crate::app::state::snapshot_notifications(&state);
+        assert_eq!(notifs.new_count, 1);
+        assert_eq!(notifs.items.len(), 1);
+        assert_eq!(notifs.items[0].full_name.as_str(), "acme/second");
+        assert_eq!(db.unread_news(false).unwrap().len(), 1);
     }
 }

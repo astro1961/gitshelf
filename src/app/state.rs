@@ -282,6 +282,51 @@ impl AppState {
         Ok(())
     }
 
+    pub fn mark_news_item_read(&mut self, db: &StoreDb, full_name: &str) -> Result<bool> {
+        let changed = db.mark_news_read(full_name)?;
+        self.unread_news_items
+            .retain(|a| !a.full_name().eq_ignore_ascii_case(full_name));
+        self.unread_new = self.unread_news_items.len() as i32;
+        Ok(changed)
+    }
+
+    fn summary_from_installed(&self, inst: &InstalledApp) -> AppSummary {
+        if let Some(seed) = self
+            .seed_apps
+            .iter()
+            .find(|s| s.full_name().eq_ignore_ascii_case(&inst.full_name))
+        {
+            return seed.clone();
+        }
+        let (owner, repo) = inst
+            .full_name
+            .rsplit_once('/')
+            .unwrap_or(("local", &inst.name));
+        AppSummary {
+            owner: owner.into(),
+            repo: repo.into(),
+            name: inst.name.clone(),
+            description: if !inst.description.is_empty() {
+                inst.description.clone()
+            } else {
+                self.lang().format_installed_prefix(&inst.exec_path)
+            },
+            category: "utils".into(),
+            platforms: vec!["linux".into()],
+            stars: 0,
+            forks: 0,
+            open_issues: 0,
+            downloads: 0,
+            latest_version: inst.version.clone(),
+            best_format: inst.install_kind.clone(),
+            license: "OSS".into(),
+            pushed_at: inst.installed_at.clone(),
+            default_branch: "main".into(),
+            is_new: false,
+            avatar_url: inst.avatar_url.clone(),
+        }
+    }
+
     pub fn reset_starred_feed(&mut self) {
         self.starred_apps.clear();
         self.feed.starred = StarredCursors::default();
@@ -297,43 +342,7 @@ impl AppState {
                 let mut list: Vec<AppSummary> = self
                     .installed_map
                     .values()
-                    .map(|inst| {
-                        if let Some(seed) = self
-                            .seed_apps
-                            .iter()
-                            .find(|s| s.full_name().eq_ignore_ascii_case(&inst.full_name))
-                        {
-                            seed.clone()
-                        } else {
-                            let (owner, repo) = inst
-                                .full_name
-                                .rsplit_once('/')
-                                .unwrap_or(("local", &inst.name));
-                            AppSummary {
-                                owner: owner.into(),
-                                repo: repo.into(),
-                                name: inst.name.clone(),
-                                description: if !inst.description.is_empty() {
-                                    inst.description.clone()
-                                } else {
-                                    self.lang().format_installed_prefix(&inst.exec_path)
-                                },
-                                category: "utils".into(),
-                                platforms: vec!["linux".into()],
-                                stars: 0,
-                                forks: 0,
-                                open_issues: 0,
-                                downloads: 0,
-                                latest_version: inst.version.clone(),
-                                best_format: inst.install_kind.clone(),
-                                license: "OSS".into(),
-                                pushed_at: inst.installed_at.clone(),
-                                default_branch: "main".into(),
-                                is_new: false,
-                                avatar_url: inst.avatar_url.clone(),
-                            }
-                        }
-                    })
+                    .map(|inst| self.summary_from_installed(inst))
                     .collect();
                 // Show apps with pending updates first, then alphabetical
                 list.sort_by(|a, b| {
@@ -395,11 +404,15 @@ impl AppState {
         {
             return Some(a.clone());
         }
-        if self.filter.nav_section == "installed" {
-            return self
-                .visible_apps()
-                .into_iter()
-                .find(|a| a.full_name().eq_ignore_ascii_case(full_name));
+        if let Some(a) = self
+            .unread_news_items
+            .iter()
+            .find(|x| x.full_name().eq_ignore_ascii_case(full_name))
+        {
+            return Some(a.clone());
+        }
+        if let Some(inst) = self.installed_map.get(&full_name.to_lowercase()) {
+            return Some(self.summary_from_installed(inst));
         }
         self.seed_apps
             .iter()

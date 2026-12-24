@@ -31,6 +31,7 @@ export component MainWindow inherits Window {
     in-out property <bool> notifications-open: false;
     in-out property <[UiNotificationItem]> notification-items: [];
     in-out property <string> last-sync-text: "Not checked yet";
+    callback notification-item-clicked(string, string);
 
     changed toast-message => {
         if (root.toast-message != "") {
@@ -801,7 +802,7 @@ export component MainWindow inherits Window {
                                     mouse-cursor: pointer;
                                     clicked => {
                                         root.notifications-open = false;
-                                        root.select-nav(item.kind == "update" ? "installed" : "new");
+                                        root.notification-item-clicked(item.kind, item.full_name);
                                     }
                                 }
                             }
