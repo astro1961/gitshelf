@@ -32,16 +32,21 @@ Browse releases with infinite scroll, read rich natively rendered READMEs with i
 
 ### Prebuilt Linux Binary (x86_64)
 
-Download `gitshelf-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/astro1961/gitshelf/releases/latest), extract it, and place the binary on your `PATH`:
+Download either `gitshelf-linux-x86_64.AppImage` or `gitshelf-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/astro1961/gitshelf/releases/latest):
 
 ```bash
+# Option A: AppImage (portable, no extraction required)
+chmod +x gitshelf-linux-x86_64.AppImage
+./gitshelf-linux-x86_64.AppImage
+
+# Option B: Tarball
 tar -xzf gitshelf-linux-x86_64.tar.gz
-install -Dm755 gitshelf ~/.local/bin/gitshelf
+install -Dm755 gitshelf/gitshelf ~/.local/bin/gitshelf
 ```
 
 ### Build from Source (Linux)
 
-Requires Rust 1.85+ (`edition = 2024`) and standard Linux GUI libraries (`wayland`, `libxkbcommon`, `mesa`/`opengl`, `fontconfig`).
+Requires Rust 1.96+ (for `Cargo.lock` / `edition = 2024`) and standard Linux GUI libraries (`wayland`, `libxkbcommon`, `mesa`/`opengl`, `fontconfig`).
 
 ```bash
 git clone https://github.com/astro1961/gitshelf.git
@@ -71,7 +76,7 @@ For local development, run `./scripts/install-local.sh --link` once so the launc
 - **Smart Release Picker**: Shows supported OS chips (`LINUX`, `WINDOWS`, `MACOS`, `ANDROID`) in the app header and automatically selects the best asset for your Linux architecture. Toggle `[ ] ALL PLATFORMS` to download builds for other operating systems straight into `~/Downloads` (using atomic non-overwriting filenames).
 - **Source-only projects**: When a repository ships no prebuilt Linux binaries, GitShelf automatically extracts the installation section and primary one-liner command from its README.
 - **Background sync & New Releases**: Configure independent update-check and new-releases intervals (including `OFF`) in **Settings → Install & Sync**. Opening **New Releases** clears the unread badge and persists seen repositories in SQLite.
-- **Wayland / Hyprland & Trackpad**: Includes native `wl-paste`/`wl-copy` (`xclip`/`xsel` fallback) clipboard support, keyboard shortcuts across Latin & Cyrillic layouts, and configurable trackpad scroll speed (`40%–300%`) in **Settings → Interface & Cache**.
+- **Wayland / Hyprland & Native Input**: Includes native `wl-paste`/`wl-copy` (`xclip`/`xsel` fallback) clipboard support, keyboard shortcuts across Latin & Cyrillic layouts, and system-native scrolling.
 
 ## Interface Localization
 
