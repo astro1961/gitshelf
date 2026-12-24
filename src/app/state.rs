@@ -1,7 +1,7 @@
 use crate::app::icons::{
     IconLoader, MAX_INLINE_IMAGES_PER_VIEW, ReadmeImageLoader, compute_inline_image_height,
 };
-use crate::{MainWindow, UiAppGridRow, UiAppItem, UiReadmeBlock};
+use crate::{MainWindow, UiAppGridRow, UiAppItem, UiNotificationItem, UiReadmeBlock};
 use anyhow::Result;
 use gitshelf::asset_ranker::{HostEnv, detect_supported_platforms, select_release_assets};
 use gitshelf::aur::AUR;
@@ -88,6 +88,7 @@ pub struct AppState {
     pub host: HostEnv,
     pub seed_apps: Vec<AppSummary>,
     pub unread_new: i32,
+    pub unread_news_items: Vec<AppSummary>,
     pub feed: FeedState,
     pub starred_apps: Vec<AppSummary>,
     pub installed_map: HashMap<String, InstalledApp>,
@@ -128,6 +129,7 @@ impl AppState {
             host: HostEnv::detect(),
             seed_apps,
             unread_new: 0,
+            unread_news_items: Vec::new(),
             feed: FeedState::default(),
             starred_apps: Vec::new(),
             installed_map,
@@ -266,9 +268,11 @@ impl AppState {
         let pending = db.unread_news(viewing)?;
         if !viewing {
             self.unread_new = pending.len() as i32;
+            self.unread_news_items = pending;
             return Ok(());
         }
         self.unread_new = 0;
+        self.unread_news_items.clear();
         if !self.feed.live_search && self.filter.query.is_empty() {
             let candidates = filter_catalog(&pending, &self.filter);
             let mut added = Vec::new();
@@ -558,7 +562,56 @@ pub struct CatalogUiSnapshot {
     pub flags: FeedFlagsSnapshot,
     pub new_count: i32,
     pub updates_count: i32,
+    pub notifications: Vec<UiNotificationItem>,
     pub page_title: &'static str,
+}
+
+pub fn build_notification_items(state: &AppState) -> Vec<UiNotificationItem> {
+    let mut items = Vec::new();
+    let mut updates: Vec<&InstalledApp> = state
+        .installed_map
+        .values()
+        .filter(|i| i.has_update())
+        .collect();
+    updates.sort_by(|a, b| a.full_name.cmp(&b.full_name));
+    for app in updates {
+        let title = if !app.name.is_empty() {
+            app.name.as_str()
+        } else {
+            app.full_name
+                .rsplit('/')
+                .next()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&app.full_name)
+        };
+        let subtitle = if !app.latest_available.is_empty() {
+            format!("{} → {}", app.version, app.latest_available)
+        } else {
+            app.version.clone()
+        };
+        items.push(UiNotificationItem {
+            kind: "update".into(),
+            title: title.into(),
+            subtitle: subtitle.into(),
+            full_name: app.full_name.clone().into(),
+        });
+    }
+    for app in state.unread_news_items.iter().take(15) {
+        let subtitle = if !app.latest_version.is_empty() {
+            app.latest_version.clone()
+        } else if !app.description.is_empty() {
+            app.description.clone()
+        } else {
+            app.full_name()
+        };
+        items.push(UiNotificationItem {
+            kind: "new".into(),
+            title: app.name.clone().into(),
+            subtitle: subtitle.into(),
+            full_name: app.full_name().into(),
+        });
+    }
+    items
 }
 
 pub fn build_grid_rows(items: &[UiAppItem]) -> Vec<UiAppGridRow> {
@@ -621,6 +674,7 @@ pub fn snapshot_catalog_ui(state: &AppState, icons: Option<&IconLoader>) -> Cata
         .values()
         .filter(|i| i.has_update())
         .count() as i32;
+    let notifications = build_notification_items(state);
     let page_title = state
         .lang()
         .page_title(&state.filter.nav_section, &state.config.forge_host);
@@ -632,6 +686,7 @@ pub fn snapshot_catalog_ui(state: &AppState, icons: Option<&IconLoader>) -> Cata
         flags: snapshot_feed_flags(state),
         new_count,
         updates_count,
+        notifications,
         page_title,
     }
 }
@@ -673,6 +728,7 @@ pub fn apply_catalog_snapshot_ui(
     apply_feed_flags_ui(win, &snap.flags);
     win.set_new_count(snap.new_count);
     win.set_updates_count(snap.updates_count);
+    win.set_notification_items(ModelRc::from(Rc::new(VecModel::from(snap.notifications))));
     win.set_page_title(snap.page_title.into());
     if let Some((loader, rt)) = icons {
         loader.prefetch(rt, win.as_weak(), missing);

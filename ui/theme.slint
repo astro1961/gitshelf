@@ -24,6 +24,13 @@ export struct UiAppGridRow {
     item2: UiAppItem,
 }
 
+export struct UiNotificationItem {
+    kind: string, // "update" | "new"
+    title: string,
+    subtitle: string,
+    full_name: string,
+}
+
 export struct UiReadmeBlock {
     kind: string,       // "heading" | "paragraph" | "code" | "callout" | "quote" | "list" | "table" | "details" | "badge" | "image" | "hr"
     level: int,

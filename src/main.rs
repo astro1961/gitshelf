@@ -3181,4 +3181,65 @@ mod engine_tests {
         assert!(state.find_app("example/arrived-while-open").is_some());
         assert_eq!(start(&db).unread_new, 0);
     }
+
+    #[test]
+    fn notification_items_list_updates_and_unread_news() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = StoreDb::open(&dir.path().join("store.db")).unwrap();
+        let installed = gitshelf::models::InstalledApp {
+            full_name: "acme/tool".into(),
+            name: "Tool".into(),
+            version: "v1.0.0".into(),
+            asset_id: 1,
+            asset_name: "tool.AppImage".into(),
+            install_kind: "appimage".into(),
+            exec_path: "/tmp/tool".into(),
+            desktop_path: String::new(),
+            files: Vec::new(),
+            installed_at: "2026-01-01T00:00:00Z".into(),
+            latest_available: "v1.2.0".into(),
+            description: String::new(),
+            avatar_url: String::new(),
+        };
+        let mut state = AppState::new(AppConfig::default(), vec![installed], false);
+        db.record_news(&[], NewsBatch::Refresh).unwrap();
+        let fresh = gitshelf::models::AppSummary {
+            owner: "acme".into(),
+            repo: "fresh-app".into(),
+            name: "Fresh App".into(),
+            description: "Fresh release".into(),
+            category: "dev".into(),
+            platforms: vec!["linux".into()],
+            stars: 10,
+            forks: 1,
+            open_issues: 0,
+            downloads: 0,
+            latest_version: "v0.5.0".into(),
+            best_format: "AppImage".into(),
+            license: "MIT".into(),
+            pushed_at: "2026-01-01T00:00:00Z".into(),
+            default_branch: "main".into(),
+            is_new: true,
+            avatar_url: String::new(),
+        };
+        db.record_news(&[fresh], NewsBatch::Refresh).unwrap();
+        state.sync_news(&db, false).unwrap();
+
+        let snap = snapshot_catalog_ui(&state, None);
+        assert_eq!(snap.updates_count, 1);
+        assert_eq!(snap.new_count, 1);
+        assert_eq!(snap.notifications.len(), 2);
+        assert_eq!(snap.notifications[0].kind.as_str(), "update");
+        assert_eq!(snap.notifications[0].title.as_str(), "Tool");
+        assert_eq!(snap.notifications[0].subtitle.as_str(), "v1.0.0 → v1.2.0");
+        assert_eq!(snap.notifications[1].kind.as_str(), "new");
+        assert_eq!(snap.notifications[1].title.as_str(), "Fresh App");
+        assert_eq!(snap.notifications[1].subtitle.as_str(), "v0.5.0");
+
+        // Marking news as viewed clears unread news notifications while keeping updates
+        state.sync_news(&db, true).unwrap();
+        let after = snapshot_catalog_ui(&state, None);
+        assert_eq!(after.notifications.len(), 1);
+        assert_eq!(after.notifications[0].kind.as_str(), "update");
+    }
 }

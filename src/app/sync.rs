@@ -1,11 +1,14 @@
 use crate::MainWindow;
 use crate::app::icons::IconLoader;
 use crate::app::state::{
-    AppState, apply_catalog_snapshot_ui, refresh_catalog_badges_from_state, snapshot_catalog_ui,
+    AppState, apply_catalog_snapshot_ui, build_notification_items,
+    refresh_catalog_badges_from_state, snapshot_catalog_ui,
 };
 use crate::app::{ToastLevel, ToastManager};
 use gitshelf::db::StoreDb;
 use gitshelf::github::GitHubClient;
+use slint::{ModelRc, VecModel};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::runtime::Runtime;
@@ -44,11 +47,15 @@ pub async fn run_news_refresh(
         let lang = s.lang();
         let snapshot = (viewing && s.feed.remote_apps.len() != before)
             .then(|| snapshot_catalog_ui(&s, Some(&icons_c)));
+        let notifications = snapshot.is_none().then(|| build_notification_items(&s));
         drop(s);
         if let Some(snapshot) = snapshot {
             apply_catalog_snapshot_ui(&w, snapshot, Some((&icons_c, &rt_c)));
         } else {
             w.set_new_count(count);
+            if let Some(notifications) = notifications {
+                w.set_notification_items(ModelRc::from(Rc::new(VecModel::from(notifications))));
+            }
         }
         w.set_last_sync_text(lang.format_synced_at(&format_now_hhmm(), false).into());
     });
