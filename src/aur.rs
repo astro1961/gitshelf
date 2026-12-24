@@ -17,24 +17,97 @@ use std::{
 pub const AUR: &str = "aur.archlinux.org";
 const RPC: &str = "https://aur.archlinux.org/rpc/v5";
 const PICKS: &[&str] = &[
+    // AUR helpers & Arch essentials
     "yay",
     "paru",
-    "visual-studio-code-bin",
+    "downgrade",
+    "bauh",
+    "octopi",
+    "pamac-aur",
+    "snap-pac",
+    "timeshift-autosnap",
+    // Browsers
     "google-chrome",
-    "spotify",
-    "obsidian-appimage",
     "brave-bin",
-    "localsend-bin",
     "zen-browser-bin",
-    "onlyoffice-bin",
-    "vesktop-bin",
-    "heroic-games-launcher-bin",
+    "librewolf-bin",
+    "floorp-bin",
+    "vivaldi-ffmpeg-codecs",
+    "microsoft-edge-stable-bin",
+    "waterfox-bin",
+    "mullvad-browser-bin",
+    "ungoogled-chromium-bin",
+    // Dev & Editors
+    "visual-studio-code-bin",
+    "vscodium-bin",
+    "cursor-bin",
+    "sublime-text-4",
     "android-studio",
     "postman-bin",
-    "google-earth-pro",
-    "ventoy-bin",
-    "proton-ge-custom-bin",
+    "insomnia-bin",
+    "bruno-bin",
+    "jetbrains-toolbox",
+    "github-desktop-bin",
+    "gitkraken",
+    "warp-terminal-bin",
+    "wezterm-git",
+    "beekeeper-studio-bin",
+    "yaak-bin",
+    // AI & Local LLMs
+    "lmstudio",
+    "jan-appimage",
+    "gpt4all-chat",
+    "anythingllm-desktop-bin",
+    "cherry-studio-bin",
+    // Notes, Office & Reading
+    "obsidian-appimage",
+    "onlyoffice-bin",
+    "wps-office",
+    "logseq-desktop-bin",
+    "anytype-bin",
+    "notion-app-electron",
+    "joplin-appimage",
+    "zotero-bin",
+    "anki-bin",
+    "foliate-git",
+    // Social & Chat
+    "vesktop-bin",
+    "slack-desktop",
+    "zoom",
+    "teams-for-linux-bin",
+    "whatsapp-for-linux",
+    "beeper-latest-bin",
+    "ferdium-bin",
+    // Media & Creative
+    "spotify",
+    "spicetify-cli",
+    "tidal-hifi-bin",
+    "freetube-bin",
+    "stremio",
+    "davinci-resolve",
+    "figma-linux-bin",
+    "upscayl-bin",
+    "plex-desktop",
+    // Privacy, Network & Remote
+    "localsend-bin",
     "rustdesk-bin",
+    "mullvad-vpn-bin",
+    "proton-vpn-gtk-app",
+    "nordvpn-bin",
+    "tailscale-systray-git",
+    "1password",
+    "ente-auth-bin",
+    // Gaming & Utilities
+    "heroic-games-launcher-bin",
+    "proton-ge-custom-bin",
+    "protonup-qt-bin",
+    "prismlauncher-qt5-bin",
+    "ventoy-bin",
+    "balena-etcher",
+    "google-earth-pro",
+    "ulauncher",
+    "albert",
+    "peazip-qt-bin",
 ];
 
 #[derive(Deserialize)]
@@ -180,7 +253,11 @@ impl Aur {
             return Ok(cache.packages.clone());
         }
         let data = if q.is_empty() {
-            Self::request(PICKS, None).await?
+            let mut all = Vec::with_capacity(PICKS.len());
+            for chunk in PICKS.chunks(50) {
+                all.extend(Self::request(chunk, None).await?);
+            }
+            all
         } else if q.chars().count() < 2 {
             Self::request(&[q], None).await?
         } else {
