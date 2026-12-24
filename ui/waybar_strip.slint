@@ -8,8 +8,10 @@ export component WaybarStrip inherits Rectangle {
     in property <string> translator-badge: "GOOGLE: RU";
     in property <string> rate-limit-text: "GH API 60/60";
     in property <string> status-text: "READY";
+    in property <string> ui-lang-code: "EN";
     in property <bool> notifications-open: false;
     callback check-updates-clicked();
+    callback language-clicked();
     callback notifications-clicked();
 
     private property <int> total-alerts: root.updates-count + root.new-count;
@@ -77,10 +79,40 @@ export component WaybarStrip inherits Rectangle {
             }
         }
 
-        // Top-right Notifications Bell button (moved from bottom sidebar)
+        // Top-right Language & Notifications controls
         HorizontalLayout {
             spacing: 8px;
             alignment: end;
+
+            lang-btn := Rectangle {
+                height: 26px;
+                min-width: 36px;
+                y: (parent.height - self.height) / 2;
+                background: lang-ta.has-hover ? Palette.lighter-bg : Palette.bg;
+                border-width: 1px;
+                border-color: lang-ta.has-hover ? Palette.accent : Palette.muted;
+
+                HorizontalLayout {
+                    padding-left: 7px;
+                    padding-right: 7px;
+                    spacing: 4px;
+                    alignment: center;
+
+                    Text {
+                        text: root.ui-lang-code;
+                        font-family: Palette.font-mono;
+                        font-size: 10.5px;
+                        font-weight: 800;
+                        color: lang-ta.has-hover ? Palette.bright-fg : Palette.fg;
+                        vertical-alignment: center;
+                    }
+                }
+
+                lang-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.language-clicked(); }
+                }
+            }
 
             notif-btn := Rectangle {
                 height: 26px;

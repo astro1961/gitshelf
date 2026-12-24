@@ -869,10 +869,10 @@ export component SettingsView inherits Rectangle {
                                     spacing: 6px;
                                     for opt in [
                                         { id: "auto", label: Tr.settings-lang-auto },
-                                        { id: "en", label: "EN" },
-                                        { id: "ru", label: "RU" },
-                                        { id: "ua", label: "UA" },
-                                        { id: "zh", label: "ZH" },
+                                        { id: "en", label: "English" },
+                                        { id: "ru", label: "Русский" },
+                                        { id: "ua", label: "Українська" },
+                                        { id: "zh", label: "中文" },
                                     ] : PxButton {
                                         label: opt.label;
                                         primary: root.ui-language == opt.id;

@@ -156,6 +156,7 @@ export component MainWindow inherits Window {
     in-out property <bool> set-tr-protect-code: true;
     in-out property <string> set-tr-test-result: "";
     in-out property <string> set-ui-language: "auto";
+    in-out property <string> ui-lang-code: "EN";
     callback set-ui-language-clicked(string);
     in-out property <string> forge-host: "";
     in-out property <string> set-forge-token: "";
@@ -281,8 +282,14 @@ export component MainWindow inherits Window {
                     translator-badge: root.translator-badge;
                     rate-limit-text: root.rate-limit-text;
                     status-text: root.status-text;
+                    ui-lang-code: root.ui-lang-code;
                     notifications-open: root.notifications-open;
                     check-updates-clicked => { root.waybar-updates-clicked(); }
+                    language-clicked => {
+                        root.notifications-open = false;
+                        root.settings-tab = "system";
+                        root.select-nav("settings");
+                    }
                     notifications-clicked => { root.notifications-open = !root.notifications-open; }
                 }
 

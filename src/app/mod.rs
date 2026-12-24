@@ -256,6 +256,7 @@ pub fn apply_locale_to_window(win: &MainWindow, lang: Lang) {
     tr.set_settings_cache_used_prefix(s.settings_cache_used_prefix.into());
     tr.set_settings_cache_desc(s.settings_cache_desc.into());
     tr.set_settings_cache_clear(s.settings_cache_clear.into());
+    win.set_ui_lang_code(lang.code().to_ascii_uppercase().into());
 }
 
 pub fn total_cache_size_text(db: &StoreDb, images: Option<&ImageCache>, lang: Lang) -> String {
