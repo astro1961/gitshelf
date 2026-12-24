@@ -38,7 +38,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Run unit tests
-        run: cargo test --locked
+        run: cargo test --locked --all-features
 
       - name: Build release binary
         run: cargo build --release --locked
@@ -53,6 +53,25 @@ jobs:
           tar -C dist -czf gitshelf-linux-x86_64.tar.gz gitshelf
           sha256sum gitshelf-linux-x86_64.tar.gz > gitshelf-linux-x86_64.tar.gz.sha256
 
+      - name: Package AppImage & checksum
+        run: |
+          mkdir -p AppDir/usr/bin
+          cp target/release/gitshelf AppDir/usr/bin/gitshelf
+          cp share/gitshelf.desktop AppDir/gitshelf.desktop
+          cp assets/icons/gitshelf.svg AppDir/gitshelf.svg
+          ln -sf gitshelf.svg AppDir/.DirIcon
+          cat <<'EOF' > AppDir/AppRun
+          #!/usr/bin/env sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          exec "$HERE/usr/bin/gitshelf" "$@"
+          EOF
+          chmod +x AppDir/AppRun
+          curl -fsSL -o appimagetool.AppImage \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool.AppImage
+          ARCH=x86_64 ./appimagetool.AppImage --appimage-extract-and-run AppDir gitshelf-linux-x86_64.AppImage
+          sha256sum gitshelf-linux-x86_64.AppImage > gitshelf-linux-x86_64.AppImage.sha256
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -60,3 +79,5 @@ jobs:
           files: |
             gitshelf-linux-x86_64.tar.gz
             gitshelf-linux-x86_64.tar.gz.sha256
+            gitshelf-linux-x86_64.AppImage
+            gitshelf-linux-x86_64.AppImage.sha256
