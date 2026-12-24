@@ -554,19 +554,23 @@ pub struct FeedFlagsSnapshot {
     pub notice: String,
 }
 
+pub struct NotificationsSnapshot {
+    pub updates_count: i32,
+    pub new_count: i32,
+    pub items: Vec<UiNotificationItem>,
+}
+
 pub struct CatalogUiSnapshot {
     pub items: Vec<UiAppItem>,
     pub grid_rows: Vec<UiAppGridRow>,
     pub missing_icons: Vec<(String, String)>,
     pub scroll_reset_seq: i32,
     pub flags: FeedFlagsSnapshot,
-    pub new_count: i32,
-    pub updates_count: i32,
-    pub notifications: Vec<UiNotificationItem>,
+    pub notifications: NotificationsSnapshot,
     pub page_title: &'static str,
 }
 
-pub fn build_notification_items(state: &AppState) -> Vec<UiNotificationItem> {
+pub fn snapshot_notifications(state: &AppState) -> NotificationsSnapshot {
     let mut items = Vec::new();
     let mut updates: Vec<&InstalledApp> = state
         .installed_map
@@ -574,6 +578,7 @@ pub fn build_notification_items(state: &AppState) -> Vec<UiNotificationItem> {
         .filter(|i| i.has_update())
         .collect();
     updates.sort_by(|a, b| a.full_name.cmp(&b.full_name));
+    let updates_count = updates.len() as i32;
     for app in updates {
         let title = if !app.name.is_empty() {
             app.name.as_str()
@@ -611,7 +616,17 @@ pub fn build_notification_items(state: &AppState) -> Vec<UiNotificationItem> {
             full_name: app.full_name().into(),
         });
     }
-    items
+    NotificationsSnapshot {
+        updates_count,
+        new_count: state.unread_new,
+        items,
+    }
+}
+
+pub fn apply_notifications_ui(win: &MainWindow, snap: NotificationsSnapshot) {
+    win.set_new_count(snap.new_count);
+    win.set_updates_count(snap.updates_count);
+    win.set_notification_items(ModelRc::from(Rc::new(VecModel::from(snap.items))));
 }
 
 pub fn build_grid_rows(items: &[UiAppItem]) -> Vec<UiAppGridRow> {
@@ -668,13 +683,7 @@ pub fn snapshot_catalog_ui(state: &AppState, icons: Option<&IconLoader>) -> Cata
         })
         .collect();
     let grid_rows = build_grid_rows(&items);
-    let new_count = state.unread_new;
-    let updates_count = state
-        .installed_map
-        .values()
-        .filter(|i| i.has_update())
-        .count() as i32;
-    let notifications = build_notification_items(state);
+    let notifications = snapshot_notifications(state);
     let page_title = state
         .lang()
         .page_title(&state.filter.nav_section, &state.config.forge_host);
@@ -684,8 +693,6 @@ pub fn snapshot_catalog_ui(state: &AppState, icons: Option<&IconLoader>) -> Cata
         missing_icons,
         scroll_reset_seq: state.feed.scroll_reset_seq,
         flags: snapshot_feed_flags(state),
-        new_count,
-        updates_count,
         notifications,
         page_title,
     }
@@ -726,9 +733,7 @@ pub fn apply_catalog_snapshot_ui(
     }
     win.set_catalog_scroll_reset(snap.scroll_reset_seq);
     apply_feed_flags_ui(win, &snap.flags);
-    win.set_new_count(snap.new_count);
-    win.set_updates_count(snap.updates_count);
-    win.set_notification_items(ModelRc::from(Rc::new(VecModel::from(snap.notifications))));
+    apply_notifications_ui(win, snap.notifications);
     win.set_page_title(snap.page_title.into());
     if let Some((loader, rt)) = icons {
         loader.prefetch(rt, win.as_weak(), missing);
@@ -790,13 +795,13 @@ pub fn refresh_catalog_badges_from_state(
     icons: &IconLoader,
     rt: &Runtime,
 ) {
-    let (full_snap, badge_map, updates_count) = {
+    let (full_snap, badge_map, notifications) = {
         let s = state_arc.lock().unwrap();
         if s.filter.nav_section == "installed" {
             (
                 Some(snapshot_catalog_ui(&s, Some(icons))),
                 HashMap::new(),
-                0,
+                None,
             )
         } else {
             let map: HashMap<String, (bool, bool)> = s
@@ -804,8 +809,8 @@ pub fn refresh_catalog_badges_from_state(
                 .iter()
                 .map(|(k, v)| (k.clone(), (true, v.has_update())))
                 .collect();
-            let upd_cnt = s.installed_map.values().filter(|i| i.has_update()).count() as i32;
-            (None, map, upd_cnt)
+            let notifs = snapshot_notifications(&s);
+            (None, map, Some(notifs))
         }
     };
     if let Some(snap) = full_snap {
@@ -868,7 +873,9 @@ pub fn refresh_catalog_badges_from_state(
         }
     }
 
-    win.set_updates_count(updates_count);
+    if let Some(notifs) = notifications {
+        apply_notifications_ui(win, notifs);
+    }
 }
 
 pub fn refresh_releases_ui(

@@ -3134,12 +3134,12 @@ mod engine_tests {
             s.filter.nav_section = "new".into();
             s.reset_feed(false);
             s.sync_news(db, true).unwrap();
-            assert_eq!(snapshot_catalog_ui(s, None).new_count, 0);
+            assert_eq!(snapshot_catalog_ui(s, None).notifications.new_count, 0);
         };
         let db = StoreDb::open(&path).unwrap();
         let mut state = start(&db);
         // Static seed catalog establishes baseline without fake unread badges
-        assert_eq!(snapshot_catalog_ui(&state, None).new_count, 0);
+        assert_eq!(snapshot_catalog_ui(&state, None).notifications.new_count, 0);
         visit(&mut state, &db);
         assert!(!state.visible_apps().is_empty());
         db.clear_caches().unwrap();
@@ -3163,7 +3163,7 @@ mod engine_tests {
         app.owner = "EXAMPLE".into();
         db.record_news(&[app.clone()], NewsBatch::Refresh).unwrap();
         let mut state = start(&db);
-        assert_eq!(snapshot_catalog_ui(&state, None).new_count, 1);
+        assert_eq!(snapshot_catalog_ui(&state, None).notifications.new_count, 1);
         visit(&mut state, &db);
         assert!(state.find_app("example/fresh").is_some());
         app.pushed_at = chrono::Utc::now().to_rfc3339();
@@ -3226,20 +3226,45 @@ mod engine_tests {
         state.sync_news(&db, false).unwrap();
 
         let snap = snapshot_catalog_ui(&state, None);
-        assert_eq!(snap.updates_count, 1);
-        assert_eq!(snap.new_count, 1);
-        assert_eq!(snap.notifications.len(), 2);
-        assert_eq!(snap.notifications[0].kind.as_str(), "update");
-        assert_eq!(snap.notifications[0].title.as_str(), "Tool");
-        assert_eq!(snap.notifications[0].subtitle.as_str(), "v1.0.0 → v1.2.0");
-        assert_eq!(snap.notifications[1].kind.as_str(), "new");
-        assert_eq!(snap.notifications[1].title.as_str(), "Fresh App");
-        assert_eq!(snap.notifications[1].subtitle.as_str(), "v0.5.0");
+        assert_eq!(snap.notifications.updates_count, 1);
+        assert_eq!(snap.notifications.new_count, 1);
+        assert_eq!(snap.notifications.items.len(), 2);
+        assert_eq!(snap.notifications.items[0].kind.as_str(), "update");
+        assert_eq!(snap.notifications.items[0].title.as_str(), "Tool");
+        assert_eq!(
+            snap.notifications.items[0].subtitle.as_str(),
+            "v1.0.0 → v1.2.0"
+        );
+        assert_eq!(snap.notifications.items[1].kind.as_str(), "new");
+        assert_eq!(snap.notifications.items[1].title.as_str(), "Fresh App");
+        assert_eq!(snap.notifications.items[1].subtitle.as_str(), "v0.5.0");
 
         // Marking news as viewed clears unread news notifications while keeping updates
         state.sync_news(&db, true).unwrap();
         let after = snapshot_catalog_ui(&state, None);
-        assert_eq!(after.notifications.len(), 1);
-        assert_eq!(after.notifications[0].kind.as_str(), "update");
+        assert_eq!(after.notifications.items.len(), 1);
+        assert_eq!(after.notifications.items[0].kind.as_str(), "update");
+
+        // Fast-path notification snapshot stays in sync across 0 -> 1 -> 0 lifecycle:
+        // update applied (version catches up) -> 0, new update discovered -> 1, uninstalled -> 0
+        if let Some(app) = state.installed_map.get_mut("acme/tool") {
+            app.version = "v1.2.0".into();
+        }
+        let synced = crate::app::state::snapshot_notifications(&state);
+        assert_eq!(synced.updates_count, 0);
+        assert!(synced.items.is_empty());
+
+        if let Some(app) = state.installed_map.get_mut("acme/tool") {
+            app.latest_available = "v1.3.0".into();
+        }
+        let discovered = crate::app::state::snapshot_notifications(&state);
+        assert_eq!(discovered.updates_count, 1);
+        assert_eq!(discovered.items.len(), 1);
+        assert_eq!(discovered.items[0].subtitle.as_str(), "v1.2.0 → v1.3.0");
+
+        state.installed_map.remove("acme/tool");
+        let uninstalled = crate::app::state::snapshot_notifications(&state);
+        assert_eq!(uninstalled.updates_count, 0);
+        assert!(uninstalled.items.is_empty());
     }
 }

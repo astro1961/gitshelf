@@ -1,14 +1,12 @@
 use crate::MainWindow;
 use crate::app::icons::IconLoader;
 use crate::app::state::{
-    AppState, apply_catalog_snapshot_ui, build_notification_items,
-    refresh_catalog_badges_from_state, snapshot_catalog_ui,
+    AppState, apply_catalog_snapshot_ui, apply_notifications_ui, refresh_catalog_badges_from_state,
+    snapshot_catalog_ui, snapshot_notifications,
 };
 use crate::app::{ToastLevel, ToastManager};
 use gitshelf::db::StoreDb;
 use gitshelf::github::GitHubClient;
-use slint::{ModelRc, VecModel};
-use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::runtime::Runtime;
@@ -43,19 +41,15 @@ pub async fn run_news_refresh(
             tracing::warn!("Не удалось прочитать новинки: {err}");
             return;
         }
-        let count = s.unread_new;
         let lang = s.lang();
         let snapshot = (viewing && s.feed.remote_apps.len() != before)
             .then(|| snapshot_catalog_ui(&s, Some(&icons_c)));
-        let notifications = snapshot.is_none().then(|| build_notification_items(&s));
+        let notifications = snapshot.is_none().then(|| snapshot_notifications(&s));
         drop(s);
         if let Some(snapshot) = snapshot {
             apply_catalog_snapshot_ui(&w, snapshot, Some((&icons_c, &rt_c)));
-        } else {
-            w.set_new_count(count);
-            if let Some(notifications) = notifications {
-                w.set_notification_items(ModelRc::from(Rc::new(VecModel::from(notifications))));
-            }
+        } else if let Some(notifications) = notifications {
+            apply_notifications_ui(&w, notifications);
         }
         w.set_last_sync_text(lang.format_synced_at(&format_now_hhmm(), false).into());
     });
