@@ -51,7 +51,7 @@ Split the monolithic `src/main.rs` into focused, independently testable modules:
 ## v0.2.x — UI & UX Fixes
 
 - [ ] **Interface language selector**: add/expose a clear setting to choose the UI language.
-- [ ] **System-native scrolling**: stop overriding screen scroll behavior inside the app and follow the system scroll settings instead.
+- [x] **System-native scrolling**: stop overriding screen scroll behavior inside the app and follow the system scroll settings instead.
 - [ ] **Notifications section redesign**: rework the notifications panel layout (currently appears misaligned/broken) and ensure actual notifications are properly displayed.
 
 ## v0.3.0 — Cross-Platform Desktop & Distribution Packaging

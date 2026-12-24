@@ -252,9 +252,6 @@ pub fn apply_locale_to_window(win: &MainWindow, lang: Lang) {
     tr.set_settings_lang_title(s.settings_lang_title.into());
     tr.set_settings_lang_desc(s.settings_lang_desc.into());
     tr.set_settings_lang_auto(s.settings_lang_auto.into());
-    tr.set_settings_scroll_title(s.settings_scroll_title.into());
-    tr.set_settings_scroll_desc(s.settings_scroll_desc.into());
-    tr.set_settings_scroll_reset(s.settings_scroll_reset.into());
     tr.set_settings_cache_title(s.settings_cache_title.into());
     tr.set_settings_cache_used_prefix(s.settings_cache_used_prefix.into());
     tr.set_settings_cache_desc(s.settings_cache_desc.into());
@@ -311,7 +308,6 @@ pub fn sync_settings_to_ui(
 
     let lang = cfg.effective_lang();
     win.set_set_ui_language(LangPref::parse(&cfg.ui.language).as_config_str().into());
-    win.set_touchpad_speed(cfg.ui.touchpad_speed.clamp(40, 300));
     win.set_set_cache_size(total_cache_size_text(db, images, lang).into());
 
     win.set_set_inst_desktop(cfg.install.create_desktop_entry);

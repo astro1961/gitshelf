@@ -120,8 +120,6 @@ impl Default for InstallConfig {
 pub struct UiConfig {
     pub view_mode: String, // "grid" | "list"
     pub sidebar_collapsed: bool,
-    #[serde(default = "default_touchpad_speed")]
-    pub touchpad_speed: i32,
     #[serde(default = "default_language")]
     pub language: String, // "auto" | "en" | "ru" | "ua" | "zh"
 }
@@ -130,22 +128,11 @@ fn default_language() -> String {
     "auto".into()
 }
 
-fn default_touchpad_speed() -> i32 {
-    if fs::read_to_string("/proc/bus/input/devices")
-        .is_ok_and(|s| s.lines().any(|line| line == r#"N: Name="bcm5974""#))
-    {
-        160
-    } else {
-        100
-    }
-}
-
 impl Default for UiConfig {
     fn default() -> Self {
         Self {
             view_mode: "grid".into(),
             sidebar_collapsed: false,
-            touchpad_speed: default_touchpad_speed(),
             language: default_language(),
         }
     }
@@ -381,17 +368,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn old_ui_settings_keep_layout_and_save_the_chosen_scroll_speed() {
-        let mut cfg: AppConfig =
-            toml::from_str("[ui]\nview_mode = 'list'\nsidebar_collapsed = true\n").unwrap();
+    fn old_ui_settings_keep_layout_and_ignore_removed_scroll_speed() {
+        let cfg: AppConfig = toml::from_str(
+            "[ui]\nview_mode = 'list'\nsidebar_collapsed = true\ntouchpad_speed = 160\n",
+        )
+        .unwrap();
         assert!(cfg.ui.sidebar_collapsed);
         assert_eq!(cfg.ui.view_mode, "list");
-        assert_eq!(cfg.ui.touchpad_speed, default_touchpad_speed());
-        cfg.ui.touchpad_speed = 120;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         cfg.save_to(&path).unwrap();
-        assert_eq!(AppConfig::load_from(&path).unwrap().ui.touchpad_speed, 120);
+        let reloaded = AppConfig::load_from(&path).unwrap();
+        assert!(reloaded.ui.sidebar_collapsed);
+        assert_eq!(reloaded.ui.view_mode, "list");
     }
 
     #[test]

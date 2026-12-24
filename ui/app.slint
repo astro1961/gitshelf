@@ -155,8 +155,6 @@ export component MainWindow inherits Window {
     in-out property <bool> set-tr-auto: false;
     in-out property <bool> set-tr-protect-code: true;
     in-out property <string> set-tr-test-result: "";
-    in-out property <int> touchpad-speed: 100;
-    callback change-touchpad-speed(int);
     in-out property <string> set-ui-language: "auto";
     callback set-ui-language-clicked(string);
     in-out property <string> forge-host: "";
@@ -466,7 +464,6 @@ export component MainWindow inherits Window {
                                 sync-news-mins <=> root.set-sync-news-mins;
 
                                 ui-language: root.set-ui-language;
-                                touchpad-speed: root.touchpad-speed;
                                 cache-size-text: root.set-cache-size;
 
                                 select-provider(p) => { root.select-provider(p); }
@@ -486,7 +483,6 @@ export component MainWindow inherits Window {
                                 logout-forge => { root.logout-forge(); }
                                 set-sync-intervals(u, n) => { root.set-sync-intervals(u, n); }
                                 select-ui-language(l) => { root.set-ui-language-clicked(l); }
-                                change-touchpad-speed(s) => { root.change-touchpad-speed(s); }
                                 clear-cache => { root.clear-cache(); }
                             }
 

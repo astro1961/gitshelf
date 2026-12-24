@@ -95,7 +95,6 @@ export component SettingsView inherits Rectangle {
 
     // UI & cache settings
     in property <string> ui-language: "auto";
-    in property <int> touchpad-speed: 100;
     in property <string> cache-size-text: "0 KB";
 
     callback select-provider(string);
@@ -119,7 +118,6 @@ export component SettingsView inherits Rectangle {
 
     callback set-sync-intervals(int, int);
     callback select-ui-language(string);
-    callback change-touchpad-speed(int);
     callback clear-cache();
 
     background: Palette.bg;
@@ -880,44 +878,6 @@ export component SettingsView inherits Rectangle {
                                         primary: root.ui-language == opt.id;
                                         px-height: 28px;
                                         clicked => { root.select-ui-language(opt.id); }
-                                    }
-                                }
-                            }
-
-                            Rectangle { height: 1px; background: Palette.muted; }
-
-                            HorizontalLayout {
-                                alignment: space-between;
-                                VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    Text { text: Tr.settings-scroll-title; font-family: Palette.font-family; font-size: 11.5px; font-weight: 700; color: Palette.bright-fg; }
-                                    Text { text: Tr.settings-scroll-desc; font-family: Palette.font-family; font-size: 10px; color: Palette.dark-fg; }
-                                }
-                                HorizontalLayout {
-                                    spacing: 6px;
-                                    PxButton {
-                                        label: "−";
-                                        enabled: root.touchpad-speed > 40;
-                                        clicked => { root.change-touchpad-speed(root.touchpad-speed - 20); }
-                                    }
-                                    Text {
-                                        width: 56px;
-                                        text: root.touchpad-speed + "%";
-                                        font-family: Palette.font-mono;
-                                        color: Palette.accent;
-                                        font-weight: 800;
-                                        font-size: 13px;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-                                    PxButton {
-                                        label: "+";
-                                        enabled: root.touchpad-speed < 300;
-                                        clicked => { root.change-touchpad-speed(root.touchpad-speed + 20); }
-                                    }
-                                    PxButton {
-                                        label: Tr.settings-scroll-reset;
-                                        clicked => { root.change-touchpad-speed(100); }
                                     }
                                 }
                             }

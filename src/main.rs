@@ -1,5 +1,4 @@
 mod app;
-mod touchpad;
 
 use anyhow::Result;
 use app::icons::{IconLoader, ReadmeImageLoader};
@@ -79,12 +78,6 @@ fn main() -> Result<()> {
 
     let rt = Arc::new(Runtime::new()?);
     let config = AppConfig::load();
-    let speed = Rc::new(std::cell::Cell::new(
-        config.ui.touchpad_speed.clamp(40, 300),
-    ));
-    slint::BackendSelector::new()
-        .with_winit_custom_application_handler(touchpad::TouchpadSpeed(speed.clone()))
-        .select()?;
     let db = StoreDb::open_default()?;
     let installed = db.list_installed().unwrap_or_default();
     let theme = OmarchyTheme::load_live();
@@ -2310,23 +2303,6 @@ fn main() -> Result<()> {
                 }
             }
             toast_c.show(&w, lang.ui().toast_settings_saved, ToastLevel::Success);
-        });
-    }
-    {
-        let state = state.clone();
-        let weak = win.as_weak();
-        win.on_change_touchpad_speed(move |percent| {
-            let Some(w) = weak.upgrade() else { return };
-            let mut s = state.lock().unwrap();
-            let mut cfg = s.config.clone();
-            cfg.ui.touchpad_speed = percent.clamp(40, 300);
-            if let Err(err) = cfg.save() {
-                w.set_toast_message(format!("Ошибка сохранения: {err}").into());
-                return;
-            }
-            speed.set(cfg.ui.touchpad_speed);
-            w.set_touchpad_speed(cfg.ui.touchpad_speed);
-            s.config = cfg;
         });
     }
     {
