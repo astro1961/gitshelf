@@ -1277,11 +1277,17 @@ fn main() -> Result<()> {
             let rt_in = rt_c.clone();
             let seq_in = seq_c.clone();
             let w_in = w_weak.clone();
-            let is_remote_auto = {
-                let nav = st.lock().unwrap().filter.nav_section.clone();
-                matches!(nav.as_str(), "flathub" | "aur")
+            let nav_now = st.lock().unwrap().filter.nav_section.clone();
+            let trimmed_len = q_str.trim().chars().count();
+            let delay_ms = if matches!(nav_now.as_str(), "installed" | "starred") {
+                110
+            } else if trimmed_len == 0 {
+                150
+            } else if matches!(nav_now.as_str(), "flathub" | "aur") {
+                320
+            } else {
+                400
             };
-            let delay_ms = if is_remote_auto { 320 } else { 110 };
             rt_c.spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
                 if seq_in.load(Ordering::SeqCst) != my_seq {
@@ -1294,18 +1300,30 @@ fn main() -> Result<()> {
                     let Some(w) = w_in.upgrade() else {
                         return;
                     };
-                    let (snap, should_auto_load) = {
+                    let (snap, should_auto_load, set_searching) = {
                         let mut s = st_in.lock().unwrap();
                         s.filter.query = q_str;
-                        let is_remote = matches!(s.filter.nav_section.as_str(), "flathub" | "aur");
-                        let has_query = !s.filter.query.trim().is_empty();
-                        if s.filter.nav_section != "starred" {
-                            s.reset_feed(is_remote && has_query);
+                        let q_len = s.filter.query.trim().chars().count();
+                        let is_local_nav =
+                            matches!(s.filter.nav_section.as_str(), "installed" | "starred");
+                        let is_live_remote = !is_local_nav && q_len >= 2;
+                        if !is_local_nav {
+                            s.reset_feed(is_live_remote);
                         } else {
                             s.feed.scroll_reset_seq = s.feed.scroll_reset_seq.wrapping_add(1);
                         }
-                        (snapshot_catalog_ui(&s, Some(&ic_in)), is_remote)
+                        let snap = snapshot_catalog_ui(&s, Some(&ic_in));
+                        let auto_load = !is_local_nav
+                            && s.feed.cursor.has_more
+                            && (is_live_remote
+                                || (q_len == 0
+                                    && snap.items.len() < SHORT_FEED_PREFETCH_THRESHOLD)
+                                || (s.filter.nav_section == "aur" && q_len == 1));
+                        (snap, auto_load, is_live_remote)
                     };
+                    if set_searching {
+                        w.set_searching(true);
+                    }
                     apply_catalog_snapshot_ui(&w, snap, Some((&ic_in, &rt_in)));
                     if should_auto_load {
                         w.invoke_load_more();
