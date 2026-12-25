@@ -27,20 +27,23 @@ pub async fn run_news_refresh(
         tracing::warn!("Не удалось проверить новинки: {err}");
         return;
     }
-    let db_c = db.clone();
+    let viewing = state.lock().unwrap().filter.nav_section == "new";
+    let pending = match db.unread_news_async(viewing).await {
+        Ok(rows) => rows,
+        Err(err) => {
+            tracing::warn!("Не удалось прочитать новинки: {err}");
+            return;
+        }
+    };
     let state_c = state.clone();
     let icons_c = icons.clone();
     let rt_c = rt.clone();
     let weak_c = weak.clone();
     let _ = slint::invoke_from_event_loop(move || {
         let Some(w) = weak_c.upgrade() else { return };
-        let viewing = w.get_active_nav() == "new";
         let mut s = state_c.lock().unwrap();
         let before = s.feed.remote_apps.len();
-        if let Err(err) = s.sync_news(&db_c, viewing) {
-            tracing::warn!("Не удалось прочитать новинки: {err}");
-            return;
-        }
+        s.apply_unread_news(pending, viewing);
         let lang = s.lang();
         let snapshot = (viewing && s.feed.remote_apps.len() != before)
             .then(|| snapshot_catalog_ui(&s, Some(&icons_c)));

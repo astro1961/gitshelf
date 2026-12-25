@@ -1094,11 +1094,6 @@ fn main() -> Result<()> {
                     } else {
                         s.reset_feed(false);
                     }
-                    if nav_str == "new"
-                        && let Err(err) = s.sync_news(&db, true)
-                    {
-                        w.set_toast_message(format!("Не удалось сохранить просмотр: {err}").into());
-                    }
                     let snap = snapshot_catalog_ui(&s, Some(&ic));
                     let fetch = matches!(nav_str.as_str(), "starred" | "new")
                         || (s.feed.cursor.has_more
@@ -1107,6 +1102,43 @@ fn main() -> Result<()> {
                 };
                 w.set_detail_open(false);
                 apply_catalog_snapshot_ui(&w, snap, Some((&ic, &rt_c)));
+                if nav_str == "new" {
+                    let db_bg = db.clone();
+                    let st_bg = st.clone();
+                    let ic_bg = ic.clone();
+                    let rt_bg = rt_c.clone();
+                    let w_bg = w_weak.clone();
+                    rt_c.spawn(async move {
+                        let res = db_bg.unread_news_async(true).await;
+                        let _ = slint::invoke_from_event_loop(move || {
+                            let Some(w) = w_bg.upgrade() else { return };
+                            match res {
+                                Ok(pending) => {
+                                    let mut s = st_bg.lock().unwrap();
+                                    let still_new = s.filter.nav_section == "new";
+                                    let before = s.feed.remote_apps.len();
+                                    s.apply_unread_news(pending, still_new);
+                                    let snap = (still_new && s.feed.remote_apps.len() != before)
+                                        .then(|| snapshot_catalog_ui(&s, Some(&ic_bg)));
+                                    let notifs = snap
+                                        .is_none()
+                                        .then(|| crate::app::state::snapshot_notifications(&s));
+                                    drop(s);
+                                    if let Some(snap) = snap {
+                                        apply_catalog_snapshot_ui(&w, snap, Some((&ic_bg, &rt_bg)));
+                                    } else if let Some(notifs) = notifs {
+                                        crate::app::state::apply_notifications_ui(&w, notifs);
+                                    }
+                                }
+                                Err(err) => {
+                                    w.set_toast_message(
+                                        format!("Не удалось сохранить просмотр: {err}").into(),
+                                    );
+                                }
+                            }
+                        });
+                    });
+                }
                 should_fetch
             } else {
                 false
@@ -1471,10 +1503,22 @@ fn main() -> Result<()> {
     {
         let st = state.clone();
         let db_c = db.clone();
+        let rt_c = rt.clone();
         let loader = load_app_detail.clone();
         let w_weak = win.as_weak();
         win.on_notification_item_clicked(move |kind, full_name| {
             let key = full_name.to_string();
+            if let Some(w) = w_weak.upgrade()
+                && w.get_active_nav() == "settings"
+            {
+                let target_nav = if kind.as_str() == "update" {
+                    "installed"
+                } else {
+                    "discover"
+                };
+                st.lock().unwrap().filter.nav_section = target_nav.into();
+                w.set_active_nav(target_nav.into());
+            }
             loader(key.clone());
             let Some(w) = w_weak.upgrade() else { return };
             let opened = w.get_detail_open()
@@ -1487,10 +1531,16 @@ fn main() -> Result<()> {
             if opened && kind.as_str() == "new" {
                 let notifs = {
                     let mut s = st.lock().unwrap();
-                    let _ = s.mark_news_item_read(&db_c, &key);
+                    s.apply_news_item_read(&key);
                     crate::app::state::snapshot_notifications(&s)
                 };
                 crate::app::state::apply_notifications_ui(&w, notifs);
+                let db_bg = db_c.clone();
+                rt_c.spawn(async move {
+                    if let Err(err) = db_bg.mark_news_read_async(key).await {
+                        tracing::warn!("Не удалось отметить новость прочитанной: {err}");
+                    }
+                });
             }
         });
     }
@@ -1893,9 +1943,10 @@ fn main() -> Result<()> {
                     )
                     .await;
 
+                let installed_list = db_inner.list_installed_async().await.ok();
                 {
                     let mut s = st_inner.lock().unwrap();
-                    if let Ok(list) = db_inner.list_installed() {
+                    if let Some(list) = installed_list {
                         s.installed_map = list
                             .into_iter()
                             .map(|a| (a.full_name.to_lowercase(), a))

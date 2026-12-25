@@ -292,10 +292,15 @@ impl AppState {
 
     pub fn sync_news(&mut self, db: &StoreDb, viewing: bool) -> Result<()> {
         let pending = db.unread_news(viewing)?;
+        self.apply_unread_news(pending, viewing);
+        Ok(())
+    }
+
+    pub fn apply_unread_news(&mut self, pending: Vec<AppSummary>, viewing: bool) {
         if !viewing {
             self.unread_new = pending.len() as i32;
             self.unread_news_items = pending;
-            return Ok(());
+            return;
         }
         self.unread_new = 0;
         self.unread_news_items.clear();
@@ -305,15 +310,19 @@ impl AppState {
             merge_unique_apps(&mut self.feed.seen_keys, &mut added, candidates);
             self.feed.remote_apps.splice(..0, added);
         }
-        Ok(())
     }
 
+    #[cfg(test)]
     pub fn mark_news_item_read(&mut self, db: &StoreDb, full_name: &str) -> Result<bool> {
         let changed = db.mark_news_read(full_name)?;
+        self.apply_news_item_read(full_name);
+        Ok(changed)
+    }
+
+    pub fn apply_news_item_read(&mut self, full_name: &str) {
         self.unread_news_items
             .retain(|a| !a.full_name().eq_ignore_ascii_case(full_name));
         self.unread_new = self.unread_news_items.len() as i32;
-        Ok(changed)
     }
 
     fn summary_from_installed(&self, inst: &InstalledApp) -> AppSummary {

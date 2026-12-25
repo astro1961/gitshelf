@@ -496,25 +496,57 @@ impl StoreDb {
     }
 
     pub fn unread_news(&self, mark_read: bool) -> Result<Vec<AppSummary>> {
-        let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction()?;
-        let mut apps = Vec::new();
-        {
-            let mut stmt = tx.prepare(
-                "SELECT unread_json FROM new_apps WHERE unread_json IS NOT NULL ORDER BY rowid DESC",
-            )?;
-            for json in stmt.query_map([], |r| r.get::<_, String>(0))? {
-                apps.push(serde_json::from_str(&json?)?);
+        let mut last_err = None;
+        for attempt in 0..3 {
+            let res: Result<Vec<AppSummary>> = (|| {
+                let mut conn = self.conn.lock().unwrap();
+                let tx = if mark_read {
+                    // Use IMMEDIATE so SQLite honors busy_timeout instead of failing
+                    // immediately with SQLITE_BUSY when upgrading a read lock to a write lock.
+                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?
+                } else {
+                    conn.transaction()?
+                };
+                let mut apps = Vec::new();
+                {
+                    let mut stmt = tx.prepare(
+                        "SELECT unread_json FROM new_apps WHERE unread_json IS NOT NULL ORDER BY rowid DESC",
+                    )?;
+                    for json in stmt.query_map([], |r| r.get::<_, String>(0))? {
+                        apps.push(serde_json::from_str(&json?)?);
+                    }
+                }
+                if mark_read && !apps.is_empty() {
+                    tx.execute(
+                        "UPDATE new_apps SET unread_json = NULL WHERE unread_json IS NOT NULL",
+                        [],
+                    )?;
+                }
+                tx.commit()?;
+                Ok(apps)
+            })();
+            match res {
+                Ok(apps) => return Ok(apps),
+                Err(err)
+                    if attempt < 2
+                        && err
+                            .downcast_ref::<rusqlite::Error>()
+                            .and_then(|e| e.sqlite_error_code())
+                            .is_some_and(|c| {
+                                matches!(
+                                    c,
+                                    rusqlite::ErrorCode::DatabaseBusy
+                                        | rusqlite::ErrorCode::DatabaseLocked
+                                )
+                            }) =>
+                {
+                    last_err = Some(err);
+                    std::thread::sleep(std::time::Duration::from_millis(40 * (attempt + 1)));
+                }
+                Err(err) => return Err(err),
             }
         }
-        if mark_read && !apps.is_empty() {
-            tx.execute(
-                "UPDATE new_apps SET unread_json = NULL WHERE unread_json IS NOT NULL",
-                [],
-            )?;
-        }
-        tx.commit()?;
-        Ok(apps)
+        Err(last_err.unwrap_or_else(|| anyhow::anyhow!("database is busy")))
     }
 
     pub fn mark_news_read(&self, full_name: &str) -> Result<bool> {
@@ -705,6 +737,20 @@ impl StoreDb {
     pub async fn record_news_async(&self, apps: Vec<AppSummary>, batch: NewsBatch) -> Result<()> {
         let db = self.clone();
         tokio::task::spawn_blocking(move || db.record_news(&apps, batch))
+            .await
+            .context("db task join failed")?
+    }
+
+    pub async fn unread_news_async(&self, mark_read: bool) -> Result<Vec<AppSummary>> {
+        let db = self.clone();
+        tokio::task::spawn_blocking(move || db.unread_news(mark_read))
+            .await
+            .context("db task join failed")?
+    }
+
+    pub async fn mark_news_read_async(&self, full_name: String) -> Result<bool> {
+        let db = self.clone();
+        tokio::task::spawn_blocking(move || db.mark_news_read(&full_name))
             .await
             .context("db task join failed")?
     }
