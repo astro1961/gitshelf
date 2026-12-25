@@ -14,7 +14,7 @@ env:
 jobs:
   release-linux-x86_64:
     name: Build & Publish Linux x86_64 Release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
 
@@ -38,11 +38,28 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
 
+      - name: Verify tag matches Cargo.toml version
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          PKG_VER="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)"
+          echo "Tag: $TAG_VER · Cargo.toml: $PKG_VER"
+          test "$TAG_VER" = "$PKG_VER"
+
       - name: Run unit tests
         run: cargo test --locked --all-features
 
+      - name: Smoke-test first UI frame in a clean profile
+        run: |
+          TMP_HOME="$(mktemp -d)"
+          HOME="$TMP_HOME" XDG_CONFIG_HOME="$TMP_HOME/.config" XDG_DATA_HOME="$TMP_HOME/.local/share" XDG_CACHE_HOME="$TMP_HOME/.cache" \
+            cargo run --locked --features screenshots -- --screenshot "$TMP_HOME/grid.png" --view grid --lang en
+          test -s "$TMP_HOME/grid.png"
+          rm -rf "$TMP_HOME"
+
       - name: Build release binary
-        run: cargo build --release --locked
+        run: |
+          cargo build --release --locked
+          ldd target/release/gitshelf
 
       - name: Package tarball & checksum
         run: |
@@ -84,14 +101,19 @@ jobs:
             --runtime-file runtime-x86_64 \
             AppDir gitshelf-linux-x86_64.AppImage
 
-          # Verify extraction and binary startup before publishing
+          # Verify extraction, checksum, and binary startup in a clean profile before publishing
           ./gitshelf-linux-x86_64.AppImage --appimage-extract
           test -x squashfs-root/AppRun
           test -x squashfs-root/usr/bin/gitshelf
           test -f squashfs-root/gitshelf.png
           rm -rf squashfs-root
-          ./gitshelf-linux-x86_64.AppImage --appimage-extract-and-run --version
+          TMP_HOME="$(mktemp -d)"
+          VER_OUT="$(HOME="$TMP_HOME" ./gitshelf-linux-x86_64.AppImage --appimage-extract-and-run --version)"
+          rm -rf "$TMP_HOME"
+          echo "$VER_OUT"
+          test "$VER_OUT" = "gitshelf ${GITHUB_REF_NAME#v}"
           sha256sum gitshelf-linux-x86_64.AppImage > gitshelf-linux-x86_64.AppImage.sha256
+          sha256sum -c gitshelf-linux-x86_64.AppImage.sha256 gitshelf-linux-x86_64.tar.gz.sha256
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
