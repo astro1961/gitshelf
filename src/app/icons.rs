@@ -22,13 +22,15 @@ impl IconMemCache {
         }
     }
 
-    pub fn insert(&mut self, key: String, val: DecodedRgba) {
+    pub fn insert(&mut self, key: String, val: DecodedRgba) -> Vec<String> {
+        let mut evicted = Vec::new();
         if let Some(pos) = self.order.iter().position(|k| k == &key) {
             self.order.remove(pos);
         } else {
             while self.map.len() >= MAX_MEM_ICONS {
                 if let Some(oldest) = self.order.pop_front() {
                     self.map.remove(&oldest);
+                    evicted.push(oldest);
                 } else {
                     break;
                 }
@@ -36,6 +38,7 @@ impl IconMemCache {
         }
         self.order.push_back(key.clone());
         self.map.insert(key, val);
+        evicted
     }
 
     pub fn clear(&mut self) {
@@ -134,51 +137,76 @@ impl IconLoader {
         let sem = self.sem.clone();
 
         rt.spawn(async move {
-            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(String, DecodedRgba)>();
+            let (tx, mut rx) =
+                tokio::sync::mpsc::unbounded_channel::<(String, DecodedRgba, Vec<String>)>();
 
             let w_flush = win_weak.clone();
             let row_idx_flush = row_index.clone();
             let flusher = tokio::spawn(async move {
                 let mut batch: Vec<(String, DecodedRgba)> = Vec::new();
+                let mut evicted: Vec<String> = Vec::new();
                 loop {
-                    let wait_ms = if batch.is_empty() { 60_000 } else { 60 };
+                    let wait_ms = if batch.is_empty() && evicted.is_empty() {
+                        60_000
+                    } else {
+                        60
+                    };
                     match tokio::time::timeout(std::time::Duration::from_millis(wait_ms), rx.recv())
                         .await
                     {
-                        Ok(Some(item)) => {
-                            batch.push(item);
+                        Ok(Some((key, decoded, mut ev))) => {
+                            batch.push((key, decoded));
+                            evicted.append(&mut ev);
                             if batch.len() >= 6 {
                                 let send_batch = std::mem::take(&mut batch);
+                                let send_evicted = std::mem::take(&mut evicted);
                                 let w = w_flush.clone();
                                 let ridx = row_idx_flush.clone();
                                 let _ = slint::invoke_from_event_loop(move || {
                                     if let Some(win) = w.upgrade() {
-                                        apply_icons_batch_ui(&win, &send_batch, &ridx);
+                                        apply_icons_batch_ui(
+                                            &win,
+                                            &send_batch,
+                                            &send_evicted,
+                                            &ridx,
+                                        );
                                     }
                                 });
                             }
                         }
                         Ok(None) => {
-                            if !batch.is_empty() {
+                            if !batch.is_empty() || !evicted.is_empty() {
                                 let send_batch = std::mem::take(&mut batch);
+                                let send_evicted = std::mem::take(&mut evicted);
                                 let w = w_flush.clone();
                                 let ridx = row_idx_flush.clone();
                                 let _ = slint::invoke_from_event_loop(move || {
                                     if let Some(win) = w.upgrade() {
-                                        apply_icons_batch_ui(&win, &send_batch, &ridx);
+                                        apply_icons_batch_ui(
+                                            &win,
+                                            &send_batch,
+                                            &send_evicted,
+                                            &ridx,
+                                        );
                                     }
                                 });
                             }
                             break;
                         }
                         Err(_) => {
-                            if !batch.is_empty() {
+                            if !batch.is_empty() || !evicted.is_empty() {
                                 let send_batch = std::mem::take(&mut batch);
+                                let send_evicted = std::mem::take(&mut evicted);
                                 let w = w_flush.clone();
                                 let ridx = row_idx_flush.clone();
                                 let _ = slint::invoke_from_event_loop(move || {
                                     if let Some(win) = w.upgrade() {
-                                        apply_icons_batch_ui(&win, &send_batch, &ridx);
+                                        apply_icons_batch_ui(
+                                            &win,
+                                            &send_batch,
+                                            &send_evicted,
+                                            &ridx,
+                                        );
                                     }
                                 });
                             }
@@ -197,8 +225,8 @@ impl IconLoader {
                 handles.push(tokio::spawn(async move {
                     let _permit = sem_c.acquire().await;
                     if let Ok(decoded) = cache_c.fetch_rgba(&url, 96).await {
-                        mem_c.lock().unwrap().insert(key.clone(), decoded.clone());
-                        let _ = tx_c.send((key.clone(), decoded));
+                        let ev = mem_c.lock().unwrap().insert(key.clone(), decoded.clone());
+                        let _ = tx_c.send((key.clone(), decoded, ev));
                     }
                     inflight_c.lock().unwrap().remove(&key);
                 }));
@@ -215,17 +243,25 @@ impl IconLoader {
 pub fn apply_icons_batch_ui(
     win: &MainWindow,
     batch: &[(String, DecodedRgba)],
+    evicted: &[String],
     row_index: &Arc<Mutex<HashMap<String, usize>>>,
 ) {
-    if batch.is_empty() {
+    if batch.is_empty() && evicted.is_empty() {
         return;
     }
-    let idx_snapshot: Vec<(String, Option<usize>, slint::Image)> = {
+    let batch_keys: HashSet<&str> = batch.iter().map(|(k, _)| k.as_str()).collect();
+    let (idx_snapshot, evicted_indices) = {
         let index = row_index.lock().unwrap();
-        batch
+        let snap: Vec<(String, Option<usize>, slint::Image)> = batch
             .iter()
             .map(|(k, rgba)| (k.clone(), index.get(k).copied(), rgba.to_slint_image()))
-            .collect()
+            .collect();
+        let ev: Vec<(String, usize)> = evicted
+            .iter()
+            .filter(|k| !batch_keys.contains(k.as_str()))
+            .filter_map(|k| index.get(k).copied().map(|idx| (k.clone(), idx)))
+            .collect();
+        (snap, ev)
     };
 
     let model = win.get_catalog_items();
@@ -234,6 +270,49 @@ pub fn apply_icons_batch_ui(
     let vec_rows = gmodel.as_any().downcast_ref::<VecModel<UiAppGridRow>>();
 
     let mut dirty_grid_rows: HashMap<usize, UiAppGridRow> = HashMap::new();
+
+    // Release Slint image handles for icons evicted from IconMemCache so model RSS stays bounded.
+    for (ev_key, idx) in &evicted_indices {
+        if let Some(vi) = vec_items
+            && let Some(mut row) = vi.row_data(*idx)
+            && row.has_icon
+            && row.full_name.as_str().eq_ignore_ascii_case(ev_key)
+        {
+            row.icon = slint::Image::default();
+            row.has_icon = false;
+            vi.set_row_data(*idx, row);
+        }
+        if let Some(vr) = vec_rows {
+            let grid_row_idx = *idx / 3;
+            let slot = *idx % 3;
+            let entry = dirty_grid_rows
+                .entry(grid_row_idx)
+                .or_insert_with(|| vr.row_data(grid_row_idx).unwrap_or_default());
+            match slot {
+                0 if entry.item0.has_icon
+                    && entry.item0.full_name.as_str().eq_ignore_ascii_case(ev_key) =>
+                {
+                    entry.item0.icon = slint::Image::default();
+                    entry.item0.has_icon = false;
+                }
+                1 if entry.has1
+                    && entry.item1.has_icon
+                    && entry.item1.full_name.as_str().eq_ignore_ascii_case(ev_key) =>
+                {
+                    entry.item1.icon = slint::Image::default();
+                    entry.item1.has_icon = false;
+                }
+                2 if entry.has2
+                    && entry.item2.has_icon
+                    && entry.item2.full_name.as_str().eq_ignore_ascii_case(ev_key) =>
+                {
+                    entry.item2.icon = slint::Image::default();
+                    entry.item2.has_icon = false;
+                }
+                _ => {}
+            }
+        }
+    }
 
     for (key, maybe_idx, img) in &idx_snapshot {
         if let Some(idx) = *maybe_idx {

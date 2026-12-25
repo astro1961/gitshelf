@@ -8,9 +8,9 @@ use app::icons::{IconLoader, ReadmeImageLoader};
 use app::screenshot::run_headless_screenshot;
 use app::state::{
     AppState, SHORT_FEED_PREFETCH_THRESHOLD, append_catalog_batch_ui, apply_catalog_snapshot_ui,
-    apply_feed_flags_ui, apply_readme_blocks_ui, refresh_catalog_badges_from_state,
-    refresh_releases_ui, refresh_selected_release_assets, snapshot_catalog_ui, snapshot_feed_flags,
-    to_ui_app_item, update_selected_asset_cta,
+    apply_feed_flags_ui, apply_readme_blocks_ui, extend_readme_blocks_ui,
+    refresh_catalog_badges_from_state, refresh_releases_ui, refresh_selected_release_assets,
+    snapshot_catalog_ui, snapshot_feed_flags, to_ui_app_item, update_selected_asset_cta,
 };
 use app::{
     ToastLevel, ToastManager, apply_locale_to_window, apply_theme_to_window, copy_to_clipboard,
@@ -2168,8 +2168,7 @@ fn main() -> Result<()> {
         win.on_expand_all_readme(move || {
             if let Some(w) = w_weak.upgrade() {
                 let (blocks, is_light) = {
-                    let mut s = st.lock().unwrap();
-                    s.readme_expanded_all = true;
+                    let s = st.lock().unwrap();
                     let b = if s.translated {
                         s.translated_blocks
                             .clone()
@@ -2179,7 +2178,8 @@ fn main() -> Result<()> {
                     };
                     (b, s.is_light_theme)
                 };
-                apply_readme_blocks_ui(&w, &blocks, is_light, true, &imgs);
+                let fully_expanded = extend_readme_blocks_ui(&w, &blocks, is_light, &imgs);
+                st.lock().unwrap().readme_expanded_all = fully_expanded;
             }
         });
     }

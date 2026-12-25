@@ -492,11 +492,13 @@ pub fn to_ui_app_item(
     }
 }
 
-pub fn to_ui_readme_blocks(
+pub const README_EXPAND_CHUNK: usize = 80;
+
+fn build_ui_readme_blocks_vec(
     blocks: &[ReadmeBlock],
     is_light: bool,
     loader: Option<&ReadmeImageLoader>,
-) -> (ModelRc<UiReadmeBlock>, Vec<String>) {
+) -> (Vec<UiReadmeBlock>, Vec<String>) {
     let mut items = Vec::with_capacity(blocks.len());
     let mut urls_to_fetch = Vec::new();
     let mut seen_urls = HashSet::new();
@@ -570,7 +572,16 @@ pub fn to_ui_readme_blocks(
         });
     }
 
-    (ModelRc::from(Rc::new(VecModel::from(items))), urls_to_fetch)
+    (items, urls_to_fetch)
+}
+
+pub fn to_ui_readme_blocks(
+    blocks: &[ReadmeBlock],
+    is_light: bool,
+    loader: Option<&ReadmeImageLoader>,
+) -> (ModelRc<UiReadmeBlock>, Vec<String>) {
+    let (items, urls) = build_ui_readme_blocks_vec(blocks, is_light, loader);
+    (ModelRc::from(Rc::new(VecModel::from(items))), urls)
 }
 
 pub fn apply_readme_blocks_ui(
@@ -595,6 +606,44 @@ pub fn apply_readme_blocks_ui(
     if !to_fetch.is_empty() {
         loader.prefetch_urls(win.as_weak(), to_fetch);
     }
+}
+
+/// Appends the next chunk of README blocks via `VecModel::extend` so long documents
+/// expand smoothly without rebuilding the entire model or resetting scroll position.
+/// Returns `true` when all blocks are now visible.
+pub fn extend_readme_blocks_ui(
+    win: &MainWindow,
+    blocks: &[ReadmeBlock],
+    is_light: bool,
+    loader: &ReadmeImageLoader,
+) -> bool {
+    let model = win.get_detail_readme_blocks();
+    let shown = model.row_count();
+    if shown >= blocks.len() {
+        win.set_detail_readme_hidden_count(0);
+        return true;
+    }
+    let next_end = (shown + README_EXPAND_CHUNK).min(blocks.len());
+    let (new_items, to_fetch) =
+        build_ui_readme_blocks_vec(&blocks[shown..next_end], is_light, Some(loader));
+    if let Some(vec_model) = model.as_any().downcast_ref::<VecModel<UiReadmeBlock>>() {
+        vec_model.extend(new_items);
+    } else {
+        let (full_model, full_fetch) =
+            to_ui_readme_blocks(&blocks[..next_end], is_light, Some(loader));
+        win.set_detail_readme_blocks(full_model);
+        if !full_fetch.is_empty() {
+            loader.prefetch_urls(win.as_weak(), full_fetch);
+        }
+        win.set_detail_readme_hidden_count((blocks.len() - next_end) as i32);
+        return next_end >= blocks.len();
+    }
+    let remaining = (blocks.len() - next_end) as i32;
+    win.set_detail_readme_hidden_count(remaining);
+    if !to_fetch.is_empty() {
+        loader.prefetch_urls(win.as_weak(), to_fetch);
+    }
+    remaining == 0
 }
 
 pub struct FeedFlagsSnapshot {
