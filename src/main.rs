@@ -2012,14 +2012,20 @@ fn main() -> Result<()> {
         let rt_c = rt.clone();
         let w_weak = win.as_weak();
         win.on_uninstall_clicked(move || {
-            let Some(app) = st.lock().unwrap().current_app.clone() else {
-                return;
+            let (full, app_name) = {
+                let mut s = st.lock().unwrap();
+                let Some(app) = s.current_app.clone() else {
+                    return;
+                };
+                let full = app.full_name();
+                if !s.start_uninstall(&full) {
+                    return;
+                }
+                (full, app.name)
             };
             if let Some(w) = w_weak.upgrade() {
-                w.set_status_text(format!("UNINSTALLING {}", app.name).into());
+                w.set_status_text(format!("UNINSTALLING {app_name}").into());
             }
-            let full = app.full_name();
-            let app_name = app.name.clone();
             let inst_inner = inst_c.clone();
             let db_inner = db_c.clone();
             let st_inner = st.clone();
@@ -2036,6 +2042,7 @@ fn main() -> Result<()> {
                         .map(|a| (a.full_name.to_lowercase(), a))
                         .collect();
                 }
+                st_inner.lock().unwrap().finish_uninstall(&full);
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(w) = w_inner.upgrade() {
                         w.set_status_text("READY".into());
@@ -3497,5 +3504,22 @@ mod engine_tests {
             &after_p2[after_p1.len()..],
             &["page-test/p2-huge", "page-test/p2-mid"]
         );
+    }
+
+    #[test]
+    fn uninstall_guard_blocks_duplicate_uninstall_and_conflicting_install() {
+        let mut state = AppState::new(AppConfig::default(), Vec::new(), false);
+        assert!(state.start_uninstall("acme/app"));
+        // Second click on uninstall is rejected
+        assert!(!state.start_uninstall("ACME/APP"));
+        // Installing the same app while uninstalling is rejected
+        assert!(state.start_install("acme/app".into()).is_none());
+        // After finishing uninstall, both actions are allowed again
+        state.finish_uninstall("acme/app");
+        let (op_id, _) = state.start_install("acme/app".into()).unwrap();
+        // Cannot uninstall while installing the same app
+        assert!(!state.start_uninstall("acme/app"));
+        state.finish_install(op_id);
+        assert!(state.start_uninstall("acme/app"));
     }
 }

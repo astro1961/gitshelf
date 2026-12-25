@@ -444,8 +444,9 @@ impl AppInstaller {
             let final_c = final_download.clone();
             let app_dir_c = app_dir.clone();
             let cfg_c = cfg.clone();
+            let cancel_c = cancel.clone();
             tokio::task::spawn_blocking(move || {
-                me.install_downloaded_file_with_icon(
+                me.install_downloaded_file_with_icon_and_cancel(
                     &app_c,
                     &ver_c,
                     &ranked_c,
@@ -453,6 +454,7 @@ impl AppInstaller {
                     &app_dir_c,
                     &cfg_c,
                     icon_bytes.as_deref(),
+                    Some(&cancel_c),
                 )
             })
             .await
@@ -724,6 +726,34 @@ impl AppInstaller {
         cfg: &InstallConfig,
         icon_bytes: Option<&[u8]>,
     ) -> Result<InstalledApp> {
+        self.install_downloaded_file_with_icon_and_cancel(
+            app,
+            version,
+            ranked,
+            downloaded_file,
+            app_dir,
+            cfg,
+            icon_bytes,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn install_downloaded_file_with_icon_and_cancel(
+        &self,
+        app: &AppSummary,
+        version: &str,
+        ranked: &RankedAsset,
+        downloaded_file: &Path,
+        app_dir: &Path,
+        cfg: &InstallConfig,
+        icon_bytes: Option<&[u8]>,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<InstalledApp> {
+        if cancel.is_some_and(CancellationToken::is_cancelled) {
+            let _ = fs::remove_file(downloaded_file);
+            return Err(anyhow!("Установка отменена пользователем"));
+        }
         fs::create_dir_all(&self.paths.apps_root)?;
         fs::create_dir_all(&self.paths.bin_dir)?;
         fs::create_dir_all(&self.paths.applications_dir)?;
@@ -878,6 +908,12 @@ impl AppInstaller {
             }
         }
 
+        // Check cancellation before committing anything to disk or SQLite
+        if cancel.is_some_and(CancellationToken::is_cancelled) {
+            let _ = fs::remove_file(downloaded_file);
+            return Err(anyhow!("Установка отменена пользователем"));
+        }
+
         // Phase 2: Pre-flight symlink ownership check BEFORE touching anything on disk
         let prev_symlink_target = if let Some((ref link_path, _)) = symlink_spec {
             ensure_safe_symlink_slot(link_path, &self.paths.apps_root, app_dir, &old_files)?
@@ -968,12 +1004,23 @@ impl AppInstaller {
                     }
                 }
                 // Clean up an empty legacy app directory after migrating to a unique hashed slug
-                if let Some(ref prev) = old
-                    && let Some(old_dir) = app_dir_from_exec(&prev.exec_path, &self.paths.apps_root)
-                    && old_dir != app_dir
-                    && old_dir.exists()
-                {
-                    let _ = fs::remove_dir(&old_dir);
+                if let Some(ref prev) = old {
+                    if let Some(fp_ref) = prev.exec_path.strip_prefix("flatpak:") {
+                        if let Err(err) = std::process::Command::new("flatpak")
+                            .args(["uninstall", "--user", "-y", fp_ref])
+                            .output()
+                        {
+                            tracing::warn!(
+                                "Не удалось удалить прежний Flatpak {fp_ref} при смене формата: {err}"
+                            );
+                        }
+                    } else if let Some(old_dir) =
+                        app_dir_from_exec(&prev.exec_path, &self.paths.apps_root)
+                        && old_dir != app_dir
+                        && old_dir.exists()
+                    {
+                        let _ = fs::remove_dir(&old_dir);
+                    }
                 }
                 refresh_desktop_db(&self.paths.applications_dir);
                 Ok(installed)
@@ -1088,8 +1135,35 @@ impl AppInstaller {
             description: app.description.clone(),
             avatar_url: app.effective_avatar_url(),
         };
+        let prev = self.db.get_installed(&app.full_name()).ok().flatten();
         self.db.upsert_installed(&installed)?;
+        if let Some(ref old) = prev
+            && !old.exec_path.starts_with("flatpak:")
+        {
+            self.cleanup_managed_installation(old);
+        }
         Ok(installed)
+    }
+
+    fn cleanup_managed_installation(&self, old: &InstalledApp) {
+        for old_file in &old.files {
+            if let Err(err) = remove_owned_path_safe(
+                Path::new(old_file),
+                &self.paths.apps_root,
+                &self.paths.applications_dir,
+                &self.paths.icons_dir,
+            ) {
+                tracing::warn!(
+                    "Не удалось удалить прежний файл {old_file} при смене формата: {err}"
+                );
+            }
+        }
+        if let Some(old_dir) = app_dir_from_exec(&old.exec_path, &self.paths.apps_root)
+            && old_dir.exists()
+        {
+            let _ = fs::remove_dir_all(&old_dir);
+        }
+        refresh_desktop_db(&self.paths.applications_dir);
     }
 
     async fn install_flatpak_async(
@@ -1164,11 +1238,21 @@ impl AppInstaller {
             description: app.description.clone(),
             avatar_url: app.effective_avatar_url(),
         };
+        let me = self.clone();
         let db = self.db.clone();
         let inst_c = installed.clone();
-        tokio::task::spawn_blocking(move || db.upsert_installed(&inst_c))
-            .await
-            .context("ошибка сохранения в БД")??;
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            let prev = db.get_installed(&inst_c.full_name).ok().flatten();
+            db.upsert_installed(&inst_c)?;
+            if let Some(ref old) = prev
+                && !old.exec_path.starts_with("flatpak:")
+            {
+                me.cleanup_managed_installation(old);
+            }
+            Ok(())
+        })
+        .await
+        .context("ошибка сохранения в БД")??;
         Ok(installed)
     }
 
@@ -1868,7 +1952,10 @@ fn ensure_safe_symlink_slot(
                     .unwrap_or(false);
             let tracked_in_old = old_files.iter().any(|f| Path::new(f) == link_path);
             let stale_gitshelf_link = owned_by_apps_root && !target.exists();
-            if tracked_in_old || owned_by_this_app_dir || stale_gitshelf_link {
+            if owned_by_this_app_dir
+                || stale_gitshelf_link
+                || (tracked_in_old && owned_by_apps_root)
+            {
                 Ok(Some(target))
             } else if owned_by_apps_root {
                 Err(anyhow!(
@@ -3298,5 +3385,122 @@ IsRuntime=true
                 .is_err()
         );
         assert_eq!(fs::read(&icon_path).unwrap(), saved_v1);
+    }
+
+    #[test]
+    fn cancelled_before_commit_aborts_without_db_record() {
+        let dir = TempDir::new().unwrap();
+        let db = StoreDb::open(&dir.path().join("store.db")).unwrap();
+        let paths = InstallPaths {
+            apps_root: dir.path().join("apps"),
+            bin_dir: dir.path().join("bin"),
+            applications_dir: dir.path().join("applications"),
+            icons_dir: dir.path().join("icons"),
+        };
+        let installer = AppInstaller::new(db.clone(), paths.clone()).unwrap();
+        let app = sample_app();
+        let app_dir = paths.apps_root.join(app_slug(&app.owner, &app.repo, "__"));
+        let src_bin = dir.path().join("rtk-cancel");
+        fs::write(&src_bin, fs::read("/bin/true").unwrap()).unwrap();
+        let ranked = RankedAsset {
+            asset: ReleaseAsset {
+                id: 1,
+                name: "rtk".into(),
+                size: 100,
+                download_count: 1,
+                browser_download_url: String::new(),
+                content_type: String::new(),
+                digest: None,
+            },
+            kind: AssetKind::Binary,
+            score: 120,
+            arch_tag: "x86_64".into(),
+            badge: "BIN".into(),
+            recommended: true,
+            compatible_linux: true,
+        };
+
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let err = installer
+            .install_downloaded_file_with_icon_and_cancel(
+                &app,
+                "v1.0.0",
+                &ranked,
+                &src_bin,
+                &app_dir,
+                &InstallConfig::default(),
+                None,
+                Some(&cancel),
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("отменена"));
+        assert!(db.get_installed(&app.full_name()).unwrap().is_none());
+    }
+
+    #[test]
+    fn update_refuses_to_overwrite_user_repointed_cli_symlink() {
+        let dir = TempDir::new().unwrap();
+        let db = StoreDb::open(&dir.path().join("store.db")).unwrap();
+        let paths = InstallPaths {
+            apps_root: dir.path().join("apps"),
+            bin_dir: dir.path().join("bin"),
+            applications_dir: dir.path().join("applications"),
+            icons_dir: dir.path().join("icons"),
+        };
+        let installer = AppInstaller::new(db.clone(), paths.clone()).unwrap();
+        let app = sample_app();
+        let app_dir = paths.apps_root.join(app_slug(&app.owner, &app.repo, "__"));
+        let ranked = RankedAsset {
+            asset: ReleaseAsset {
+                id: 1,
+                name: "rtk".into(),
+                size: 100,
+                download_count: 1,
+                browser_download_url: String::new(),
+                content_type: String::new(),
+                digest: None,
+            },
+            kind: AssetKind::Binary,
+            score: 120,
+            arch_tag: "x86_64".into(),
+            badge: "BIN".into(),
+            recommended: true,
+            compatible_linux: true,
+        };
+        let v1_bin = dir.path().join("rtk-v1");
+        fs::write(&v1_bin, fs::read("/bin/true").unwrap()).unwrap();
+        installer
+            .install_downloaded_file(
+                &app,
+                "v1.0.0",
+                &ranked,
+                &v1_bin,
+                &app_dir,
+                &InstallConfig::default(),
+            )
+            .unwrap();
+
+        // User repoints the CLI symlink to their own custom binary outside apps_root
+        let custom_bin = dir.path().join("my-custom-tool");
+        fs::write(&custom_bin, b"#!/bin/sh\necho custom\n").unwrap();
+        let link = paths.bin_dir.join("rtk");
+        fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&custom_bin, &link).unwrap();
+
+        let v2_bin = dir.path().join("rtk-v2");
+        fs::write(&v2_bin, fs::read("/bin/true").unwrap()).unwrap();
+        let err = installer
+            .install_downloaded_file(
+                &app,
+                "v2.0.0",
+                &ranked,
+                &v2_bin,
+                &app_dir,
+                &InstallConfig::default(),
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("сторонний файл"));
+        assert_eq!(fs::read_link(&link).unwrap(), custom_bin);
     }
 }

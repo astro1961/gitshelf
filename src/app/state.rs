@@ -114,6 +114,7 @@ pub struct AppState {
     pub translated: bool,
     pub translated_blocks: Option<Vec<ReadmeBlock>>,
     pub active_install: Option<ActiveInstall>,
+    pub active_uninstalls: HashSet<String>,
     pub next_install_op_id: u64,
     pub device_verification_uri: String,
     pub is_light_theme: bool,
@@ -153,6 +154,7 @@ impl AppState {
             translated: false,
             translated_blocks: None,
             active_install: None,
+            active_uninstalls: HashSet::new(),
             next_install_op_id: 1,
             device_verification_uri: String::new(),
             is_light_theme,
@@ -186,7 +188,9 @@ impl AppState {
     }
 
     pub fn start_install(&mut self, full_name: String) -> Option<(u64, CancellationToken)> {
-        if self.active_install.is_some() {
+        if self.active_install.is_some()
+            || self.active_uninstalls.contains(&full_name.to_lowercase())
+        {
             return None;
         }
         let op_id = self.next_install_op_id;
@@ -201,6 +205,22 @@ impl AppState {
             cancel: cancel.clone(),
         });
         Some((op_id, cancel))
+    }
+
+    pub fn start_uninstall(&mut self, full_name: &str) -> bool {
+        let key = full_name.to_lowercase();
+        if self
+            .active_install
+            .as_ref()
+            .is_some_and(|ai| ai.full_name.eq_ignore_ascii_case(full_name))
+        {
+            return false;
+        }
+        self.active_uninstalls.insert(key)
+    }
+
+    pub fn finish_uninstall(&mut self, full_name: &str) {
+        self.active_uninstalls.remove(&full_name.to_lowercase());
     }
 
     pub fn update_install_progress(&mut self, op_id: u64, progress: f32, stage: &str) -> bool {
