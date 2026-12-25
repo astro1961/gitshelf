@@ -467,6 +467,7 @@ fn main() -> Result<()> {
                 };
 
                 // Update UI with releases + parsed README (inline images load asynchronously in place)
+                let partial_error = details.partial_error.clone();
                 let w1 = w_weak.clone();
                 let st1 = st_c.clone();
                 let imgs1 = readme_imgs_c.clone();
@@ -501,7 +502,13 @@ fn main() -> Result<()> {
                             drop(st);
                             apply_readme_blocks_ui(&w, &active_blocks, cur_light, expanded, &imgs1);
                             w.set_detail_readme_loading(false);
-                            w.set_status_text("READY".into());
+                            if let Some(err_msg) = partial_error {
+                                w.set_status_text("PARTIAL ERROR".into());
+                                w.set_detail_install_target(err_msg.clone().into());
+                                w.set_toast_message(err_msg.into());
+                            } else {
+                                w.set_status_text("READY".into());
+                            }
                         }
                     }
                 });

@@ -19,6 +19,8 @@ pub struct Details {
     pub releases: Vec<ReleaseInfo>,
     pub readme: String,
     pub starred: bool,
+    #[serde(default)]
+    pub partial_error: Option<String>,
 }
 
 #[allow(async_fn_in_trait)]
@@ -62,11 +64,24 @@ impl SourceProvider for GitHubClient {
             self.fetch_readme(o, r, &app.default_branch),
             self.is_starred(o, r)
         );
+        // Distinguish complete upstream failure (e.g. 503/offline without cache) from an empty repo.
+        if repo.is_err()
+            && readme.is_err()
+            && let Err(rel_err) = releases
+        {
+            return Err(rel_err.context(format!("Не удалось загрузить карточку {o}/{r}")));
+        }
+        let partial_error = match (&releases, &readme) {
+            (Err(e), _) => Some(e.to_string()),
+            (Ok(_), Err(e)) if !e.to_string().contains("HTTP 404") => Some(e.to_string()),
+            _ => None,
+        };
         Ok(Details {
             app: repo.unwrap_or_else(|_| app.clone()),
             releases: releases.unwrap_or_default(),
             readme: readme.unwrap_or_default(),
             starred: starred.unwrap_or_default(),
+            partial_error,
         })
     }
 }
@@ -220,6 +235,7 @@ fn details(v: &Value, id: &str) -> Details {
         releases: vec![info],
         readme,
         starred: false,
+        partial_error: None,
     }
 }
 impl Flathub {

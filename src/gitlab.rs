@@ -860,6 +860,7 @@ impl SourceProvider for GitLab {
             readme,
             releases,
             starred: starred_res.unwrap_or(false),
+            partial_error: None,
         })
     }
 }

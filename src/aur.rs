@@ -208,6 +208,7 @@ impl Package {
             releases: vec![],
             readme,
             starred: false,
+            partial_error: None,
         }
     }
 }

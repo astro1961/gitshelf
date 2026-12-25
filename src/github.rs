@@ -548,7 +548,15 @@ impl GitHubClient {
             req = req.header(IF_NONE_MATCH, etag);
         }
 
-        let resp = req.send().await?;
+        let resp = match req.send().await {
+            Ok(r) => r,
+            Err(err) => {
+                if let Some(c) = cached {
+                    return Ok(c.value);
+                }
+                return Err(err.into());
+            }
+        };
         self.record_rate_headers(resp.headers());
 
         if resp.status() == StatusCode::NOT_MODIFIED
@@ -612,7 +620,15 @@ impl GitHubClient {
             req = req.header(IF_NONE_MATCH, etag);
         }
 
-        let resp = req.send().await?;
+        let resp = match req.send().await {
+            Ok(r) => r,
+            Err(err) => {
+                if allow_stale_fallback && let Some(c) = cached {
+                    return Ok(c.value);
+                }
+                return Err(err.into());
+            }
+        };
         self.record_rate_headers(resp.headers());
 
         if resp.status() == StatusCode::NOT_MODIFIED
@@ -670,7 +686,15 @@ impl GitHubClient {
             req = req.header(IF_NONE_MATCH, etag);
         }
 
-        let resp = req.send().await?;
+        let resp = match req.send().await {
+            Ok(r) => r,
+            Err(err) => {
+                if let Some(c) = cached {
+                    return Ok(c.value.0);
+                }
+                return Err(err.into());
+            }
+        };
         self.record_rate_headers(resp.headers());
 
         if resp.status() == StatusCode::NOT_MODIFIED
@@ -1570,5 +1594,83 @@ mod tests {
 
         assert!(gh.verify_token("ghp_bad").await.is_err());
         assert_eq!(gh.current_token().as_deref(), Some("ghp_working"));
+    }
+
+    #[tokio::test]
+    async fn fetch_details_reports_error_on_503_and_falls_back_to_cache_on_transport_error() {
+        use crate::sources::SourceProvider;
+
+        let server = MockServer::start().await;
+        let dir = TempDir::new().unwrap();
+        let db = StoreDb::open(&dir.path().join("details.db")).unwrap();
+        let gh = GitHubClient::with_bases(db.clone(), None, &server.uri(), &server.uri()).unwrap();
+
+        let app = AppSummary {
+            owner: "acme".into(),
+            repo: "outage".into(),
+            name: "outage".into(),
+            description: String::new(),
+            category: "dev".into(),
+            platforms: vec!["linux".into()],
+            stars: 1,
+            forks: 0,
+            open_issues: 0,
+            downloads: 0,
+            latest_version: String::new(),
+            best_format: String::new(),
+            license: "MIT".into(),
+            pushed_at: String::new(),
+            default_branch: "main".into(),
+            is_new: false,
+            avatar_url: String::new(),
+        };
+
+        Mock::given(method("GET"))
+            .and(path("/repos/acme/outage"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/repos/acme/outage/releases"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/repos/acme/outage/readme"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+
+        // Without cache, 3x HTTP 503 MUST fail instead of returning empty releases/README
+        assert!(gh.fetch_details(&app).await.is_err());
+
+        // With warm SQLite cache, transport failure (closed port) MUST fall back to cached data
+        db.put_repo_cache(&app, Some("\"e1\"")).unwrap();
+        db.put_releases_cache(
+            "acme/outage",
+            &[ReleaseInfo {
+                id: 1,
+                tag_name: "v1.0.0".into(),
+                name: "v1.0.0".into(),
+                body: String::new(),
+                prerelease: false,
+                draft: false,
+                published_at: String::new(),
+                html_url: String::new(),
+                assets: vec![],
+            }],
+            Some("\"e2\""),
+        )
+        .unwrap();
+        db.put_readme_cache("acme/outage", "# Cached README", "main", Some("\"e3\""))
+            .unwrap();
+
+        let offline_gh =
+            GitHubClient::with_bases(db.clone(), None, "http://127.0.0.1:1", "http://127.0.0.1:1")
+                .unwrap();
+        let cached = offline_gh.fetch_details(&app).await.unwrap();
+        assert_eq!(cached.releases.len(), 1);
+        assert_eq!(cached.releases[0].tag_name, "v1.0.0");
+        assert_eq!(cached.readme, "# Cached README");
     }
 }

@@ -470,6 +470,7 @@ impl SourceProvider for Forge {
             releases: releases?,
             readme: readme.unwrap_or_default(),
             starred: starred.unwrap_or(false),
+            partial_error: None,
         })
     }
 }
