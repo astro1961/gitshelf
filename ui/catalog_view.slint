@@ -926,7 +926,7 @@ export component CatalogGridPane inherits Rectangle {
                 }
             }
 
-            if root.loading-more || root.load-error != "" || !root.has-more || root.near-bottom || root.item-count <= 9 : Rectangle {
+            if root.loading-more || root.load-error != "" || root.near-bottom || root.item-count <= 9 : Rectangle {
                 x: 0px;
                 y: parent.height - self.height;
                 width: parent.width;
@@ -1066,7 +1066,7 @@ export component CatalogListPane inherits Rectangle {
                 }
             }
 
-            if root.loading-more || root.load-error != "" || !root.has-more || root.near-bottom || root.items.length <= 10 : Rectangle {
+            if root.loading-more || root.load-error != "" || root.near-bottom || root.items.length <= 10 : Rectangle {
                 x: 0px;
                 y: parent.height - self.height;
                 width: parent.width;
@@ -1168,7 +1168,7 @@ export component CatalogRailPane inherits Rectangle {
                 }
             }
 
-            if root.loading-more || root.load-error != "" || !root.has-more || root.near-bottom || root.items.length <= 10 : Rectangle {
+            if root.loading-more || root.load-error != "" || root.near-bottom || root.items.length <= 10 : Rectangle {
                 x: 0px;
                 y: parent.height - self.height;
                 width: parent.width;

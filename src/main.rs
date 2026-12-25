@@ -93,6 +93,7 @@ fn main() -> Result<()> {
     let theme = OmarchyTheme::load_live();
 
     let gh = GitHubClient::new(db.clone(), config.effective_github_token())?;
+    let aur = Aur::default();
     let translator = TranslateEngine::new(db.clone())?;
     let installer = AppInstaller::new(db.clone(), InstallPaths::default_user())?;
     let image_cache = ImageCache::new()?;
@@ -250,6 +251,7 @@ fn main() -> Result<()> {
     let load_app_detail = {
         let rt = rt.clone();
         let gh = gh.clone();
+        let aur = aur.clone();
         let tr = translator.clone();
         let readme_imgs = readme_images.clone();
         let icons = icon_loader.clone();
@@ -371,6 +373,7 @@ fn main() -> Result<()> {
             let tr_c = tr.clone();
             let readme_imgs_c = readme_imgs.clone();
             let st_c = state.clone();
+            let aur_c = aur.clone();
             let w_weak = weak.clone();
             let owner = app.owner.clone();
             let repo = app.repo.clone();
@@ -378,7 +381,7 @@ fn main() -> Result<()> {
 
             rt.spawn(async move {
                 let result = if owner == AUR {
-                    Aur::default().fetch_details(&app).await
+                    aur_c.fetch_details(&app).await
                 } else if owner == FLATHUB {
                     Flathub.fetch_details(&app).await
                 } else if let Some(lab) = GitLab::for_owner_with_config(&owner, &cfg_snap) {
@@ -533,7 +536,7 @@ fn main() -> Result<()> {
     // Helper: load next page for infinite scroll (Discovery / New / Popular / Search / Starred)
     let load_next_page = {
         let db = db.clone();
-        let aur = Aur::default();
+        let aur = aur.clone();
         let rt = rt.clone();
         let gh = gh.clone();
         let icons = icon_loader.clone();
@@ -1241,8 +1244,13 @@ fn main() -> Result<()> {
             let rt_in = rt_c.clone();
             let seq_in = seq_c.clone();
             let w_in = w_weak.clone();
+            let is_remote_auto = {
+                let nav = st.lock().unwrap().filter.nav_section.clone();
+                matches!(nav.as_str(), "flathub" | "aur")
+            };
+            let delay_ms = if is_remote_auto { 320 } else { 110 };
             rt_c.spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_millis(110)).await;
+                tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
                 if seq_in.load(Ordering::SeqCst) != my_seq {
                     return;
                 }
@@ -1253,20 +1261,20 @@ fn main() -> Result<()> {
                     let Some(w) = w_in.upgrade() else {
                         return;
                     };
-                    let snap = {
+                    let (snap, should_auto_load) = {
                         let mut s = st_in.lock().unwrap();
                         s.filter.query = q_str;
+                        let is_remote = matches!(s.filter.nav_section.as_str(), "flathub" | "aur");
+                        let has_query = !s.filter.query.trim().is_empty();
                         if s.filter.nav_section != "starred" {
-                            s.reset_feed(false);
+                            s.reset_feed(is_remote && has_query);
                         } else {
                             s.feed.scroll_reset_seq = s.feed.scroll_reset_seq.wrapping_add(1);
                         }
-                        snapshot_catalog_ui(&s, Some(&ic_in))
+                        (snapshot_catalog_ui(&s, Some(&ic_in)), is_remote)
                     };
                     apply_catalog_snapshot_ui(&w, snap, Some((&ic_in, &rt_in)));
-                    if w.get_active_nav() == "flathub"
-                        || (w.get_active_nav() == "aur" && w.get_search_query().trim().is_empty())
-                    {
+                    if should_auto_load {
                         w.invoke_load_more();
                     }
                 });

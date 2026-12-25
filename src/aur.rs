@@ -8,6 +8,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{
+    collections::HashMap,
     path::PathBuf,
     process::Command,
     sync::{Arc, Mutex},
@@ -110,7 +111,7 @@ const PICKS: &[&str] = &[
     "peazip-qt-bin",
 ];
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Package {
     name: String,
@@ -145,6 +146,11 @@ fn valid(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"@._+-".contains(&c))
 }
 impl Package {
+    fn category(&self) -> String {
+        let desc = self.description.as_deref().unwrap_or_default();
+        infer_category(&self.keywords, &format!("{} {desc}", self.name))
+    }
+
     fn summary(&self) -> AppSummary {
         let desc = self.description.as_deref().unwrap_or_default();
         let warn = if self.out_of_date.is_some() {
@@ -158,7 +164,7 @@ impl Package {
             owner: AUR.into(),
             repo: self.name.clone(),
             name: self.name.clone(),
-            category: infer_category(&self.keywords, &format!("{} {desc}", self.name)),
+            category: self.category(),
             description: format!("{warn}{desc}"),
             platforms: vec!["linux".into()],
             stars: self.num_votes,
@@ -206,12 +212,14 @@ impl Package {
 }
 
 struct Cache {
-    query: String,
     time: Instant,
     packages: Arc<Vec<Package>>,
 }
+
+const MAX_RAM_CACHE_QUERIES: usize = 16;
+
 #[derive(Default, Clone)]
-pub struct Aur(Arc<Mutex<Option<Cache>>>);
+pub struct Aur(Arc<Mutex<HashMap<String, Cache>>>);
 impl Aur {
     async fn request(names: &[&str], query: Option<&str>) -> Result<Vec<Package>> {
         let http = crate::shared_http()?;
@@ -246,29 +254,67 @@ impl Aur {
         Ok(reply.results)
     }
     async fn packages(&self, q: &str) -> Result<Arc<Vec<Package>>> {
-        if let Some(cache) = self.0.lock().unwrap().as_ref()
-            && cache.query == q
-            && cache.time.elapsed().as_secs() < 300
+        let key = q.to_ascii_lowercase();
         {
-            return Ok(cache.packages.clone());
+            let guard = self.0.lock().unwrap();
+            if let Some(cache) = guard.get(&key)
+                && cache.time.elapsed().as_secs() < 300
+            {
+                return Ok(cache.packages.clone());
+            }
+            // For 1-char queries, filter cached PICKS locally when available
+            // instead of returning an empty screen or hitting /info with a single letter.
+            if q.chars().count() == 1
+                && let Some(picks) = guard.get("")
+                && picks.time.elapsed().as_secs() < 300
+            {
+                let filtered: Vec<Package> = picks
+                    .packages
+                    .iter()
+                    .filter(|p| {
+                        p.name.to_ascii_lowercase().contains(&key)
+                            || p.description
+                                .as_deref()
+                                .is_some_and(|d| d.to_ascii_lowercase().contains(&key))
+                    })
+                    .cloned()
+                    .collect();
+                if !filtered.is_empty() {
+                    return Ok(Arc::new(filtered));
+                }
+            }
         }
         let data = if q.is_empty() {
-            let mut all = Vec::with_capacity(PICKS.len());
-            for chunk in PICKS.chunks(50) {
-                all.extend(Self::request(chunk, None).await?);
-            }
-            all
+            let chunks = PICKS.chunks(50).map(|chunk| Self::request(chunk, None));
+            futures_util::future::try_join_all(chunks)
+                .await?
+                .into_iter()
+                .flatten()
+                .collect()
         } else if q.chars().count() < 2 {
             Self::request(&[q], None).await?
         } else {
             Self::request(&[], Some(q)).await?
         };
         let packages = Arc::new(data);
-        *self.0.lock().unwrap() = Some(Cache {
-            query: q.into(),
-            time: Instant::now(),
-            packages: packages.clone(),
-        });
+        let mut guard = self.0.lock().unwrap();
+        if guard.len() >= MAX_RAM_CACHE_QUERIES
+            && !guard.contains_key(&key)
+            && let Some(oldest) = guard
+                .iter()
+                .filter(|(k, _)| !k.is_empty())
+                .min_by_key(|(_, c)| c.time)
+                .map(|(k, _)| k.clone())
+        {
+            guard.remove(&oldest);
+        }
+        guard.insert(
+            key,
+            Cache {
+                time: Instant::now(),
+                packages: packages.clone(),
+            },
+        );
         Ok(packages)
     }
 }
@@ -283,7 +329,7 @@ impl SourceProvider for Aur {
         let data = self.packages(q).await?;
         let mut rows: Vec<_> = data
             .iter()
-            .filter(|p| filter.category == "all" || p.summary().category == filter.category)
+            .filter(|p| filter.category == "all" || p.category() == filter.category)
             .collect();
         rows.sort_by(|a, b| {
             b.name
@@ -450,11 +496,13 @@ mod tests {
             .map(|n| package(&format!("demo-{n}"), n))
             .collect();
         rows.push(package("demo", 0));
-        *aur.0.lock().unwrap() = Some(Cache {
-            query: "demo".into(),
-            packages: Arc::new(rows),
-            time: Instant::now(),
-        });
+        aur.0.lock().unwrap().insert(
+            "demo".into(),
+            Cache {
+                packages: Arc::new(rows),
+                time: Instant::now(),
+            },
+        );
         let filter = CatalogFilter {
             query: "demo".into(),
             ..Default::default()
