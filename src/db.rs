@@ -45,6 +45,7 @@ impl StoreDb {
         conn.execute_batch(
             "
             PRAGMA journal_mode = WAL;
+            PRAGMA busy_timeout = 5000;
             PRAGMA synchronous = NORMAL;
             PRAGMA temp_store = MEMORY;
             PRAGMA cache_size = -16000;
@@ -697,6 +698,13 @@ impl StoreDb {
     ) -> Result<()> {
         let db = self.clone();
         tokio::task::spawn_blocking(move || db.set_latest_available(&full_name, &latest_tag))
+            .await
+            .context("db task join failed")?
+    }
+
+    pub async fn record_news_async(&self, apps: Vec<AppSummary>, batch: NewsBatch) -> Result<()> {
+        let db = self.clone();
+        tokio::task::spawn_blocking(move || db.record_news(&apps, batch))
             .await
             .context("db task join failed")?
     }

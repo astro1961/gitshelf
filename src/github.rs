@@ -410,7 +410,8 @@ impl GitHubClient {
             )
             .await?;
         self.db
-            .record_news(&page.items, crate::db::NewsBatch::Refresh)
+            .record_news_async(page.items, crate::db::NewsBatch::Refresh)
+            .await
     }
 
     async fn search_page(
@@ -718,27 +719,56 @@ impl GitHubClient {
         }
 
         let installed = self.db.list_installed_async().await?;
-        let outcomes: Vec<Outcome> = stream::iter(installed)
-            .map(|app| async move {
-                if let Some(pkg) = app.full_name.strip_prefix("aur.archlinux.org/") {
-                    return match crate::aur::latest_version(pkg).await {
-                        Ok(version) => {
+        let mut aur_apps = Vec::new();
+        let mut other_apps = Vec::new();
+        for app in installed {
+            if app.full_name.starts_with("aur.archlinux.org/") {
+                aur_apps.push(app);
+            } else {
+                other_apps.push(app);
+            }
+        }
+
+        let mut outcomes: Vec<Outcome> = Vec::with_capacity(aur_apps.len() + other_apps.len());
+        if !aur_apps.is_empty() {
+            let names: Vec<&str> = aur_apps
+                .iter()
+                .filter_map(|a| a.full_name.strip_prefix("aur.archlinux.org/"))
+                .collect();
+            match crate::aur::latest_versions(&names).await {
+                Ok(versions) => {
+                    for app in aur_apps {
+                        let Some(pkg) = app.full_name.strip_prefix("aur.archlinux.org/") else {
+                            outcomes.push(Outcome::Failed);
+                            continue;
+                        };
+                        if let Some(version) = versions.get(pkg) {
                             let _ = self
                                 .db
                                 .set_latest_available_async(app.full_name.clone(), version.clone())
                                 .await;
-                            if crate::models::is_newer_version(&app.version, &version) {
-                                Outcome::UpdateAvailable
+                            if crate::models::is_newer_version(&app.version, version) {
+                                outcomes.push(Outcome::UpdateAvailable);
                             } else {
-                                Outcome::UpToDate
+                                outcomes.push(Outcome::UpToDate);
                             }
+                        } else {
+                            tracing::warn!("Пакет AUR не найден при пакетной проверке: {pkg}");
+                            outcomes.push(Outcome::Failed);
                         }
-                        Err(err) => {
-                            tracing::warn!("Ошибка проверки обновлений AUR {pkg}: {err}");
-                            Outcome::Failed
-                        }
-                    };
+                    }
                 }
+                Err(err) => {
+                    tracing::warn!("Ошибка пакетной проверки обновлений AUR: {err}");
+                    for _ in aur_apps {
+                        outcomes.push(Outcome::Failed);
+                    }
+                }
+            }
+        }
+
+        let other_outcomes: Vec<Outcome> = stream::iter(other_apps)
+            .map(|app| async move {
                 if let Some(id) = app.full_name.strip_prefix("flathub.org/") {
                     return match crate::sources::latest(id).await {
                         Ok(version) => {
@@ -804,6 +834,7 @@ impl GitHubClient {
             .buffer_unordered(6)
             .collect()
             .await;
+        outcomes.extend(other_outcomes);
 
         let mut summary = UpdateCheckSummary::default();
         for outcome in outcomes {

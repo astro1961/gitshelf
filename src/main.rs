@@ -40,6 +40,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::runtime::Runtime;
+use tokio_util::sync::CancellationToken;
 
 slint::include_modules!();
 
@@ -259,11 +260,16 @@ fn main() -> Result<()> {
         let weak = win.as_weak();
 
         move |full_name: String| {
-            let (app, detail_gen, cfg_snap, source_kind) = {
+            let (app, detail_gen, detail_cancel, cfg_snap, source_kind) = {
                 let mut st = state.lock().unwrap();
                 let Some(found) = st.find_app(&full_name) else {
                     return;
                 };
+                if let Some(prev) = st.detail_cancel.take() {
+                    prev.cancel();
+                }
+                let cancel = CancellationToken::new();
+                st.detail_cancel = Some(cancel.clone());
                 st.detail_generation = st.detail_generation.wrapping_add(1);
                 let gen_id = st.detail_generation;
                 st.current_app = Some(found.clone());
@@ -281,7 +287,7 @@ fn main() -> Result<()> {
                 st.translated = false;
                 st.translated_blocks = None;
                 let src = st.source_kind_for(&found.owner);
-                (found, gen_id, st.config.clone(), src)
+                (found, gen_id, cancel, st.config.clone(), src)
             };
 
             if let Some(w) = weak.upgrade() {
@@ -380,19 +386,26 @@ fn main() -> Result<()> {
             let target_full = app.full_name();
 
             rt.spawn(async move {
-                let result = if owner == AUR {
-                    aur_c.fetch_details(&app).await
-                } else if owner == FLATHUB {
-                    Flathub.fetch_details(&app).await
-                } else if let Some(lab) = GitLab::for_owner_with_config(&owner, &cfg_snap) {
-                    lab.fetch_details(&app).await
-                } else if owner.contains('/') {
-                    match Forge::for_owner_with_config(&owner, &cfg_snap) {
-                        Ok(forge) => forge.fetch_details(&app).await,
-                        Err(err) => Err(err),
+                let fetch_fut = async {
+                    if owner == AUR {
+                        aur_c.fetch_details(&app).await
+                    } else if owner == FLATHUB {
+                        Flathub.fetch_details(&app).await
+                    } else if let Some(lab) = GitLab::for_owner_with_config(&owner, &cfg_snap) {
+                        lab.fetch_details(&app).await
+                    } else if owner.contains('/') {
+                        match Forge::for_owner_with_config(&owner, &cfg_snap) {
+                            Ok(forge) => forge.fetch_details(&app).await,
+                            Err(err) => Err(err),
+                        }
+                    } else {
+                        gh_c.fetch_details(&app).await
                     }
-                } else {
-                    gh_c.fetch_details(&app).await
+                };
+                let result = tokio::select! {
+                    biased;
+                    _ = detail_cancel.cancelled() => return,
+                    res = fetch_fut => res,
                 };
                 let details = match result {
                     Ok(data) => data,
@@ -544,14 +557,19 @@ fn main() -> Result<()> {
         let weak = win.as_weak();
 
         move || {
-            let feed_gen = {
+            let (feed_gen, feed_cancel) = {
                 let mut s = state.lock().unwrap();
                 if s.feed.loading_more || !s.feed.cursor.has_more {
                     return;
                 }
+                if let Some(prev) = s.feed.cancel.take() {
+                    prev.cancel();
+                }
+                let cancel = CancellationToken::new();
+                s.feed.cancel = Some(cancel.clone());
                 s.feed.loading_more = true;
                 s.feed.load_error = None;
-                s.feed.generation
+                (s.feed.generation, cancel)
             };
 
             if let Some(w) = weak.upgrade() {
@@ -571,6 +589,9 @@ fn main() -> Result<()> {
             rt.spawn(async move {
                 const MAX_EMPTY_HOPS: u8 = 3;
                 for hop in 0..MAX_EMPTY_HOPS {
+                    if feed_cancel.is_cancelled() {
+                        return;
+                    }
                     let (
                         nav,
                         filter,
@@ -748,47 +769,53 @@ fn main() -> Result<()> {
                         };
                         (merged, false)
                     } else {
-                        let result = if nav == "aur" {
-                            aur.search(&filter, &cursor, live_search).await
-                        } else if nav == "flathub" {
-                            Flathub.search(&filter, &cursor, live_search).await
-                        } else if nav == "gitlab" {
-                            match GitLab::from_config(&cfg_snap) {
-                                Ok(lab) => lab
-                                    .catalog_page(&db, &filter, &cursor, force_refresh)
-                                    .await
-                                    .map(|(page, info)| {
-                                        notice = info;
-                                        (page, false)
-                                    }),
-                                Err(err) => Err(err),
-                            }
-                        } else if nav == "forge" {
-                            match Forge::from_config(&cfg_snap) {
-                                Ok(forge) => forge.catalog_page(&db, &filter, &cursor).await.map(
-                                    |(page, info)| {
-                                        notice = info;
-                                        (page, false)
-                                    },
-                                ),
-                                Err(err) => Err(err),
-                            }
-                        } else if force_refresh && page == 1 {
-                            match cursor.search_plan(&filter, live_search) {
-                                Some(plan) => gh_c
-                                    .search_repositories_page_fresh(
-                                        &plan.query,
-                                        plan.sort,
-                                        cursor.next_page,
-                                        SEARCH_PER_PAGE,
-                                        plan.filter_non_apps,
-                                    )
-                                    .await
-                                    .map(|p| (p, plan.supports_star_cursor)),
-                                None => Err(anyhow::anyhow!("Нет следующей страницы")),
-                            }
-                        } else {
-                            gh_c.search(&filter, &cursor, live_search).await
+                        let result = tokio::select! {
+                            biased;
+                            _ = feed_cancel.cancelled() => return,
+                            r = async {
+                                if nav == "aur" {
+                                    aur.search(&filter, &cursor, live_search).await
+                                } else if nav == "flathub" {
+                                    Flathub.search(&filter, &cursor, live_search).await
+                                } else if nav == "gitlab" {
+                                    match GitLab::from_config(&cfg_snap) {
+                                        Ok(lab) => lab
+                                            .catalog_page(&db, &filter, &cursor, force_refresh)
+                                            .await
+                                            .map(|(page, info)| {
+                                                notice = info;
+                                                (page, false)
+                                            }),
+                                        Err(err) => Err(err),
+                                    }
+                                } else if nav == "forge" {
+                                    match Forge::from_config(&cfg_snap) {
+                                        Ok(forge) => forge.catalog_page(&db, &filter, &cursor).await.map(
+                                            |(page, info)| {
+                                                notice = info;
+                                                (page, false)
+                                            },
+                                        ),
+                                        Err(err) => Err(err),
+                                    }
+                                } else if force_refresh && page == 1 {
+                                    match cursor.search_plan(&filter, live_search) {
+                                        Some(plan) => gh_c
+                                            .search_repositories_page_fresh(
+                                                &plan.query,
+                                                plan.sort,
+                                                cursor.next_page,
+                                                SEARCH_PER_PAGE,
+                                                plan.filter_non_apps,
+                                            )
+                                            .await
+                                            .map(|p| (p, plan.supports_star_cursor)),
+                                        None => Err(anyhow::anyhow!("Нет следующей страницы")),
+                                    }
+                                } else {
+                                    gh_c.search(&filter, &cursor, live_search).await
+                                }
+                            } => r,
                         };
                         match result {
                             Ok((page, supports)) => (Ok(page), supports),
@@ -800,6 +827,17 @@ fn main() -> Result<()> {
 
                     match res {
                         Ok(paged) => {
+                            if feed_cancel.is_cancelled() {
+                                return;
+                            }
+                            if nav == "new"
+                                && filter.query.is_empty()
+                                && let Err(err) = db
+                                    .record_news_async(paged.items.clone(), NewsBatch::ViewedPage)
+                                    .await
+                            {
+                                tracing::warn!("Не удалось сохранить страницу новинок: {err}");
+                            }
                             let (visible_added, should_continue, show_starred_guest_hint) = {
                                 let mut s = st_c.lock().unwrap();
                                 if s.feed.generation != feed_gen {
@@ -808,13 +846,6 @@ fn main() -> Result<()> {
 
                                 if !notice.is_empty() {
                                     s.feed.notice = notice;
-                                }
-                                if nav == "new"
-                                    && filter.query.is_empty()
-                                    && let Err(err) =
-                                        db.record_news(&paged.items, NewsBatch::ViewedPage)
-                                {
-                                    tracing::warn!("Не удалось сохранить страницу новинок: {err}");
                                 }
                                 let raw_count = paged.raw_count;
                                 let min_stars = paged.min_stars;

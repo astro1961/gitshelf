@@ -72,6 +72,7 @@ pub struct FeedState {
     pub remote_apps: Vec<AppSummary>,
     pub seen_keys: HashSet<String>,
     pub scroll_reset_seq: i32,
+    pub cancel: Option<CancellationToken>,
 }
 
 #[derive(Clone)]
@@ -96,6 +97,7 @@ pub struct AppState {
 
     // Currently opened app detail state
     pub detail_generation: u64,
+    pub detail_cancel: Option<CancellationToken>,
     pub current_app: Option<AppSummary>,
     pub releases: Vec<ReleaseInfo>,
     pub channel: String, // stable | prerelease | all
@@ -135,6 +137,7 @@ impl AppState {
             installed_map,
             filter: CatalogFilter::default(),
             detail_generation: 0,
+            detail_cancel: None,
             current_app: None,
             releases: Vec::new(),
             channel: "stable".into(),
@@ -227,6 +230,9 @@ impl AppState {
     }
 
     pub fn reset_feed(&mut self, live_search: bool) {
+        if let Some(tok) = self.feed.cancel.take() {
+            tok.cancel();
+        }
         self.feed.generation = self.feed.generation.wrapping_add(1);
         self.feed.live_search = live_search;
         self.feed.force_refresh = false;

@@ -378,6 +378,20 @@ pub async fn latest_version(name: &str) -> Result<String> {
         .context("Пакет AUR не найден")
 }
 
+/// Fetches latest versions for multiple AUR packages in parallel 50-name RPC batches.
+pub async fn latest_versions(names: &[&str]) -> Result<HashMap<String, String>> {
+    if names.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let chunks = names.chunks(50).map(|chunk| Aur::request(chunk, None));
+    let batches = futures_util::future::try_join_all(chunks).await?;
+    let mut map = HashMap::with_capacity(names.len());
+    for pkg in batches.into_iter().flatten() {
+        map.insert(pkg.name, pkg.version);
+    }
+    Ok(map)
+}
+
 fn helper() -> Option<&'static str> {
     ["paru", "yay"]
         .into_iter()
