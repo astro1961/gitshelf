@@ -334,9 +334,8 @@ impl AppState {
     }
 
     pub fn visible_apps(&self) -> Vec<AppSummary> {
-        let mut apps = match self.filter.nav_section.as_str() {
-            "aur" | "flathub" => return self.feed.remote_apps.clone(),
-            "forge" | "gitlab" => self.feed.remote_apps.clone(),
+        match self.filter.nav_section.as_str() {
+            "aur" | "flathub" | "forge" | "gitlab" => self.feed.remote_apps.clone(),
             "starred" => filter_catalog(&self.starred_apps, &self.filter),
             "installed" => {
                 let mut list: Vec<AppSummary> = self
@@ -357,20 +356,21 @@ impl AppState {
                     ub.cmp(&ua)
                         .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
                 });
-                return list;
+                list
             }
             _ => {
                 if self.feed.live_search {
                     self.feed.remote_apps.clone()
                 } else {
+                    // Sort only the initial seed prefix; appended remote pages keep
+                    // their load order so pagination never shifts visible tiles.
                     let mut list = filter_catalog(&self.seed_apps, &self.filter);
+                    sort_catalog(&mut list, &self.filter.sort_by);
                     list.extend(self.feed.remote_apps.iter().cloned());
                     list
                 }
             }
-        };
-        sort_catalog(&mut apps, &self.filter.sort_by);
-        apps
+        }
     }
 
     pub fn active_raw_blocks(&self) -> &[ReadmeBlock] {

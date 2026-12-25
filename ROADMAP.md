@@ -53,7 +53,7 @@ Split the monolithic `src/main.rs` into focused, independently testable modules:
 - [x] **Interface language selector**: add/expose a clear setting to choose the UI language.
 - [x] **Smooth Wayland scrolling** — Smooth touchpad input on redraw and limit momentum after a swipe. Preserve discrete mouse wheel steps.
 - [x] **Notifications section redesign**: rework the notifications panel layout (currently appears misaligned/broken) and ensure actual notifications are properly displayed.
-- [ ] **Preserve scroll position on pagination**: append newly loaded catalog pages below the current viewport without resetting or shifting the user's current scroll position.
+- [x] **Preserve scroll position on pagination**: append newly loaded catalog pages below the current viewport without resetting or shifting the user's current scroll position.
 
 ## v0.3.0 — Cross-Platform Desktop & Distribution Packaging
 

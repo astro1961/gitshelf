@@ -857,82 +857,96 @@ export component CatalogGridPane inherits Rectangle {
         padding-bottom: 6px;
         spacing: 0px;
 
-        grid-lv := ListView {
-            property <int> reset-seq: root.scroll-reset-seq;
-            changed reset-seq => {
-                self.content-y = 0px;
-                root.near-bottom = false;
-            }
-
+        Rectangle {
             vertical-stretch: 1;
+            clip: true;
 
-            changed content-y => {
-                if (self.content-y < 0px) {
-                    root.near-bottom = (self.content-height - self.visible-height + self.content-y) <= 180px;
-                    if (root.has-more && !root.loading-more && root.load-error == ""
-                        && (self.content-height - self.visible-height + self.content-y) <= Math.max(520px, self.content-height * 0.25)) {
-                        root.load-more();
-                    }
-                } else {
+            grid-lv := ListView {
+                width: parent.width;
+                height: parent.height;
+                property <int> reset-seq: root.scroll-reset-seq;
+                changed reset-seq => {
+                    self.content-y = 0px;
                     root.near-bottom = false;
                 }
-            }
 
-            for row in root.grid-rows : Rectangle {
-                height: 170px;
-                background: transparent;
-
-                HorizontalLayout {
-                    padding-left: 16px;
-                    padding-right: 18px;
-                    padding-top: 6px;
-                    padding-bottom: 6px;
-                    spacing: 12px;
-                    alignment: stretch;
-
-                    AppGridCard {
-                        horizontal-stretch: 1;
-                        item: row.item0;
-                        selected: row.item0.full_name == root.selected-full-name;
-                        clicked => { root.app-selected(row.item0.full_name); }
+                changed content-height => {
+                    if (self.content-y < 0px) {
+                        root.near-bottom = (self.content-height - self.visible-height + self.content-y) <= 180px;
                     }
+                }
 
-                    if row.has1 : AppGridCard {
-                        horizontal-stretch: 1;
-                        item: row.item1;
-                        selected: row.item1.full_name == root.selected-full-name;
-                        clicked => { root.app-selected(row.item1.full_name); }
+                changed content-y => {
+                    if (self.content-y < 0px) {
+                        root.near-bottom = (self.content-height - self.visible-height + self.content-y) <= 180px;
+                        if (root.has-more && !root.loading-more && root.load-error == ""
+                            && (self.content-height - self.visible-height + self.content-y) <= Math.max(520px, self.content-height * 0.25)) {
+                            root.load-more();
+                        }
+                    } else {
+                        root.near-bottom = false;
                     }
-                    if !row.has1 : Rectangle { horizontal-stretch: 1; }
+                }
 
-                    if row.has2 : AppGridCard {
-                        horizontal-stretch: 1;
-                        item: row.item2;
-                        selected: row.item2.full_name == root.selected-full-name;
-                        clicked => { root.app-selected(row.item2.full_name); }
+                for row in root.grid-rows : Rectangle {
+                    height: 170px;
+                    background: transparent;
+
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 18px;
+                        padding-top: 6px;
+                        padding-bottom: 6px;
+                        spacing: 12px;
+                        alignment: stretch;
+
+                        AppGridCard {
+                            horizontal-stretch: 1;
+                            item: row.item0;
+                            selected: row.item0.full_name == root.selected-full-name;
+                            clicked => { root.app-selected(row.item0.full_name); }
+                        }
+
+                        if row.has1 : AppGridCard {
+                            horizontal-stretch: 1;
+                            item: row.item1;
+                            selected: row.item1.full_name == root.selected-full-name;
+                            clicked => { root.app-selected(row.item1.full_name); }
+                        }
+                        if !row.has1 : Rectangle { horizontal-stretch: 1; }
+
+                        if row.has2 : AppGridCard {
+                            horizontal-stretch: 1;
+                            item: row.item2;
+                            selected: row.item2.full_name == root.selected-full-name;
+                            clicked => { root.app-selected(row.item2.full_name); }
+                        }
+                        if !row.has2 : Rectangle { horizontal-stretch: 1; }
                     }
-                    if !row.has2 : Rectangle { horizontal-stretch: 1; }
                 }
             }
-        }
 
-        if root.loading-more || root.load-error != "" || !root.has-more || root.near-bottom || root.item-count <= 9 : Rectangle {
-            height: footer-box.preferred-height;
-            background: Palette.bg;
+            if root.loading-more || root.load-error != "" || !root.has-more || root.near-bottom || root.item-count <= 9 : Rectangle {
+                x: 0px;
+                y: parent.height - self.height;
+                width: parent.width;
+                height: footer-box.preferred-height;
+                background: Palette.bg;
 
-            footer-box := HorizontalLayout {
-                padding-left: 16px;
-                padding-right: 18px;
-                padding-top: 4px;
-                padding-bottom: 4px;
+                footer-box := HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 18px;
+                    padding-top: 4px;
+                    padding-bottom: 4px;
 
-                CatalogFeedFooter {
-                    horizontal-stretch: 1;
-                    loading-more: root.loading-more;
-                    has-more: root.has-more;
-                    load-error: root.load-error;
-                    item-count: root.item-count;
-                    load-more => { root.load-more(); }
+                    CatalogFeedFooter {
+                        horizontal-stretch: 1;
+                        loading-more: root.loading-more;
+                        has-more: root.has-more;
+                        load-error: root.load-error;
+                        item-count: root.item-count;
+                        load-more => { root.load-more(); }
+                    }
                 }
             }
         }
@@ -1005,49 +1019,69 @@ export component CatalogListPane inherits Rectangle {
             }
         }
 
-        list-lv := ListView {
-            property <int> reset-seq: root.scroll-reset-seq;
-            changed reset-seq => {
-                self.content-y = 0px;
-                root.near-bottom = false;
-            }
-
+        Rectangle {
             vertical-stretch: 1;
+            clip: true;
 
-            changed content-y => {
-                if (self.content-y < 0px) {
-                    root.near-bottom = (self.content-height - self.visible-height + self.content-y) <= 140px;
-                    if (root.has-more && !root.loading-more && root.load-error == ""
-                        && (self.content-height - self.visible-height + self.content-y) <= Math.max(440px, self.content-height * 0.25)) {
-                        root.load-more();
-                    }
-                } else {
+            list-lv := ListView {
+                width: parent.width;
+                height: parent.height;
+                property <int> reset-seq: root.scroll-reset-seq;
+                changed reset-seq => {
+                    self.content-y = 0px;
                     root.near-bottom = false;
                 }
-            }
 
-            for app in root.items : Rectangle {
-                height: 58px;
-                background: transparent;
+                changed content-height => {
+                    if (self.content-y < 0px) {
+                        root.near-bottom = (self.content-height - self.visible-height + self.content-y) <= 140px;
+                    }
+                }
 
-                AppListRow {
-                    x: 0px;
-                    y: 3px;
-                    width: parent.width - 10px;
-                    item: app;
-                    selected: app.full_name == root.selected-full-name;
-                    clicked => { root.app-selected(app.full_name); }
-                    quick-action => { root.app-quick-action(app.full_name); }
+                changed content-y => {
+                    if (self.content-y < 0px) {
+                        root.near-bottom = (self.content-height - self.visible-height + self.content-y) <= 140px;
+                        if (root.has-more && !root.loading-more && root.load-error == ""
+                            && (self.content-height - self.visible-height + self.content-y) <= Math.max(440px, self.content-height * 0.25)) {
+                            root.load-more();
+                        }
+                    } else {
+                        root.near-bottom = false;
+                    }
+                }
+
+                for app in root.items : Rectangle {
+                    height: 58px;
+                    background: transparent;
+
+                    AppListRow {
+                        x: 0px;
+                        y: 3px;
+                        width: parent.width - 10px;
+                        item: app;
+                        selected: app.full_name == root.selected-full-name;
+                        clicked => { root.app-selected(app.full_name); }
+                        quick-action => { root.app-quick-action(app.full_name); }
+                    }
                 }
             }
-        }
 
-        if root.loading-more || root.load-error != "" || !root.has-more || root.near-bottom || root.items.length <= 10 : CatalogFeedFooter {
-            loading-more: root.loading-more;
-            has-more: root.has-more;
-            load-error: root.load-error;
-            item-count: root.items.length;
-            load-more => { root.load-more(); }
+            if root.loading-more || root.load-error != "" || !root.has-more || root.near-bottom || root.items.length <= 10 : Rectangle {
+                x: 0px;
+                y: parent.height - self.height;
+                width: parent.width;
+                height: list-footer.preferred-height;
+                background: Palette.bg;
+
+                list-footer := CatalogFeedFooter {
+                    width: parent.width;
+                    loading-more: root.loading-more;
+                    has-more: root.has-more;
+                    load-error: root.load-error;
+                    item-count: root.items.length;
+                    load-more => { root.load-more(); }
+                }
+            }
         }
     }
 }
@@ -1088,49 +1122,69 @@ export component CatalogRailPane inherits Rectangle {
             color: Palette.dark-fg;
         }
 
-        rail-lv := ListView {
-            property <int> reset-seq: root.scroll-reset-seq;
-            changed reset-seq => {
-                self.content-y = 0px;
-                root.near-bottom = false;
-            }
-
+        Rectangle {
             vertical-stretch: 1;
+            clip: true;
 
-            changed content-y => {
-                if (self.content-y < 0px) {
-                    root.near-bottom = (self.content-height - self.visible-height + self.content-y) <= 120px;
-                    if (root.has-more && !root.loading-more && root.load-error == ""
-                        && (self.content-height - self.visible-height + self.content-y) <= Math.max(360px, self.content-height * 0.25)) {
-                        root.load-more();
-                    }
-                } else {
+            rail-lv := ListView {
+                width: parent.width;
+                height: parent.height;
+                property <int> reset-seq: root.scroll-reset-seq;
+                changed reset-seq => {
+                    self.content-y = 0px;
                     root.near-bottom = false;
                 }
-            }
 
-            for app in root.items : Rectangle {
-                height: 64px;
-                background: transparent;
+                changed content-height => {
+                    if (self.content-y < 0px) {
+                        root.near-bottom = (self.content-height - self.visible-height + self.content-y) <= 120px;
+                    }
+                }
 
-                AppRailCard {
-                    x: 0px;
-                    y: 3px;
-                    width: parent.width - 10px;
-                    item: app;
-                    selected: app.full_name == root.selected-full-name;
-                    clicked => { root.app-selected(app.full_name); }
+                changed content-y => {
+                    if (self.content-y < 0px) {
+                        root.near-bottom = (self.content-height - self.visible-height + self.content-y) <= 120px;
+                        if (root.has-more && !root.loading-more && root.load-error == ""
+                            && (self.content-height - self.visible-height + self.content-y) <= Math.max(360px, self.content-height * 0.25)) {
+                            root.load-more();
+                        }
+                    } else {
+                        root.near-bottom = false;
+                    }
+                }
+
+                for app in root.items : Rectangle {
+                    height: 64px;
+                    background: transparent;
+
+                    AppRailCard {
+                        x: 0px;
+                        y: 3px;
+                        width: parent.width - 10px;
+                        item: app;
+                        selected: app.full_name == root.selected-full-name;
+                        clicked => { root.app-selected(app.full_name); }
+                    }
                 }
             }
-        }
 
-        if root.loading-more || root.load-error != "" || !root.has-more || root.near-bottom || root.items.length <= 10 : CatalogFeedFooter {
-            loading-more: root.loading-more;
-            has-more: root.has-more;
-            load-error: root.load-error;
-            item-count: root.items.length;
-            compact: true;
-            load-more => { root.load-more(); }
+            if root.loading-more || root.load-error != "" || !root.has-more || root.near-bottom || root.items.length <= 10 : Rectangle {
+                x: 0px;
+                y: parent.height - self.height;
+                width: parent.width;
+                height: rail-footer.preferred-height;
+                background: Palette.dark-bg;
+
+                rail-footer := CatalogFeedFooter {
+                    width: parent.width;
+                    loading-more: root.loading-more;
+                    has-more: root.has-more;
+                    load-error: root.load-error;
+                    item-count: root.items.length;
+                    compact: true;
+                    load-more => { root.load-more(); }
+                }
+            }
         }
     }
 }

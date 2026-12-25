@@ -818,12 +818,14 @@ fn main() -> Result<()> {
                                 let has_next = paged.has_next_page;
 
                                 let added = if nav == "starred" {
-                                    let mut seen = std::mem::take(&mut s.feed.seen_keys);
-                                    let newly = merge_unique_apps(
-                                        &mut seen,
-                                        &mut s.starred_apps,
-                                        paged.items,
+                                    let mut incoming = paged.items;
+                                    gitshelf::catalog::sort_catalog(
+                                        &mut incoming,
+                                        &s.filter.sort_by,
                                     );
+                                    let mut seen = std::mem::take(&mut s.feed.seen_keys);
+                                    let newly =
+                                        merge_unique_apps(&mut seen, &mut s.starred_apps, incoming);
                                     s.feed.seen_keys = seen;
                                     if let Some(next_st) = next_starred_cur.take() {
                                         s.feed.starred = next_st;
@@ -841,11 +843,18 @@ fn main() -> Result<()> {
                                     }
                                     filter_catalog(&newly, &s.filter)
                                 } else {
+                                    let mut incoming = paged.items;
+                                    if !matches!(nav.as_str(), "aur" | "flathub") {
+                                        gitshelf::catalog::sort_catalog(
+                                            &mut incoming,
+                                            &s.filter.sort_by,
+                                        );
+                                    }
                                     let mut seen = std::mem::take(&mut s.feed.seen_keys);
                                     let newly = merge_unique_apps(
                                         &mut seen,
                                         &mut s.feed.remote_apps,
-                                        paged.items,
+                                        incoming,
                                     );
                                     s.feed.seen_keys = seen;
 
@@ -897,11 +906,9 @@ fn main() -> Result<()> {
                                     if s.feed.generation != feed_gen {
                                         return;
                                     }
-                                    // Only AUR & Flathub preserve strict server/local page order without global re-sorting.
-                                    // All repository catalogs (GitHub, GitLab, Forgejo, Starred) re-sort globally (e.g. TOP).
-                                    let append_only =
-                                        matches!(s.filter.nav_section.as_str(), "aur" | "flathub");
-                                    if append_only && w.get_catalog_items().row_count() > 0 {
+                                    // Append newly fetched pages below the existing list so
+                                    // visible tiles and scroll position never shift on pagination.
+                                    if w.get_catalog_items().row_count() > 0 {
                                         let start = w.get_catalog_items().row_count();
                                         let mut missing = Vec::new();
                                         let batch = visible_added
@@ -1195,6 +1202,8 @@ fn main() -> Result<()> {
                     if s.filter.nav_section != "starred" {
                         s.reset_feed(keep_live);
                     } else {
+                        let sort_by = s.filter.sort_by.clone();
+                        gitshelf::catalog::sort_catalog(&mut s.starred_apps, &sort_by);
                         s.feed.scroll_reset_seq = s.feed.scroll_reset_seq.wrapping_add(1);
                     }
                     let snap = snapshot_catalog_ui(&s, Some(&ic));
@@ -3353,5 +3362,71 @@ mod engine_tests {
         assert_eq!(notifs.items.len(), 1);
         assert_eq!(notifs.items[0].full_name.as_str(), "acme/second");
         assert_eq!(db.unread_news(false).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn pagination_appends_new_pages_below_existing_items_without_reordering() {
+        let mut state = AppState::new(AppConfig::default(), Vec::new(), false);
+        state.reset_feed(false);
+        let initial_keys: Vec<String> = state
+            .visible_apps()
+            .iter()
+            .map(gitshelf::models::AppSummary::full_name)
+            .collect();
+        assert!(!initial_keys.is_empty());
+
+        let make_app = |repo: &str, stars: u64| gitshelf::models::AppSummary {
+            owner: "page-test".into(),
+            repo: repo.into(),
+            name: repo.into(),
+            description: "App".into(),
+            category: "dev".into(),
+            platforms: vec!["linux".into()],
+            stars,
+            forks: 0,
+            open_issues: 0,
+            downloads: 0,
+            latest_version: "v1.0.0".into(),
+            best_format: "AppImage".into(),
+            license: "MIT".into(),
+            pushed_at: "2026-12-25T00:00:00Z".into(),
+            default_branch: "main".into(),
+            is_new: false,
+            avatar_url: String::new(),
+        };
+
+        // Page 1 appended after seed items
+        let mut page1 = vec![make_app("p1-low", 100), make_app("p1-high", 500)];
+        gitshelf::catalog::sort_catalog(&mut page1, &state.filter.sort_by);
+        let mut seen = std::mem::take(&mut state.feed.seen_keys);
+        merge_unique_apps(&mut seen, &mut state.feed.remote_apps, page1);
+        state.feed.seen_keys = seen;
+        let after_p1: Vec<String> = state
+            .visible_apps()
+            .iter()
+            .map(gitshelf::models::AppSummary::full_name)
+            .collect();
+        assert_eq!(&after_p1[..initial_keys.len()], initial_keys.as_slice());
+        assert_eq!(
+            &after_p1[initial_keys.len()..],
+            &["page-test/p1-high", "page-test/p1-low"]
+        );
+
+        // Page 2 has a much higher star count, yet must append strictly below page 1
+        let mut page2 = vec![make_app("p2-huge", 999_999), make_app("p2-mid", 250)];
+        gitshelf::catalog::sort_catalog(&mut page2, &state.filter.sort_by);
+        let mut seen = std::mem::take(&mut state.feed.seen_keys);
+        merge_unique_apps(&mut seen, &mut state.feed.remote_apps, page2);
+        state.feed.seen_keys = seen;
+        let after_p2: Vec<String> = state
+            .visible_apps()
+            .iter()
+            .map(gitshelf::models::AppSummary::full_name)
+            .collect();
+        assert_eq!(&after_p2[..after_p1.len()], after_p1.as_slice());
+        assert_eq!(
+            &after_p2[after_p1.len()..],
+            &["page-test/p2-huge", "page-test/p2-mid"]
+        );
     }
 }
