@@ -850,6 +850,28 @@ impl SourceProvider for GitLab {
     }
 }
 
+impl GitLab {
+    pub async fn fetch_details_cached(&self, db: &StoreDb, app: &AppSummary) -> Result<Details> {
+        let cache_key = format!("gitlab:v1:detail:{}", app.full_name().to_ascii_lowercase());
+        if let Ok(Some(raw)) = db.get_search_cache_async(cache_key.clone(), 300).await
+            && let Ok(mut cached) = serde_json::from_str::<Details>(&raw)
+        {
+            if self.has_token() {
+                cached.starred = self
+                    .is_starred(&app.owner, &app.repo)
+                    .await
+                    .unwrap_or(false);
+            }
+            return Ok(cached);
+        }
+        let details = self.fetch_details(app).await?;
+        if let Ok(raw) = serde_json::to_string(&details) {
+            let _ = db.put_search_cache_async(cache_key, raw).await;
+        }
+        Ok(details)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

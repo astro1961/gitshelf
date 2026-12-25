@@ -1,14 +1,19 @@
 use crate::{
     catalog::{CatalogFilter, SEARCH_PER_PAGE, SearchWindowCursor},
+    db::StoreDb,
     github::{GitHubClient, PagedRepos},
     models::{AppSummary, ReleaseAsset, ReleaseInfo},
 };
 use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub const FLATHUB: &str = "flathub.org";
 const API: &str = "https://flathub.org/api/v2";
+const FLATHUB_SEARCH_TTL_SECS: i64 = 600;
+const FLATHUB_DETAIL_TTL_SECS: i64 = 1800;
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Details {
     pub app: AppSummary,
     pub releases: Vec<ReleaseInfo>,
@@ -216,6 +221,59 @@ fn details(v: &Value, id: &str) -> Details {
         starred: false,
     }
 }
+impl Flathub {
+    pub async fn search_cached(
+        &self,
+        db: &StoreDb,
+        filter: &CatalogFilter,
+        cursor: &SearchWindowCursor,
+        force_refresh: bool,
+    ) -> Result<(PagedRepos, bool)> {
+        let q = filter.query.trim();
+        let n = cursor.next_page;
+        let cache_key = format!("flathub:v1:search:{}:{n}", q.to_ascii_lowercase());
+        if !force_refresh
+            && let Ok(Some(raw)) = db
+                .get_search_cache_async(cache_key.clone(), FLATHUB_SEARCH_TTL_SECS)
+                .await
+            && let Ok(data) = serde_json::from_str::<Value>(&raw)
+            && let Ok(paged) = page(data, filter, n)
+        {
+            return Ok((paged, false));
+        }
+        let data: Value = crate::shared_http()?
+            .post(format!("{API}/search"))
+            .json(&json!({"query": q, "page": n}))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let paged = page(data.clone(), filter, n)?;
+        if let Ok(raw) = serde_json::to_string(&data) {
+            let _ = db.put_search_cache_async(cache_key, raw).await;
+        }
+        Ok((paged, false))
+    }
+
+    pub async fn fetch_details_cached(&self, db: &StoreDb, app: &AppSummary) -> Result<Details> {
+        let cache_key = format!("flathub:v1:appstream:{}", app.repo);
+        if let Ok(Some(raw)) = db
+            .get_search_cache_async(cache_key.clone(), FLATHUB_DETAIL_TTL_SECS)
+            .await
+            && let Ok(data) = serde_json::from_str::<Value>(&raw)
+            && data["id"] == app.repo
+        {
+            return Ok(details(&data, &app.repo));
+        }
+        let data = metadata(&app.repo).await?;
+        if let Ok(raw) = serde_json::to_string(&data) {
+            let _ = db.put_search_cache_async(cache_key, raw).await;
+        }
+        Ok(details(&data, &app.repo))
+    }
+}
+
 impl SourceProvider for Flathub {
     async fn search(
         &self,

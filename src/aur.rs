@@ -1,12 +1,13 @@
 use crate::terminal::executable;
 use crate::{
     catalog::{CatalogFilter, SEARCH_PER_PAGE, SearchWindowCursor},
+    db::StoreDb,
     github::{PagedRepos, infer_category},
     models::AppSummary,
     sources::{Details, SourceProvider},
 };
 use anyhow::{Context, Result, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -111,7 +112,7 @@ const PICKS: &[&str] = &[
     "peazip-qt-bin",
 ];
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Package {
     name: String,
@@ -253,9 +254,14 @@ impl Aur {
         );
         Ok(reply.results)
     }
-    async fn packages(&self, q: &str) -> Result<Arc<Vec<Package>>> {
+    async fn packages_cached(
+        &self,
+        db: Option<&StoreDb>,
+        q: &str,
+        force_refresh: bool,
+    ) -> Result<Arc<Vec<Package>>> {
         let key = q.to_ascii_lowercase();
-        {
+        if !force_refresh {
             let guard = self.0.lock().unwrap();
             if let Some(cache) = guard.get(&key)
                 && cache.time.elapsed().as_secs() < 300
@@ -284,6 +290,16 @@ impl Aur {
                 }
             }
         }
+        let db_key = format!("aur:v1:q:{key}");
+        if !force_refresh
+            && let Some(db) = db
+            && let Ok(Some(raw)) = db.get_search_cache_async(db_key.clone(), 300).await
+            && let Ok(cached_pkgs) = serde_json::from_str::<Vec<Package>>(&raw)
+        {
+            let packages = Arc::new(cached_pkgs);
+            self.store_ram_cache(key, packages.clone());
+            return Ok(packages);
+        }
         let data = if q.is_empty() {
             let chunks = PICKS.chunks(50).map(|chunk| Self::request(chunk, None));
             futures_util::future::try_join_all(chunks)
@@ -296,7 +312,17 @@ impl Aur {
         } else {
             Self::request(&[], Some(q)).await?
         };
+        if let Some(db) = db
+            && let Ok(raw) = serde_json::to_string(&data)
+        {
+            let _ = db.put_search_cache_async(db_key, raw).await;
+        }
         let packages = Arc::new(data);
+        self.store_ram_cache(key, packages.clone());
+        Ok(packages)
+    }
+
+    fn store_ram_cache(&self, key: String, packages: Arc<Vec<Package>>) {
         let mut guard = self.0.lock().unwrap();
         if guard.len() >= MAX_RAM_CACHE_QUERIES
             && !guard.contains_key(&key)
@@ -312,21 +338,48 @@ impl Aur {
             key,
             Cache {
                 time: Instant::now(),
-                packages: packages.clone(),
+                packages,
             },
         );
-        Ok(packages)
     }
-}
-impl SourceProvider for Aur {
-    async fn search(
+
+    pub async fn search_cached(
         &self,
+        db: &StoreDb,
         filter: &CatalogFilter,
         cursor: &SearchWindowCursor,
-        _: bool,
+        force_refresh: bool,
     ) -> Result<(PagedRepos, bool)> {
         let q = filter.query.trim();
-        let data = self.packages(q).await?;
+        let data = self.packages_cached(Some(db), q, force_refresh).await?;
+        Ok((Self::slice_page(&data, filter, cursor, q), false))
+    }
+
+    pub async fn fetch_details_cached(&self, db: &StoreDb, app: &AppSummary) -> Result<Details> {
+        let db_key = format!("aur:v1:info:{}", app.repo);
+        if let Ok(Some(raw)) = db.get_search_cache_async(db_key.clone(), 600).await
+            && let Ok(pkg) = serde_json::from_str::<Package>(&raw)
+            && pkg.name == app.repo
+        {
+            return Ok(pkg.details());
+        }
+        let data = Self::request(&[&app.repo], None).await?;
+        let pkg = data
+            .into_iter()
+            .find(|p| p.name == app.repo)
+            .context("Пакет больше не найден в AUR")?;
+        if let Ok(raw) = serde_json::to_string(&pkg) {
+            let _ = db.put_search_cache_async(db_key, raw).await;
+        }
+        Ok(pkg.details())
+    }
+
+    fn slice_page(
+        data: &[Package],
+        filter: &CatalogFilter,
+        cursor: &SearchWindowCursor,
+        q: &str,
+    ) -> PagedRepos {
         let mut rows: Vec<_> = data
             .iter()
             .filter(|p| filter.category == "all" || p.category() == filter.category)
@@ -349,16 +402,25 @@ impl SourceProvider for Aur {
             .take(SEARCH_PER_PAGE as usize)
             .map(|p| p.summary())
             .collect();
-        Ok((
-            PagedRepos {
-                raw_count: items.len(),
-                total_count: Some(rows.len() as u64),
-                has_next_page: start + items.len() < rows.len(),
-                items,
-                min_stars: None,
-            },
-            false,
-        ))
+        PagedRepos {
+            raw_count: items.len(),
+            total_count: Some(rows.len() as u64),
+            has_next_page: start + items.len() < rows.len(),
+            items,
+            min_stars: None,
+        }
+    }
+}
+impl SourceProvider for Aur {
+    async fn search(
+        &self,
+        filter: &CatalogFilter,
+        cursor: &SearchWindowCursor,
+        _: bool,
+    ) -> Result<(PagedRepos, bool)> {
+        let q = filter.query.trim();
+        let data = self.packages_cached(None, q, false).await?;
+        Ok((Self::slice_page(&data, filter, cursor, q), false))
     }
     async fn fetch_details(&self, app: &AppSummary) -> Result<Details> {
         let data = Self::request(&[&app.repo], None).await?;

@@ -250,6 +250,7 @@ fn main() -> Result<()> {
 
     // Helper: load app details asynchronously when selected
     let load_app_detail = {
+        let db = db.clone();
         let rt = rt.clone();
         let gh = gh.clone();
         let aur = aur.clone();
@@ -375,6 +376,7 @@ fn main() -> Result<()> {
                 w.set_status_text(format!("LOADING {}", app.name).into());
             }
 
+            let db_c = db.clone();
             let gh_c = gh.clone();
             let tr_c = tr.clone();
             let readme_imgs_c = readme_imgs.clone();
@@ -388,14 +390,14 @@ fn main() -> Result<()> {
             rt.spawn(async move {
                 let fetch_fut = async {
                     if owner == AUR {
-                        aur_c.fetch_details(&app).await
+                        aur_c.fetch_details_cached(&db_c, &app).await
                     } else if owner == FLATHUB {
-                        Flathub.fetch_details(&app).await
+                        Flathub.fetch_details_cached(&db_c, &app).await
                     } else if let Some(lab) = GitLab::for_owner_with_config(&owner, &cfg_snap) {
-                        lab.fetch_details(&app).await
+                        lab.fetch_details_cached(&db_c, &app).await
                     } else if owner.contains('/') {
                         match Forge::for_owner_with_config(&owner, &cfg_snap) {
-                            Ok(forge) => forge.fetch_details(&app).await,
+                            Ok(forge) => forge.fetch_details_cached(&db_c, &app).await,
                             Err(err) => Err(err),
                         }
                     } else {
@@ -774,9 +776,9 @@ fn main() -> Result<()> {
                             _ = feed_cancel.cancelled() => return,
                             r = async {
                                 if nav == "aur" {
-                                    aur.search(&filter, &cursor, live_search).await
+                                    aur.search_cached(&db, &filter, &cursor, force_refresh).await
                                 } else if nav == "flathub" {
-                                    Flathub.search(&filter, &cursor, live_search).await
+                                    Flathub.search_cached(&db, &filter, &cursor, force_refresh).await
                                 } else if nav == "gitlab" {
                                     match GitLab::from_config(&cfg_snap) {
                                         Ok(lab) => lab

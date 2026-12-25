@@ -3,6 +3,7 @@
 use crate::{
     catalog::{CatalogFilter, SearchWindowCursor},
     config::AppConfig,
+    db::StoreDb,
     github::{PagedRepos, infer_category, infer_format_tag, infer_platforms},
     models::{AppSummary, AuthProfile, ReleaseAsset, ReleaseInfo},
     sources::{Details, SourceProvider},
@@ -470,6 +471,27 @@ impl SourceProvider for Forge {
             readme: readme.unwrap_or_default(),
             starred: starred.unwrap_or(false),
         })
+    }
+}
+
+impl Forge {
+    pub async fn fetch_details_cached(&self, db: &StoreDb, app: &AppSummary) -> Result<Details> {
+        let cache_key = format!("forge:v1:detail:{}", app.full_name().to_ascii_lowercase());
+        if let Ok(Some(raw)) = db.get_search_cache_async(cache_key.clone(), 300).await
+            && let Ok(mut cached) = serde_json::from_str::<Details>(&raw)
+        {
+            if self.has_token()
+                && let Ok(path) = self.path(&app.owner, &app.repo)
+            {
+                cached.starred = self.star(&path, None).await.unwrap_or(false);
+            }
+            return Ok(cached);
+        }
+        let details = self.fetch_details(app).await?;
+        if let Ok(raw) = serde_json::to_string(&details) {
+            let _ = db.put_search_cache_async(cache_key, raw).await;
+        }
+        Ok(details)
     }
 }
 
