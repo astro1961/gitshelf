@@ -1042,11 +1042,18 @@ pub(crate) fn infer_category(topics: &[String], desc: &str) -> String {
         || hay.contains("remote")
     {
         "network".into()
+    } else if hay.contains("game")
+        || hay.contains("gaming")
+        || hay.contains("emulator")
+        || hay.contains("steam")
+        || hay.contains("proton")
+        || hay.contains("minecraft")
+    {
+        "games".into()
     } else if hay.contains("video")
         || hay.contains("audio")
         || hay.contains("music")
         || hay.contains("diagram")
-        || hay.contains("game")
     {
         "media".into()
     } else if hay.contains("note")

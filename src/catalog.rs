@@ -10,7 +10,7 @@ pub fn load_seed_catalog() -> Vec<AppSummary> {
 pub struct CatalogFilter {
     pub nav_section: String, // "discover" | "new" | "popular" | "starred" | "installed"
     pub platform: String,    // "all" | "linux" | "windows" | "macos" | "android"
-    pub category: String, // "all" | "ai" | "dev" | "privacy" | "network" | "media" | "reading" | "social" | "utils"
+    pub category: String, // "all" | "ai" | "dev" | "privacy" | "network" | "media" | "games" | "reading" | "social" | "utils"
     pub sort_by: String,  // "popular" | "stars" | "updated"
     pub query: String,
 }
@@ -87,6 +87,7 @@ pub fn category_label(id: &str) -> &'static str {
         "privacy" => "Приватность",
         "network" => "Сеть и файлы",
         "media" => "Медиа и графика",
+        "games" => "Игры",
         "reading" => "Чтение и заметки",
         "social" => "Соцсети и чаты",
         "utils" => "Утилиты",
@@ -165,6 +166,7 @@ pub fn build_github_search_plan(
         "privacy" => parts.push("privacy OR vpn OR password".into()),
         "network" => parts.push("network OR torrent OR remote-desktop OR proxy".into()),
         "media" => parts.push("video OR audio OR music OR player".into()),
+        "games" => parts.push("game OR gaming OR emulator OR launcher".into()),
         "reading" => parts.push("notes OR markdown OR ebook OR reader".into()),
         "social" => parts.push("chat OR matrix OR telegram OR messenger".into()),
         "utils" => parts.push("utility OR file-manager OR monitor OR launcher".into()),
@@ -426,7 +428,8 @@ mod tests {
         // and stay <= 4 boolean operators (OR / -).
         for plat in ["all", "linux", "windows", "macos", "android"] {
             for cat in [
-                "all", "ai", "dev", "privacy", "network", "media", "reading", "social", "utils",
+                "all", "ai", "dev", "privacy", "network", "media", "games", "reading", "social",
+                "utils",
             ] {
                 let cf = CatalogFilter {
                     platform: plat.into(),

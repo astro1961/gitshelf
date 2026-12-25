@@ -88,6 +88,7 @@ fn summary(v: &Value, id: &str) -> AppSummary {
     let verified = v["verification_verified"] == true
         || v["metadata"]["flathub::verification::verified"] == true;
     let category = match v["main_categories"].as_str().unwrap_or_default() {
+        "game" | "games" => "games",
         "graphics" | "audiovideo" | "audio" | "video" => "media",
         "development" => "dev",
         "network" => "network",

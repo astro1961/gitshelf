@@ -1812,6 +1812,7 @@ fn build_desktop_entry_raw_exec(
     let xdg_cat = match category {
         "dev" => "Development;",
         "media" => "AudioVideo;Graphics;",
+        "games" => "Game;",
         "network" => "Network;",
         "reading" => "Office;",
         "social" => "Network;Chat;",

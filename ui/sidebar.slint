@@ -357,6 +357,7 @@ export component Sidebar inherits Rectangle {
                     FilterItem { prefix: root.selected-category == "privacy" ? "▸" : "·"; label: Tr.cat-privacy; selected: root.selected-category == "privacy"; clicked => { root.select-category("privacy"); } }
                     FilterItem { prefix: root.selected-category == "network" ? "▸" : "·"; label: Tr.cat-network; selected: root.selected-category == "network"; clicked => { root.select-category("network"); } }
                     FilterItem { prefix: root.selected-category == "media" ? "▸" : "·"; label: Tr.cat-media; selected: root.selected-category == "media"; clicked => { root.select-category("media"); } }
+                    FilterItem { prefix: root.selected-category == "games" ? "▸" : "·"; label: Tr.cat-games; selected: root.selected-category == "games"; clicked => { root.select-category("games"); } }
                     FilterItem { prefix: root.selected-category == "reading" ? "▸" : "·"; label: Tr.cat-reading; selected: root.selected-category == "reading"; clicked => { root.select-category("reading"); } }
                     FilterItem { prefix: root.selected-category == "social" ? "▸" : "·"; label: Tr.cat-social; selected: root.selected-category == "social"; clicked => { root.select-category("social"); } }
                     FilterItem { prefix: root.selected-category == "utils" ? "▸" : "·"; label: Tr.cat-utils; selected: root.selected-category == "utils"; clicked => { root.select-category("utils"); } }

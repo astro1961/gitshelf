@@ -103,6 +103,7 @@ pub fn apply_locale_to_window(win: &MainWindow, lang: Lang) {
     tr.set_cat_privacy(s.cat_privacy.into());
     tr.set_cat_network(s.cat_network.into());
     tr.set_cat_media(s.cat_media.into());
+    tr.set_cat_games(s.cat_games.into());
     tr.set_cat_reading(s.cat_reading.into());
     tr.set_cat_social(s.cat_social.into());
     tr.set_cat_utils(s.cat_utils.into());
