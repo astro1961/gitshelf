@@ -926,11 +926,7 @@ pub fn refresh_releases_ui(
         .cloned()
         .collect();
 
-    state.filtered_releases = if filtered.is_empty() && state.channel == "stable" {
-        state.releases.clone()
-    } else {
-        filtered
-    };
+    state.filtered_releases = filtered;
     state.selected_release_idx = state
         .selected_release_idx
         .min(state.filtered_releases.len().saturating_sub(1));
@@ -967,11 +963,35 @@ pub fn refresh_selected_release_assets(
         .cloned()
     else {
         state.ranked_assets.clear();
+        state.changelog_blocks.clear();
+        if state.readme_tab == "changelog" {
+            apply_readme_blocks_ui(
+                win,
+                &[],
+                state.is_light_theme,
+                state.readme_expanded_all,
+                readme_images,
+            );
+        }
         win.set_detail_assets(ModelRc::from(Rc::new(VecModel::<SharedString>::default())));
-        win.set_detail_install_label(s.detail_install_readme.into());
-        win.set_detail_asset_badge("README INSTALL".into());
-        win.set_detail_install_target(s.target_follow_readme.into());
-        sync_source_only_ui(win, state, true);
+        let has_prerelease =
+            state.channel == "stable" && state.releases.iter().any(|r| r.prerelease);
+        if has_prerelease {
+            win.set_detail_install_label(s.action_no_data.into());
+            win.set_detail_asset_badge("PRERELEASE ONLY".into());
+            let hint = match lang {
+                Lang::Ru => "Нет стабильных релизов — переключите канал на PRE или ALL",
+                Lang::Ua => "Немає стабільних релізів — перемкніть канал на PRE або ALL",
+                Lang::Zh => "暂无稳定版本 — 请切换到 PRE 或 ALL 通道",
+                Lang::En => "No stable releases — switch channel to PRE or ALL",
+            };
+            win.set_detail_install_target(hint.into());
+        } else {
+            win.set_detail_install_label(s.detail_install_readme.into());
+            win.set_detail_asset_badge("README INSTALL".into());
+            win.set_detail_install_target(s.target_follow_readme.into());
+        }
+        sync_source_only_ui(win, state, !has_prerelease);
         return;
     };
 
@@ -1031,24 +1051,51 @@ pub fn update_selected_asset_cta(win: &MainWindow, state: &AppState) {
 
     let lang = state.lang();
     let s = lang.ui();
+    let installed_rec = state
+        .current_app
+        .as_ref()
+        .and_then(|a| state.installed_map.get(&a.full_name().to_lowercase()));
     if let Some(r) = state.ranked_assets.get(state.selected_asset_idx) {
         let managed = is_direct_managed_install(r);
-        let action_verb = if managed {
-            s.action_install
+        let size_str = if r.asset.size == 0 {
+            "—".to_string()
         } else {
-            s.action_download
+            format_bytes(r.asset.size)
         };
-        win.set_detail_install_label(
-            format!(
-                "{action_verb} {version} · {}",
-                if r.asset.size == 0 {
-                    "—".to_string()
-                } else {
-                    format_bytes(r.asset.size)
-                }
-            )
-            .into(),
-        );
+        let label = if let Some(inst) = installed_rec
+            && managed
+        {
+            use gitshelf::models::{VersionRelation, compare_versions};
+            match compare_versions(&inst.version, version) {
+                VersionRelation::Newer => format!("{} {version} · {size_str}", s.detail_update_btn),
+                VersionRelation::Same => match lang {
+                    Lang::Ru => format!("↻ ПЕРЕУСТАНОВИТЬ {version}"),
+                    Lang::Ua => format!("↻ ПЕРЕВСТАНОВИТИ {version}"),
+                    Lang::Zh => format!("↻ 重新安装 {version}"),
+                    Lang::En => format!("↻ REINSTALL {version}"),
+                },
+                VersionRelation::Older => match lang {
+                    Lang::Ru => format!("↓ ОТКАТИТЬ {} → {version}", inst.version),
+                    Lang::Ua => format!("↓ ВІДКОТИТИ {} → {version}", inst.version),
+                    Lang::Zh => format!("↓ 降级 {} → {version}", inst.version),
+                    Lang::En => format!("↓ DOWNGRADE {} → {version}", inst.version),
+                },
+                VersionRelation::Different => match lang {
+                    Lang::Ru => format!("⇄ ВЕРСИЯ {version} (ТЕК. {})", inst.version),
+                    Lang::Ua => format!("⇄ ВЕРСІЯ {version} (ПОТ. {})", inst.version),
+                    Lang::Zh => format!("⇄ 切换至 {version} (当前 {})", inst.version),
+                    Lang::En => format!("⇄ SWITCH TO {version} (CUR. {})", inst.version),
+                },
+            }
+        } else {
+            let action_verb = if managed {
+                s.action_install
+            } else {
+                s.action_download
+            };
+            format!("{action_verb} {version} · {size_str}")
+        };
+        win.set_detail_install_label(label.into());
         win.set_detail_asset_badge(format!("{version} · {}", r.badge).into());
 
         let target = if !managed {

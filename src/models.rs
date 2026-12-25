@@ -255,22 +255,48 @@ fn cmp_parsed_versions(a: &ParsedVersion, b: &ParsedVersion) -> std::cmp::Orderi
     }
 }
 
-/// Returns `true` when `candidate` represents a newer release than `installed`.
-/// Handles SemVer / CalVer numeric tags, optional `v` prefix, and prerelease precedence
-/// so downgrades (e.g. `v2.0.0-rc.1` -> `v1.9.0`) are never flagged as updates.
-pub fn is_newer_version(installed: &str, candidate: &str) -> bool {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VersionRelation {
+    Newer,
+    Same,
+    Older,
+    Different,
+}
+
+/// Compares `candidate` against `installed`.
+/// Returns `Different` for non-comparable tags (e.g. `release-2.0` vs `release-1.0`)
+/// so incomparable tags are never falsely treated as upgrades.
+pub fn compare_versions(installed: &str, candidate: &str) -> VersionRelation {
     let inst = normalize_version_str(installed);
     let cand = normalize_version_str(candidate);
-    if cand.is_empty() || inst.eq_ignore_ascii_case(cand) {
-        return false;
+    if cand.is_empty() {
+        return if inst.is_empty() {
+            VersionRelation::Same
+        } else {
+            VersionRelation::Different
+        };
+    }
+    if inst.eq_ignore_ascii_case(cand) {
+        return VersionRelation::Same;
     }
     if inst.is_empty() {
-        return true;
+        return VersionRelation::Newer;
     }
     match (parse_version(inst), parse_version(cand)) {
-        (Some(a), Some(b)) => cmp_parsed_versions(&b, &a) == std::cmp::Ordering::Greater,
-        _ => !inst.eq_ignore_ascii_case(cand),
+        (Some(a), Some(b)) => match cmp_parsed_versions(&b, &a) {
+            std::cmp::Ordering::Greater => VersionRelation::Newer,
+            std::cmp::Ordering::Equal => VersionRelation::Same,
+            std::cmp::Ordering::Less => VersionRelation::Older,
+        },
+        _ => VersionRelation::Different,
     }
+}
+
+/// Returns `true` when `candidate` represents a newer release than `installed`.
+/// Handles SemVer / CalVer numeric tags, optional `v` prefix, and prerelease precedence
+/// so downgrades (e.g. `v2.0.0-rc.1` -> `v1.9.0`) and incomparable tags are never flagged as updates.
+pub fn is_newer_version(installed: &str, candidate: &str) -> bool {
+    compare_versions(installed, candidate) == VersionRelation::Newer
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -427,7 +453,7 @@ pub fn format_relative_date(iso: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::is_newer_version;
+    use super::{VersionRelation, compare_versions, is_newer_version};
 
     #[test]
     fn version_comparison_handles_semver_prerelease_prefix_and_calver() {
@@ -446,5 +472,11 @@ mod tests {
         assert!(!is_newer_version("v2.0.0", "v1.9.9"));
         assert!(!is_newer_version("v1.2.0", "v1.2"));
         assert!(!is_newer_version("v1.0.0", ""));
+        assert!(!is_newer_version("release-2.0", "release-1.0"));
+        assert_eq!(
+            compare_versions("release-2.0", "release-1.0"),
+            VersionRelation::Different
+        );
+        assert_eq!(compare_versions("v1.0.0", "v0.9.0"), VersionRelation::Older);
     }
 }

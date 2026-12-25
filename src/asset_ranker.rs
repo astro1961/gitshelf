@@ -209,13 +209,13 @@ pub fn select_release_assets(
         os_rank_a
             .cmp(&os_rank_b)
             .then_with(|| {
+                arch_rank(&b.asset.name, host_arch).cmp(&arch_rank(&a.asset.name, host_arch))
+            })
+            .then_with(|| {
                 extension_rank(&b.asset.name, ext_priority)
                     .cmp(&extension_rank(&a.asset.name, ext_priority))
             })
             .then_with(|| flavor_rank(&b.asset.name).cmp(&flavor_rank(&a.asset.name)))
-            .then_with(|| {
-                arch_rank(&b.asset.name, host_arch).cmp(&arch_rank(&a.asset.name, host_arch))
-            })
             .then_with(|| {
                 device_variant_rank(&b.asset.name).cmp(&device_variant_rank(&a.asset.name))
             })
@@ -557,7 +557,7 @@ fn classify_asset(
 
     let compatible_linux = (os == "linux" || os == "any")
         && native_linux_fmt
-        && is_arch_compatible(&asset.name, host_arch);
+        && arch_rank(&asset.name, host_arch) >= 2;
 
     Some((
         os.to_string(),
@@ -966,6 +966,24 @@ mod tests {
                 let ranked = select_release_assets(&[file], &host, false, false);
                 assert_eq!(ranked[0].badge.contains("32-BIT"), suffix == legacy);
             }
+        }
+    }
+
+    #[test]
+    fn prefers_native_64bit_archive_over_32bit_appimage_and_marks_32bit_download_only() {
+        for (arch, legacy) in [("x86_64", "i686"), ("aarch64", "armv7")] {
+            let host = HostEnv {
+                distro: LinuxDistro::Arch,
+                arch: arch.into(),
+            };
+            let legacy_appimage = mk(1, &format!("demo-linux-{legacy}.AppImage"), 10_000_000);
+            let native_tar = mk(2, &format!("demo-linux-{arch}.tar.gz"), 8_000_000);
+            let ranked = select_release_assets(&[legacy_appimage, native_tar], &host, false, false);
+            assert_eq!(ranked.len(), 2);
+            assert!(ranked[0].asset.name.contains(arch));
+            assert!(ranked[0].compatible_linux);
+            assert!(ranked[1].asset.name.contains(legacy));
+            assert!(!ranked[1].compatible_linux);
         }
     }
 }

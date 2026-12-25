@@ -1718,9 +1718,19 @@ fn main() -> Result<()> {
                     return;
                 };
                 let Some(rel) = s.filtered_releases.get(s.selected_release_idx).cloned() else {
+                    let msg = s.lang().ui().action_no_data;
+                    drop(s);
+                    if let Some(w) = w_weak.upgrade() {
+                        w.set_toast_message(msg.into());
+                    }
                     return;
                 };
                 let Some(ranked) = s.ranked_assets.get(s.selected_asset_idx).cloned() else {
+                    let msg = s.lang().ui().action_no_linux;
+                    drop(s);
+                    if let Some(w) = w_weak.upgrade() {
+                        w.set_toast_message(msg.into());
+                    }
                     return;
                 };
                 let Some((op_id, cancel)) = s.start_install(app.full_name()) else {

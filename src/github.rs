@@ -767,33 +767,41 @@ impl GitHubClient {
             }
         }
 
+        let host = crate::asset_ranker::HostEnv::detect();
+        let hide_foreign = cfg.install.hide_foreign_linux_pkgs;
         let other_outcomes: Vec<Outcome> = stream::iter(other_apps)
-            .map(|app| async move {
-                if let Some(id) = app.full_name.strip_prefix("flathub.org/") {
-                    return match crate::sources::latest(id).await {
-                        Ok(version) => {
-                            let _ = self
-                                .db
-                                .set_latest_available_async(app.full_name.clone(), version.clone())
-                                .await;
-                            if crate::models::is_newer_version(&app.version, &version) {
-                                Outcome::UpdateAvailable
-                            } else {
-                                Outcome::UpToDate
+            .map(|app| {
+                let host = host.clone();
+                async move {
+                    if let Some(id) = app.full_name.strip_prefix("flathub.org/") {
+                        return match crate::sources::latest(id).await {
+                            Ok(version) => {
+                                let _ = self
+                                    .db
+                                    .set_latest_available_async(
+                                        app.full_name.clone(),
+                                        version.clone(),
+                                    )
+                                    .await;
+                                if crate::models::is_newer_version(&app.version, &version) {
+                                    Outcome::UpdateAvailable
+                                } else {
+                                    Outcome::UpToDate
+                                }
                             }
-                        }
-                        Err(err) => {
-                            tracing::warn!("Ошибка проверки обновлений Flathub {id}: {err}");
-                            Outcome::Failed
-                        }
+                            Err(err) => {
+                                tracing::warn!("Ошибка проверки обновлений Flathub {id}: {err}");
+                                Outcome::Failed
+                            }
+                        };
+                    }
+                    let Some((owner, repo)) = app.full_name.rsplit_once('/') else {
+                        return Outcome::Failed;
                     };
-                }
-                let Some((owner, repo)) = app.full_name.rsplit_once('/') else {
-                    return Outcome::Failed;
-                };
-                let releases =
-                    if let Some(lab) = crate::gitlab::GitLab::for_owner_with_config(owner, cfg) {
-                        lab.releases(owner, repo).await
+                    let releases = if let Some(lab) =
+                        crate::gitlab::GitLab::for_owner_with_config(owner, cfg)
+                    {
+                        lab.releases_with_generic(owner, repo).await
                     } else if owner.contains('/') {
                         match crate::forge::Forge::for_owner_with_config(owner, cfg) {
                             Ok(forge) => forge.releases(owner, repo).await,
@@ -802,32 +810,42 @@ impl GitHubClient {
                     } else {
                         self.fetch_releases_strict(owner, repo).await
                     };
-                match releases {
-                    Ok(releases) => {
-                        if let Some(latest) = releases
-                            .iter()
-                            .find(|r| !r.prerelease)
-                            .or_else(|| releases.first())
-                        {
-                            let _ = self
-                                .db
-                                .set_latest_available_async(
-                                    app.full_name.clone(),
-                                    latest.tag_name.clone(),
+                    match releases {
+                        Ok(releases) => {
+                            let has_compatible_asset = |r: &ReleaseInfo| {
+                                crate::asset_ranker::select_release_assets(
+                                    &r.assets,
+                                    &host,
+                                    hide_foreign,
+                                    false,
                                 )
-                                .await;
-                            if crate::models::is_newer_version(&app.version, &latest.tag_name) {
-                                Outcome::UpdateAvailable
+                                .iter()
+                                .any(crate::installer::is_direct_managed_install)
+                            };
+                            if let Some(latest) = releases
+                                .iter()
+                                .find(|r| !r.prerelease && has_compatible_asset(r))
+                            {
+                                let _ = self
+                                    .db
+                                    .set_latest_available_async(
+                                        app.full_name.clone(),
+                                        latest.tag_name.clone(),
+                                    )
+                                    .await;
+                                if crate::models::is_newer_version(&app.version, &latest.tag_name) {
+                                    Outcome::UpdateAvailable
+                                } else {
+                                    Outcome::UpToDate
+                                }
                             } else {
                                 Outcome::UpToDate
                             }
-                        } else {
-                            Outcome::UpToDate
                         }
-                    }
-                    Err(err) => {
-                        tracing::warn!("Ошибка проверки обновлений {}: {err}", app.full_name);
-                        Outcome::Failed
+                        Err(err) => {
+                            tracing::warn!("Ошибка проверки обновлений {}: {err}", app.full_name);
+                            Outcome::Failed
+                        }
                     }
                 }
             })
@@ -1391,6 +1409,7 @@ mod tests {
 
         db.upsert_installed(&mk("org/upgradable", "v1.0.0"))
             .unwrap();
+        db.upsert_installed(&mk("org/no-assets", "v1.0.0")).unwrap();
         db.upsert_installed(&mk("org/prerelease", "v2.0.0-rc.1"))
             .unwrap();
         db.upsert_installed(&mk("org/failing", "v1.0.0")).unwrap();
@@ -1398,7 +1417,31 @@ mod tests {
         Mock::given(method("GET"))
             .and(path("/repos/org/upgradable/releases"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
-                {"id": 1, "tag_name": "v1.2.0", "name": "v1.2.0", "body": "", "prerelease": false, "draft": false, "published_at": "", "html_url": "", "assets": []}
+                {
+                    "id": 1,
+                    "tag_name": "v1.2.0",
+                    "name": "v1.2.0",
+                    "body": "",
+                    "prerelease": false,
+                    "draft": false,
+                    "published_at": "",
+                    "html_url": "",
+                    "assets": [{
+                        "id": 10,
+                        "name": "app-linux-x86_64.AppImage",
+                        "size": 1024,
+                        "download_count": 1,
+                        "browser_download_url": "https://example.invalid/app.AppImage",
+                        "content_type": "application/octet-stream"
+                    }]
+                }
+            ])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/repos/org/no-assets/releases"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                {"id": 11, "tag_name": "v2.0.0", "name": "v2.0.0", "body": "", "prerelease": false, "draft": false, "published_at": "", "html_url": "", "assets": []}
             ])))
             .mount(&server)
             .await;
@@ -1421,10 +1464,16 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(summary.updates, 1);
-        assert_eq!(summary.checked, 2);
+        assert_eq!(summary.checked, 3);
         assert_eq!(summary.failed, 1);
         assert!(
             db.get_installed("org/upgradable")
+                .unwrap()
+                .unwrap()
+                .has_update()
+        );
+        assert!(
+            !db.get_installed("org/no-assets")
                 .unwrap()
                 .unwrap()
                 .has_update()

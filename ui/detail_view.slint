@@ -373,19 +373,19 @@ export component DetailView inherits Rectangle {
 
                         if !root.installing && root.installed : HorizontalLayout {
                             spacing: 6px;
-                            if root.has-update : PxButton {
-                                horizontal-stretch: 1;
-                                label: Tr.detail-update-btn;
-                                primary: true;
-                                px-height: 34px;
-                                clicked => { root.install-clicked(); }
-                            }
-                            if !root.has-update : PxButton {
+                            PxButton {
                                 horizontal-stretch: 1;
                                 label: Tr.detail-open-btn;
                                 success: true;
                                 px-height: 34px;
                                 clicked => { root.launch-clicked(); }
+                            }
+                            if root.asset-options.length > 0 : PxButton {
+                                horizontal-stretch: 1;
+                                label: root.install-btn-label;
+                                primary: root.has-update;
+                                px-height: 34px;
+                                clicked => { root.install-clicked(); }
                             }
                             PxButton {
                                 label: Tr.detail-uninstall-btn;

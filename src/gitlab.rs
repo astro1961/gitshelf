@@ -512,6 +512,20 @@ impl GitLab {
             .collect())
     }
 
+    /// Fetches project releases and falls back to the Generic Package Registry
+    /// when standard releases contain no downloadable assets.
+    pub async fn releases_with_generic(&self, owner: &str, repo: &str) -> Result<Vec<ReleaseInfo>> {
+        let mut releases = self.releases(owner, repo).await?;
+        let has_assets = releases.iter().any(|r| !r.assets.is_empty());
+        if !has_assets
+            && let Ok(project) = self.project(owner, repo)
+            && let Ok(Some(pkg_rel)) = self.fetch_generic_package_release(&project).await
+        {
+            releases.push(pkg_rel);
+        }
+        Ok(releases)
+    }
+
     /// Fetches downloadable files published in GitLab's Generic Package Registry independently of releases.
     async fn fetch_generic_package_release(&self, project: &str) -> Result<Option<ReleaseInfo>> {
         let resp = self
