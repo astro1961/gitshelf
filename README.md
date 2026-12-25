@@ -76,7 +76,7 @@ For local development, run `./scripts/install-local.sh --link` once so the launc
 - **Smart Release Picker**: Shows supported OS chips (`LINUX`, `WINDOWS`, `MACOS`, `ANDROID`) in the app header and automatically selects the best asset for your Linux architecture. Toggle `[ ] ALL PLATFORMS` to download builds for other operating systems straight into `~/Downloads` (using atomic non-overwriting filenames).
 - **Source-only projects**: When a repository ships no prebuilt Linux binaries, GitShelf automatically extracts the installation section and primary one-liner command from its README.
 - **Background sync & New Releases**: Configure independent update-check and new-releases intervals (including `OFF`) in **Settings → Install & Sync**. Opening **New Releases** clears the unread badge and persists seen repositories in SQLite.
-- **Wayland / Hyprland & Native Input**: Includes native `wl-paste`/`wl-copy` (`xclip`/`xsel` fallback) clipboard support, keyboard shortcuts across Latin & Cyrillic layouts, and system-native scrolling.
+- **Wayland / Hyprland input** — Touchpad scrolling follows each frame and glides briefly after a quick swipe. Discrete wheel steps use Slint's standard scrolling. Clipboard support uses `wl-paste`/`wl-copy` with an `xclip`/`xsel` fallback. Keyboard shortcuts work across Latin and Cyrillic layouts.
 
 ## Interface Localization
 

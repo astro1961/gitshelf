@@ -1,4 +1,5 @@
 mod app;
+#[cfg(target_os = "linux")]
 mod scroll;
 
 use anyhow::Result;
@@ -83,8 +84,9 @@ fn main() -> Result<()> {
 
     let rt = Arc::new(Runtime::new()?);
     let config = AppConfig::load();
+    #[cfg(target_os = "linux")]
     slint::BackendSelector::new()
-        .with_winit_custom_application_handler(scroll::NativeTouchpadScroll)
+        .with_winit_custom_application_handler(scroll::TouchpadScroll::default())
         .select()?;
     let db = StoreDb::open_default()?;
     let installed = db.list_installed().unwrap_or_default();

@@ -51,7 +51,7 @@ Split the monolithic `src/main.rs` into focused, independently testable modules:
 ## v0.2.x — UI & UX Fixes
 
 - [x] **Interface language selector**: add/expose a clear setting to choose the UI language.
-- [x] **System-native scrolling**: stop overriding screen scroll behavior inside the app and follow the system scroll settings instead.
+- [x] **Smooth Wayland scrolling** — Smooth touchpad input on redraw and limit momentum after a swipe. Preserve discrete mouse wheel steps.
 - [x] **Notifications section redesign**: rework the notifications panel layout (currently appears misaligned/broken) and ensure actual notifications are properly displayed.
 - [ ] **Preserve scroll position on pagination**: append newly loaded catalog pages below the current viewport without resetting or shifting the user's current scroll position.
 
