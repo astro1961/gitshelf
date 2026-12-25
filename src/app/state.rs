@@ -373,23 +373,25 @@ impl AppState {
             "aur" | "flathub" | "forge" | "gitlab" => self.feed.remote_apps.clone(),
             "starred" => filter_catalog(&self.starred_apps, &self.filter),
             "installed" => {
+                let q = self.filter.query.trim().to_lowercase();
                 let mut list: Vec<AppSummary> = self
                     .installed_map
                     .values()
                     .map(|inst| self.summary_from_installed(inst))
+                    .filter(|a| {
+                        q.is_empty()
+                            || a.name.to_lowercase().contains(&q)
+                            || a.full_name().to_lowercase().contains(&q)
+                            || a.description.to_lowercase().contains(&q)
+                    })
                     .collect();
-                // Show apps with pending updates first, then alphabetical
-                list.sort_by(|a, b| {
-                    let ua = self
+                // Show apps with pending updates first, then alphabetical (cached key avoids re-allocating per comparison)
+                list.sort_by_cached_key(|a| {
+                    let has_upd = self
                         .installed_map
                         .get(&a.full_name().to_lowercase())
                         .is_some_and(InstalledApp::has_update);
-                    let ub = self
-                        .installed_map
-                        .get(&b.full_name().to_lowercase())
-                        .is_some_and(InstalledApp::has_update);
-                    ub.cmp(&ua)
-                        .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                    (std::cmp::Reverse(has_upd), a.name.to_lowercase())
                 });
                 list
             }

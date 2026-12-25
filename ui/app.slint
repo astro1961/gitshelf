@@ -275,6 +275,10 @@ export component MainWindow inherits Window {
             border-color: Palette.muted;
 
             VerticalLayout {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
                 padding: 2px;
                 spacing: 0px;
 
@@ -529,12 +533,13 @@ export component MainWindow inherits Window {
                             load-more => { root.load-more(); }
                         }
 
-                        // When an app is clicked: catalog collapses to 1-column rail + Detail pane opens on right!
+                        // When an app is clicked: show 1-column rail alongside Detail pane when wide enough,
+                        // or switch to full-width Detail pane on narrow windows (960-1152px) so actions never clip.
                         if root.active-nav != "settings" && root.detail-open : HorizontalLayout {
                             vertical-stretch: 1;
                             spacing: 0px;
 
-                            CatalogRailPane {
+                            if root.width >= 1220px || (root.sidebar-collapsed && root.width >= 1040px) : CatalogRailPane {
                                 items: root.catalog-items;
                                 selected-full-name: root.selected-full-name;
                                 loading-more: root.catalog-loading-more;

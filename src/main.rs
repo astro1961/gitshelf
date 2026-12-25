@@ -1469,25 +1469,27 @@ fn main() -> Result<()> {
                 return;
             }
 
-            let (switch_to_discover, snap) = {
+            let (is_local_section, snap) = {
                 let mut s = st.lock().unwrap();
                 s.filter.query = query;
-                let switch =
+                let local =
                     s.filter.nav_section == "installed" || s.filter.nav_section == "starred";
-                if switch {
-                    s.filter.nav_section = "discover".into();
+                if local {
+                    s.feed.scroll_reset_seq = s.feed.scroll_reset_seq.wrapping_add(1);
+                } else {
+                    s.reset_feed(true);
                 }
-                s.reset_feed(true);
-                (switch, snapshot_catalog_ui(&s, Some(&ic_c)))
+                (local, snapshot_catalog_ui(&s, Some(&ic_c)))
             };
             if let Some(w) = w_weak.upgrade() {
-                if switch_to_discover {
-                    w.set_active_nav("discover".into());
+                if !is_local_section {
+                    w.set_searching(true);
                 }
-                w.set_searching(true);
                 apply_catalog_snapshot_ui(&w, snap, Some((&ic_c, &rt_c)));
             }
-            load_more();
+            if !is_local_section {
+                load_more();
+            }
         });
     }
 
@@ -3579,5 +3581,39 @@ mod engine_tests {
         assert!(!state.start_uninstall("acme/app"));
         state.finish_install(op_id);
         assert!(state.start_uninstall("acme/app"));
+    }
+
+    #[test]
+    fn installed_section_filters_locally_by_query_preserving_update_priority() {
+        let mk = |repo: &str, name: &str, latest: &str| gitshelf::models::InstalledApp {
+            full_name: format!("acme/{repo}"),
+            name: name.into(),
+            version: "v1.0.0".into(),
+            asset_id: 1,
+            asset_name: "a.AppImage".into(),
+            install_kind: "AppImage".into(),
+            exec_path: format!("/tmp/{repo}"),
+            desktop_path: String::new(),
+            files: Vec::new(),
+            installed_at: "2026-01-01T00:00:00Z".into(),
+            latest_available: latest.into(),
+            description: format!("Desc for {name}"),
+            avatar_url: String::new(),
+        };
+        let mut state = AppState::new(
+            AppConfig::default(),
+            vec![
+                mk("blue", "Blue", "v1.0.0"),
+                mk("green", "Green", "v1.0.0"),
+                mk("green-upd", "Green Upd", "v2.0.0"),
+            ],
+            false,
+        );
+        state.filter.nav_section = "installed".into();
+        state.filter.query = "green".into();
+        let visible = state.visible_apps();
+        assert_eq!(visible.len(), 2);
+        assert_eq!(visible[0].name, "Green Upd");
+        assert_eq!(visible[1].name, "Green");
     }
 }

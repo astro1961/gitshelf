@@ -298,49 +298,52 @@ export component DetailView inherits Rectangle {
                     }
                 }
 
-                HorizontalLayout {
-                    spacing: 10px;
-                    alignment: stretch;
+                VerticalLayout {
+                    spacing: 8px;
 
-                    VerticalLayout {
-                        horizontal-stretch: 2;
-                        spacing: 4px;
-                        Text {
-                            text: root.asset-header;
-                            font-family: Palette.font-family;
-                            font-size: 9.5px;
-                            font-weight: 800;
-                            color: Palette.dark-fg;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: stretch;
+
+                        VerticalLayout {
+                            horizontal-stretch: 2;
+                            spacing: 4px;
+                            Text {
+                                text: root.asset-header;
+                                font-family: Palette.font-family;
+                                font-size: 9.5px;
+                                font-weight: 800;
+                                color: Palette.dark-fg;
+                            }
+                            ComboBox {
+                                model: root.asset-options;
+                                current-index <=> root.selected-asset-index;
+                                height: 34px;
+                                selected => { root.asset-changed(self.current-index); }
+                            }
                         }
-                        ComboBox {
-                            model: root.asset-options;
-                            current-index <=> root.selected-asset-index;
-                            height: 34px;
-                            selected => { root.asset-changed(self.current-index); }
+
+                        VerticalLayout {
+                            width: 148px;
+                            spacing: 4px;
+                            Text {
+                                text: Tr.detail-version-label;
+                                font-family: Palette.font-family;
+                                font-size: 9.5px;
+                                font-weight: 800;
+                                color: Palette.dark-fg;
+                            }
+                            ComboBox {
+                                model: root.version-options;
+                                current-index <=> root.selected-version-index;
+                                height: 34px;
+                                selected => { root.version-changed(self.current-index); }
+                            }
                         }
                     }
 
+                    // Primary CTA / Progress / Installed controls (full width so narrow windows never clip buttons)
                     VerticalLayout {
-                        width: 150px;
-                        spacing: 4px;
-                        Text {
-                            text: Tr.detail-version-label;
-                            font-family: Palette.font-family;
-                            font-size: 9.5px;
-                            font-weight: 800;
-                            color: Palette.dark-fg;
-                        }
-                        ComboBox {
-                            model: root.version-options;
-                            current-index <=> root.selected-version-index;
-                            height: 34px;
-                            selected => { root.version-changed(self.current-index); }
-                        }
-                    }
-
-                    // Primary CTA / Progress / Installed controls
-                    VerticalLayout {
-                        width: 245px;
                         spacing: 4px;
                         Text {
                             text: root.installing ? root.install-stage : Tr.detail-action-label;
@@ -381,7 +384,7 @@ export component DetailView inherits Rectangle {
                                 clicked => { root.launch-clicked(); }
                             }
                             if root.asset-options.length > 0 : PxButton {
-                                horizontal-stretch: 1;
+                                horizontal-stretch: 2;
                                 label: root.install-btn-label;
                                 primary: root.has-update;
                                 px-height: 34px;
