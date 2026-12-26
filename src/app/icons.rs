@@ -3,11 +3,13 @@ use gitshelf::image_cache::{DecodedRgba, ImageCache};
 use slint::{Model, VecModel};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tokio::runtime::Runtime;
 
 pub const MAX_MEM_ICONS: usize = 320;
 pub const MAX_INLINE_IMAGES_PER_VIEW: usize = 16;
 pub const MAX_MEM_README_IMAGES: usize = 120;
+pub const NEGATIVE_IMAGE_CACHE_TTL: Duration = Duration::from_secs(30);
 
 pub struct IconMemCache {
     pub map: HashMap<String, DecodedRgba>,
@@ -375,33 +377,81 @@ pub fn apply_icons_batch_ui(
     }
 }
 
-struct ReadmeImageMemCache {
-    map: HashMap<String, Option<DecodedRgba>>,
+#[derive(Clone)]
+enum ReadmeImageEntry {
+    Loaded(DecodedRgba),
+    Failed(Instant),
+}
+
+pub(crate) struct ReadmeImageMemCache {
+    map: HashMap<String, ReadmeImageEntry>,
     order: VecDeque<String>,
 }
 
 impl ReadmeImageMemCache {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             map: HashMap::new(),
             order: VecDeque::new(),
         }
     }
 
-    fn get(&mut self, url: &str) -> Option<Option<DecodedRgba>> {
-        let val = self.map.get(url).cloned()?;
+    pub(crate) fn get(&mut self, url: &str) -> Option<Option<DecodedRgba>> {
+        match self.map.get(url).cloned()? {
+            ReadmeImageEntry::Loaded(img) => {
+                if let Some(pos) = self.order.iter().position(|k| k == url) {
+                    self.order.remove(pos);
+                    self.order.push_back(url.to_string());
+                }
+                Some(Some(img))
+            }
+            ReadmeImageEntry::Failed(at) => {
+                if at.elapsed() >= NEGATIVE_IMAGE_CACHE_TTL {
+                    self.remove_entry(url);
+                    None
+                } else {
+                    Some(None)
+                }
+            }
+        }
+    }
+
+    fn remove_entry(&mut self, url: &str) {
+        self.map.remove(url);
         if let Some(pos) = self.order.iter().position(|k| k == url) {
             self.order.remove(pos);
-            self.order.push_back(url.to_string());
         }
-        Some(val)
     }
 
-    fn contains(&self, url: &str) -> bool {
-        self.map.contains_key(url)
+    pub(crate) fn contains_valid(&mut self, url: &str) -> bool {
+        match self.map.get(url) {
+            Some(ReadmeImageEntry::Loaded(_)) => true,
+            Some(ReadmeImageEntry::Failed(at)) => {
+                if at.elapsed() >= NEGATIVE_IMAGE_CACHE_TTL {
+                    self.remove_entry(url);
+                    false
+                } else {
+                    true
+                }
+            }
+            None => false,
+        }
     }
 
-    fn insert(&mut self, url: String, val: Option<DecodedRgba>) {
+    pub(crate) fn insert(&mut self, url: String, val: Option<DecodedRgba>) {
+        let entry = match val {
+            Some(img) => ReadmeImageEntry::Loaded(img),
+            None => ReadmeImageEntry::Failed(Instant::now()),
+        };
+        self.insert_entry(url, entry);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn insert_failed_at(&mut self, url: String, at: Instant) {
+        self.insert_entry(url, ReadmeImageEntry::Failed(at));
+    }
+
+    fn insert_entry(&mut self, url: String, entry: ReadmeImageEntry) {
         if let Some(pos) = self.order.iter().position(|k| k == &url) {
             self.order.remove(pos);
         } else {
@@ -414,7 +464,19 @@ impl ReadmeImageMemCache {
             }
         }
         self.order.push_back(url.clone());
-        self.map.insert(url, val);
+        self.map.insert(url, entry);
+    }
+
+    pub(crate) fn clear_failed(&mut self) {
+        let failed_keys: Vec<String> = self
+            .map
+            .iter()
+            .filter(|(_, v)| matches!(v, ReadmeImageEntry::Failed(_)))
+            .map(|(k, _)| k.clone())
+            .collect();
+        for key in failed_keys {
+            self.remove_entry(&key);
+        }
     }
 
     fn clear(&mut self) {
@@ -448,6 +510,10 @@ impl ReadmeImageLoader {
         self.mem.lock().unwrap().get(url)
     }
 
+    pub fn clear_failed(&self) {
+        self.mem.lock().unwrap().clear_failed();
+    }
+
     pub fn clear_memory(&self) {
         self.mem.lock().unwrap().clear();
     }
@@ -455,10 +521,10 @@ impl ReadmeImageLoader {
     pub fn prefetch_urls(&self, weak: slint::Weak<MainWindow>, urls: Vec<String>) {
         let mut to_fetch = Vec::new();
         {
-            let mem = self.mem.lock().unwrap();
+            let mut mem = self.mem.lock().unwrap();
             let mut inflight = self.in_flight.lock().unwrap();
             for url in urls {
-                if url.is_empty() || mem.contains(&url) || inflight.contains(&url) {
+                if url.is_empty() || mem.contains_valid(&url) || inflight.contains(&url) {
                     continue;
                 }
                 inflight.insert(url.clone());

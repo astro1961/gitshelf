@@ -361,6 +361,7 @@ fn main() -> Result<()> {
                     w.set_detail_install_stage("".into());
                 }
                 w.set_detail_uninstalling(is_uninstalling);
+                w.set_detail_starred(false);
                 w.set_detail_star_busy(false);
                 w.set_detail_translating(false);
                 w.set_detail_channel("stable".into());
@@ -429,11 +430,11 @@ fn main() -> Result<()> {
                                 if matches {
                                     w.set_detail_readme_loading(false);
                                     w.set_status_text("ERROR".into());
-                                    if owner == AUR {
-                                        w.set_detail_asset_badge("AUR".into());
-                                        w.set_detail_install_label(lang.ui().action_no_data.into());
-                                        w.set_detail_install_target(format!("{err}").into());
-                                    }
+                                    w.set_detail_asset_badge(
+                                        if owner == AUR { "AUR" } else { "ERROR" }.into(),
+                                    );
+                                    w.set_detail_install_label(lang.ui().action_no_data.into());
+                                    w.set_detail_install_target(format!("{err}").into());
                                     w.set_toast_message(format!("{owner}: {err}").into());
                                 }
                             }
@@ -2497,6 +2498,7 @@ fn main() -> Result<()> {
     // Force-refresh open detail card
     {
         let st = state.clone();
+        let imgs = readme_images.clone();
         let loader = load_app_detail.clone();
         let toast_c = toast.clone();
         let w_weak = win.as_weak();
@@ -2504,6 +2506,7 @@ fn main() -> Result<()> {
             if let Some(w) = w_weak.upgrade() {
                 let full = w.get_selected_full_name().to_string();
                 if !full.is_empty() {
+                    imgs.clear_failed();
                     let msg = st.lock().unwrap().lang().ui().toast_refreshing_card;
                     toast_c.show(&w, msg, ToastLevel::Info);
                     loader(full);
@@ -3881,5 +3884,41 @@ mod engine_tests {
         assert!(token.is_cancelled());
         assert_eq!(state.detail_generation, gen_before.wrapping_add(1));
         assert!(state.current_app.is_none());
+    }
+
+    #[test]
+    fn readme_image_negative_cache_expires_and_clears_on_refresh() {
+        use crate::app::icons::{NEGATIVE_IMAGE_CACHE_TTL, ReadmeImageMemCache};
+        use gitshelf::image_cache::DecodedRgba;
+        use std::time::{Duration, Instant};
+
+        let mut cache = ReadmeImageMemCache::new();
+        let ok_url = "https://example.invalid/ok.png".to_string();
+        let fresh_fail = "https://example.invalid/fresh-fail.png".to_string();
+        let stale_fail = "https://example.invalid/stale-fail.png".to_string();
+
+        cache.insert(
+            ok_url.clone(),
+            Some(DecodedRgba {
+                width: 1,
+                height: 1,
+                bytes: vec![255, 255, 255, 255],
+            }),
+        );
+        cache.insert(fresh_fail.clone(), None);
+        let expired_at = Instant::now()
+            .checked_sub(NEGATIVE_IMAGE_CACHE_TTL + Duration::from_secs(1))
+            .unwrap();
+        cache.insert_failed_at(stale_fail.clone(), expired_at);
+
+        // Fresh negative entry is cached, expired negative entry is evicted on read
+        assert!(matches!(cache.get(&fresh_fail), Some(None)));
+        assert!(cache.get(&stale_fail).is_none());
+        assert!(!cache.contains_valid(&stale_fail));
+
+        // Manual refresh clears remaining negative entries while preserving valid loaded images
+        cache.clear_failed();
+        assert!(cache.get(&fresh_fail).is_none());
+        assert!(matches!(cache.get(&ok_url), Some(Some(_))));
     }
 }

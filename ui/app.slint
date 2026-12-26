@@ -232,8 +232,24 @@ export component MainWindow inherits Window {
     callback clear-cache();
     callback dismiss-toast();
 
+    init => {
+        key-scope.focus();
+    }
+
+    changed detail-open => {
+        if (root.detail-open) {
+            key-scope.focus();
+        }
+    }
+
+    changed selected-full-name => {
+        if (root.detail-open) {
+            key-scope.focus();
+        }
+    }
+
     // Global keyboard navigation (Esc closes lightbox or detail split)
-    FocusScope {
+    key-scope := FocusScope {
         width: parent.width;
         height: parent.height;
 
