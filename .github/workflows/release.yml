@@ -28,9 +28,11 @@ jobs:
             libxkbcommon-dev \
             libwayland-dev \
             libgl1-mesa-dev \
+            libgl1-mesa-dri \
             libegl1-mesa-dev \
             libx11-dev \
-            libxcb1-dev
+            libxcb1-dev \
+            xvfb
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -50,9 +52,10 @@ jobs:
 
       - name: Smoke-test first UI frame in a clean profile
         run: |
+          cargo build --locked --features screenshots
           TMP_HOME="$(mktemp -d)"
           HOME="$TMP_HOME" XDG_CONFIG_HOME="$TMP_HOME/.config" XDG_DATA_HOME="$TMP_HOME/.local/share" XDG_CACHE_HOME="$TMP_HOME/.cache" \
-            cargo run --locked --features screenshots -- --screenshot "$TMP_HOME/grid.png" --view grid --lang en
+            ./target/debug/gitshelf --screenshot "$TMP_HOME/grid.png" --view grid --lang en
           test -s "$TMP_HOME/grid.png"
           rm -rf "$TMP_HOME"
 
@@ -114,6 +117,44 @@ jobs:
           test "$VER_OUT" = "gitshelf ${GITHUB_REF_NAME#v}"
           sha256sum gitshelf-linux-x86_64.AppImage > gitshelf-linux-x86_64.AppImage.sha256
           sha256sum -c gitshelf-linux-x86_64.AppImage.sha256 gitshelf-linux-x86_64.tar.gz.sha256
+
+      - name: Smoke-test packaged artifacts in virtual X11 session
+        run: |
+          run_artifact_smoke() {
+            LABEL="$1"
+            shift
+            TMP_HOME="$(mktemp -d)"
+            VER_OUT="$(HOME="$TMP_HOME" XDG_CONFIG_HOME="$TMP_HOME/.config" XDG_DATA_HOME="$TMP_HOME/.local/share" XDG_CACHE_HOME="$TMP_HOME/.cache" "$@" --version)"
+            echo "$LABEL --version: $VER_OUT"
+            test "$VER_OUT" = "gitshelf ${GITHUB_REF_NAME#v}"
+            set +e
+            xvfb-run -a env \
+              HOME="$TMP_HOME" \
+              XDG_CONFIG_HOME="$TMP_HOME/.config" \
+              XDG_DATA_HOME="$TMP_HOME/.local/share" \
+              XDG_CACHE_HOME="$TMP_HOME/.cache" \
+              LIBGL_ALWAYS_SOFTWARE=1 \
+              SLINT_BACKEND=winit-software \
+              timeout -s INT 4s "$@"
+            RC=$?
+            set -e
+            echo "$LABEL virtual-session exit code: $RC"
+            # 0 = clean exit, 124/130/143 = terminated by timeout/SIGINT after staying alive
+            if [ "$RC" -ne 0 ] && [ "$RC" -ne 124 ] && [ "$RC" -ne 130 ] && [ "$RC" -ne 143 ]; then
+              echo "$LABEL crashed with exit code $RC" >&2
+              rm -rf "$TMP_HOME"
+              exit 1
+            fi
+            test -s "$TMP_HOME/.local/share/gitshelf/gitshelf.db"
+            rm -rf "$TMP_HOME"
+          }
+
+          UNPACK="$(mktemp -d)"
+          tar -xzf gitshelf-linux-x86_64.tar.gz -C "$UNPACK"
+          run_artifact_smoke "tar.gz" "$UNPACK/gitshelf/gitshelf"
+          rm -rf "$UNPACK"
+
+          run_artifact_smoke "AppImage" ./gitshelf-linux-x86_64.AppImage --appimage-extract-and-run
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

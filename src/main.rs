@@ -8,7 +8,7 @@ use app::icons::{IconLoader, ReadmeImageLoader};
 use app::screenshot::run_headless_screenshot;
 use app::state::{
     AppState, SHORT_FEED_PREFETCH_THRESHOLD, append_catalog_batch_ui, apply_catalog_snapshot_ui,
-    apply_feed_flags_ui, apply_readme_blocks_ui, extend_readme_blocks_ui,
+    apply_feed_flags_ui, apply_readme_chunk_ui, extend_readme_chunk_ui,
     refresh_catalog_badges_from_state, refresh_releases_ui, refresh_selected_release_assets,
     snapshot_catalog_ui, snapshot_feed_flags, to_ui_app_item, update_selected_asset_cta,
 };
@@ -123,29 +123,24 @@ fn main() -> Result<()> {
     let state_theme = state.clone();
     let readme_imgs_theme = readme_images.clone();
     let _theme_watcher = spawn_theme_watcher(move |new_theme| {
-        let active_blocks = {
-            let mut st = state_theme.lock().unwrap();
-            let light_changed = st.is_light_theme != new_theme.is_light;
-            st.is_light_theme = new_theme.is_light;
-            if light_changed && st.current_app.is_some() {
-                let expanded = st.readme_expanded_all;
-                if st.translated {
-                    st.translated_blocks.clone().map(|b| (b, expanded))
-                } else {
-                    Some((st.active_raw_blocks().to_vec(), expanded))
-                }
-            } else {
-                None
-            }
-        };
+        let st_ui = state_theme.clone();
         let weak = win_weak_theme.clone();
         let imgs = readme_imgs_theme.clone();
-        let is_light = new_theme.is_light;
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(w) = weak.upgrade() {
                 apply_theme_to_window(&w, &new_theme);
-                if let Some((blocks, expanded)) = active_blocks {
-                    apply_readme_blocks_ui(&w, &blocks, is_light, expanded, &imgs);
+                let chunk = {
+                    let mut st = st_ui.lock().unwrap();
+                    let light_changed = st.is_light_theme != new_theme.is_light;
+                    st.is_light_theme = new_theme.is_light;
+                    if light_changed && st.current_app.is_some() {
+                        Some(st.prepare_readme_initial_chunk(Some(&imgs)))
+                    } else {
+                        None
+                    }
+                };
+                if let Some(chunk) = chunk {
+                    apply_readme_chunk_ui(&w, chunk, &imgs);
                 }
             }
         });
@@ -285,6 +280,8 @@ fn main() -> Result<()> {
                 st.changelog_blocks.clear();
                 st.readme_tab = "overview".into();
                 st.readme_expanded_all = false;
+                st.readme_shown_source_count = 0;
+                st.readme_shown_images = 0;
                 st.translated = false;
                 st.translated_blocks = None;
                 let src = st.source_kind_for(&found.owner);
@@ -496,11 +493,9 @@ fn main() -> Result<()> {
                             } else {
                                 refresh_releases_ui(&w, &mut st, &imgs1);
                             }
-                            let active_blocks = st.active_raw_blocks().to_vec();
-                            let cur_light = st.is_light_theme;
-                            let expanded = st.readme_expanded_all;
+                            let chunk = st.prepare_readme_initial_chunk(Some(&imgs1));
                             drop(st);
-                            apply_readme_blocks_ui(&w, &active_blocks, cur_light, expanded, &imgs1);
+                            apply_readme_chunk_ui(&w, chunk, &imgs1);
                             w.set_detail_readme_loading(false);
                             if let Some(err_msg) = partial_error {
                                 w.set_status_text("PARTIAL ERROR".into());
@@ -525,27 +520,21 @@ fn main() -> Result<()> {
                         let imgs_tr = readme_imgs_c.clone();
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(w) = w_tr.upgrade() {
-                                let should_apply = {
+                                let chunk = {
                                     let mut st = st_tr.lock().unwrap();
                                     if st.detail_generation == detail_gen
                                         && st.readme_tab == "overview"
                                     {
                                         st.translated = true;
-                                        st.translated_blocks = Some(translated.clone());
-                                        Some((st.is_light_theme, st.readme_expanded_all))
+                                        st.translated_blocks = Some(translated);
+                                        Some(st.prepare_readme_initial_chunk(Some(&imgs_tr)))
                                     } else {
                                         None
                                     }
                                 };
-                                if let Some((cur_light, expanded)) = should_apply {
+                                if let Some(chunk) = chunk {
                                     w.set_detail_translated(true);
-                                    apply_readme_blocks_ui(
-                                        &w,
-                                        &translated,
-                                        cur_light,
-                                        expanded,
-                                        &imgs_tr,
-                                    );
+                                    apply_readme_chunk_ui(&w, chunk, &imgs_tr);
                                 }
                             }
                         });
@@ -2170,17 +2159,19 @@ fn main() -> Result<()> {
         let w_weak = win.as_weak();
         win.on_set_readme_tab(move |tab| {
             if let Some(w) = w_weak.upgrade() {
-                let (blocks, is_light) = {
+                let chunk = {
                     let mut s = st.lock().unwrap();
                     s.readme_tab = tab.to_string();
                     s.readme_expanded_all = false;
+                    s.readme_shown_source_count = 0;
+                    s.readme_shown_images = 0;
                     s.translated = false;
                     s.translated_blocks = None;
-                    (s.active_raw_blocks().to_vec(), s.is_light_theme)
+                    s.prepare_readme_initial_chunk(Some(&imgs))
                 };
                 w.set_detail_readme_tab(tab);
                 w.set_detail_translated(false);
-                apply_readme_blocks_ui(&w, &blocks, is_light, false, &imgs);
+                apply_readme_chunk_ui(&w, chunk, &imgs);
             }
         });
     }
@@ -2192,19 +2183,8 @@ fn main() -> Result<()> {
         let w_weak = win.as_weak();
         win.on_expand_all_readme(move || {
             if let Some(w) = w_weak.upgrade() {
-                let (blocks, is_light) = {
-                    let s = st.lock().unwrap();
-                    let b = if s.translated {
-                        s.translated_blocks
-                            .clone()
-                            .unwrap_or_else(|| s.active_raw_blocks().to_vec())
-                    } else {
-                        s.active_raw_blocks().to_vec()
-                    };
-                    (b, s.is_light_theme)
-                };
-                let fully_expanded = extend_readme_blocks_ui(&w, &blocks, is_light, &imgs);
-                st.lock().unwrap().readme_expanded_all = fully_expanded;
+                let chunk = st.lock().unwrap().prepare_readme_expand_chunk(Some(&imgs));
+                extend_readme_chunk_ui(&w, chunk, &imgs);
             }
         });
     }
@@ -2222,13 +2202,11 @@ fn main() -> Result<()> {
                 let mut s = st.lock().unwrap();
                 if s.translated {
                     s.translated = false;
-                    let orig = s.active_raw_blocks().to_vec();
-                    let is_light = s.is_light_theme;
-                    let expanded = s.readme_expanded_all;
+                    let chunk = s.prepare_readme_initial_chunk(Some(&imgs));
                     drop(s);
                     if let Some(w) = w_weak.upgrade() {
                         w.set_detail_translated(false);
-                        apply_readme_blocks_ui(&w, &orig, is_light, expanded, &imgs);
+                        apply_readme_chunk_ui(&w, chunk, &imgs);
                     }
                     return;
                 }
@@ -2278,7 +2256,7 @@ fn main() -> Result<()> {
                         }
                         match res {
                             Ok(blocks) => {
-                                let should_apply = {
+                                let chunk = {
                                     let mut s = st_inner.lock().unwrap();
                                     let matches_state = s
                                         .current_app
@@ -2288,21 +2266,15 @@ fn main() -> Result<()> {
                                         && s.readme_tab == target_tab;
                                     if matches_state {
                                         s.translated = true;
-                                        s.translated_blocks = Some(blocks.clone());
-                                        Some((s.is_light_theme, s.readme_expanded_all))
+                                        s.translated_blocks = Some(blocks);
+                                        Some(s.prepare_readme_initial_chunk(Some(&imgs_inner)))
                                     } else {
                                         None
                                     }
                                 };
-                                if let Some((is_light, expanded)) = should_apply {
+                                if let Some(chunk) = chunk {
                                     w.set_detail_translated(true);
-                                    apply_readme_blocks_ui(
-                                        &w,
-                                        &blocks,
-                                        is_light,
-                                        expanded,
-                                        &imgs_inner,
-                                    );
+                                    apply_readme_chunk_ui(&w, chunk, &imgs_inner);
                                 }
                             }
                             Err(e) => {
@@ -3706,6 +3678,89 @@ mod engine_tests {
         assert_eq!(
             crate::app::state::select_preferred_release_idx(&releases, None, &host, true),
             1
+        );
+    }
+
+    #[test]
+    fn readme_chunk_pagination_handles_theme_hidden_images_and_enforces_global_image_cap() {
+        use crate::app::icons::MAX_INLINE_IMAGES_PER_VIEW;
+        use gitshelf::models::{ReadmeBlock, ReadmeBlockKind};
+
+        // 210 blocks: blocks 101..180 are #gh-light-mode-only images (dark_url = ""),
+        // plus 30 visible images scattered across the whole document to test global cap.
+        let mut blocks = Vec::with_capacity(210);
+        for i in 0..210usize {
+            if (101..=180).contains(&i) {
+                blocks.push(ReadmeBlock {
+                    kind: ReadmeBlockKind::Image,
+                    level: 0,
+                    text: format!("light-only-{i}"),
+                    secondary: String::new(),
+                    url: format!("https://example.invalid/light-{i}.png"),
+                    dark_url: String::new(),
+                    checked: 0,
+                    translatable: false,
+                });
+            } else if i % 6 == 0 {
+                blocks.push(ReadmeBlock {
+                    kind: ReadmeBlockKind::Image,
+                    level: 0,
+                    text: format!("img-{i}"),
+                    secondary: String::new(),
+                    url: format!("https://example.invalid/img-{i}.png"),
+                    dark_url: format!("https://example.invalid/img-{i}.png"),
+                    checked: 0,
+                    translatable: false,
+                });
+            } else {
+                blocks.push(ReadmeBlock {
+                    kind: ReadmeBlockKind::Paragraph,
+                    level: 0,
+                    text: format!("para-{i}"),
+                    secondary: String::new(),
+                    url: String::new(),
+                    dark_url: String::new(),
+                    checked: 0,
+                    translatable: true,
+                });
+            }
+        }
+
+        let mut state = AppState::new(AppConfig::default(), Vec::new(), false);
+        state.readme_doc.overview_blocks = blocks;
+
+        let mut collected = Vec::new();
+        let mut fetched_urls = std::collections::HashSet::new();
+        let first = state.prepare_readme_initial_chunk(None);
+        for u in &first.urls_to_fetch {
+            fetched_urls.insert(u.clone());
+        }
+        for item in &first.items {
+            collected.push(item.text.to_string());
+        }
+        assert_eq!(collected.len(), 100);
+        assert_eq!(first.remaining_visible, 30);
+
+        let second = state.prepare_readme_expand_chunk(None);
+        for u in &second.urls_to_fetch {
+            fetched_urls.insert(u.clone());
+        }
+        for item in &second.items {
+            collected.push(item.text.to_string());
+        }
+        // All 130 visible blocks yielded uniquely with zero duplicates and tail intact
+        assert_eq!(second.remaining_visible, 0);
+        assert!(state.readme_expanded_all);
+        assert_eq!(collected.len(), 130);
+        let unique: std::collections::HashSet<&String> = collected.iter().collect();
+        assert_eq!(unique.len(), 130);
+        assert_eq!(collected.last().map(String::as_str), Some("para-209"));
+        // Global inline image fetch cap MUST hold across chunks (<= 16 total)
+        assert!(
+            fetched_urls.len() <= MAX_INLINE_IMAGES_PER_VIEW,
+            "fetched {} > cap {}",
+            fetched_urls.len(),
+            MAX_INLINE_IMAGES_PER_VIEW
         );
     }
 }

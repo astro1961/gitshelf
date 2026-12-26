@@ -111,6 +111,8 @@ pub struct AppState {
     pub changelog_blocks: Vec<ReadmeBlock>,
     pub readme_tab: String, // overview | changelog | full
     pub readme_expanded_all: bool,
+    pub readme_shown_source_count: usize,
+    pub readme_shown_images: usize,
     pub translated: bool,
     pub translated_blocks: Option<Vec<ReadmeBlock>>,
     pub active_install: Option<ActiveInstall>,
@@ -151,6 +153,8 @@ impl AppState {
             changelog_blocks: Vec::new(),
             readme_tab: "overview".into(),
             readme_expanded_all: false,
+            readme_shown_source_count: 0,
+            readme_shown_images: 0,
             translated: false,
             translated_blocks: None,
             active_install: None,
@@ -425,6 +429,56 @@ impl AppState {
         }
     }
 
+    pub fn active_displayed_blocks(&self) -> &[ReadmeBlock] {
+        if self.translated
+            && let Some(ref translated) = self.translated_blocks
+        {
+            return translated.as_slice();
+        }
+        self.active_raw_blocks()
+    }
+
+    pub fn prepare_readme_initial_chunk(
+        &mut self,
+        loader: Option<&ReadmeImageLoader>,
+    ) -> ReadmeChunkResult {
+        let is_light = self.is_light_theme;
+        let max_visible = (!self.readme_expanded_all).then_some(INITIAL_README_BLOCKS_LIMIT);
+        let res = build_ui_readme_blocks_chunk(
+            self.active_displayed_blocks(),
+            0,
+            max_visible,
+            is_light,
+            0,
+            loader,
+        );
+        self.readme_shown_source_count = res.next_source_offset;
+        self.readme_shown_images = res.next_shown_images;
+        self.readme_expanded_all = res.remaining_visible == 0;
+        res
+    }
+
+    pub fn prepare_readme_expand_chunk(
+        &mut self,
+        loader: Option<&ReadmeImageLoader>,
+    ) -> ReadmeChunkResult {
+        let is_light = self.is_light_theme;
+        let start = self.readme_shown_source_count;
+        let shown_images = self.readme_shown_images;
+        let res = build_ui_readme_blocks_chunk(
+            self.active_displayed_blocks(),
+            start,
+            Some(README_EXPAND_CHUNK),
+            is_light,
+            shown_images,
+            loader,
+        );
+        self.readme_shown_source_count = res.next_source_offset;
+        self.readme_shown_images = res.next_shown_images;
+        self.readme_expanded_all = res.remaining_visible == 0;
+        res
+    }
+
     pub fn find_app(&self, full_name: &str) -> Option<AppSummary> {
         if let Some(a) = self
             .feed
@@ -494,17 +548,41 @@ pub fn to_ui_app_item(
 
 pub const README_EXPAND_CHUNK: usize = 80;
 
-fn build_ui_readme_blocks_vec(
+pub struct ReadmeChunkResult {
+    pub items: Vec<UiReadmeBlock>,
+    pub urls_to_fetch: Vec<String>,
+    pub next_source_offset: usize,
+    pub next_shown_images: usize,
+    pub remaining_visible: usize,
+}
+
+fn is_readme_block_visible(b: &ReadmeBlock, is_light: bool) -> bool {
+    if b.kind == ReadmeBlockKind::Image {
+        let resolved_url = if is_light { &b.url } else { &b.dark_url };
+        !resolved_url.is_empty()
+    } else {
+        true
+    }
+}
+
+pub fn build_ui_readme_blocks_chunk(
     blocks: &[ReadmeBlock],
+    start_offset: usize,
+    max_visible: Option<usize>,
     is_light: bool,
+    shown_images: usize,
     loader: Option<&ReadmeImageLoader>,
-) -> (Vec<UiReadmeBlock>, Vec<String>) {
-    let mut items = Vec::with_capacity(blocks.len());
+) -> ReadmeChunkResult {
+    let mut idx = start_offset.min(blocks.len());
+    let cap = max_visible.unwrap_or(blocks.len().saturating_sub(idx));
+    let mut items = Vec::with_capacity(cap.min(blocks.len().saturating_sub(idx)));
     let mut urls_to_fetch = Vec::new();
     let mut seen_urls = HashSet::new();
-    let mut img_count = 0usize;
+    let mut img_count = shown_images;
 
-    for b in blocks {
+    while idx < blocks.len() && max_visible.is_none_or(|limit| items.len() < limit) {
+        let b = &blocks[idx];
+        idx += 1;
         if b.kind == ReadmeBlockKind::Image {
             let resolved_url = if is_light { &b.url } else { &b.dark_url };
             if resolved_url.is_empty() {
@@ -572,78 +650,64 @@ fn build_ui_readme_blocks_vec(
         });
     }
 
-    (items, urls_to_fetch)
+    let remaining_visible = blocks[idx..]
+        .iter()
+        .filter(|b| is_readme_block_visible(b, is_light))
+        .count();
+
+    ReadmeChunkResult {
+        items,
+        urls_to_fetch,
+        next_source_offset: idx,
+        next_shown_images: img_count,
+        remaining_visible,
+    }
 }
 
+#[cfg(feature = "screenshots")]
 pub fn to_ui_readme_blocks(
     blocks: &[ReadmeBlock],
     is_light: bool,
     loader: Option<&ReadmeImageLoader>,
 ) -> (ModelRc<UiReadmeBlock>, Vec<String>) {
-    let (items, urls) = build_ui_readme_blocks_vec(blocks, is_light, loader);
-    (ModelRc::from(Rc::new(VecModel::from(items))), urls)
+    let chunk = build_ui_readme_blocks_chunk(blocks, 0, None, is_light, 0, loader);
+    (
+        ModelRc::from(Rc::new(VecModel::from(chunk.items))),
+        chunk.urls_to_fetch,
+    )
 }
 
-pub fn apply_readme_blocks_ui(
+pub fn apply_readme_chunk_ui(
     win: &MainWindow,
-    blocks: &[ReadmeBlock],
-    is_light: bool,
-    expanded_all: bool,
+    chunk: ReadmeChunkResult,
     loader: &ReadmeImageLoader,
 ) {
-    let (visible_slice, hidden_count) =
-        if !expanded_all && blocks.len() > INITIAL_README_BLOCKS_LIMIT {
-            (
-                &blocks[..INITIAL_README_BLOCKS_LIMIT],
-                (blocks.len() - INITIAL_README_BLOCKS_LIMIT) as i32,
-            )
-        } else {
-            (blocks, 0)
-        };
-    let (model, to_fetch) = to_ui_readme_blocks(visible_slice, is_light, Some(loader));
-    win.set_detail_readme_blocks(model);
-    win.set_detail_readme_hidden_count(hidden_count);
-    if !to_fetch.is_empty() {
-        loader.prefetch_urls(win.as_weak(), to_fetch);
+    win.set_detail_readme_blocks(ModelRc::from(Rc::new(VecModel::from(chunk.items))));
+    win.set_detail_readme_hidden_count(chunk.remaining_visible as i32);
+    if !chunk.urls_to_fetch.is_empty() {
+        loader.prefetch_urls(win.as_weak(), chunk.urls_to_fetch);
     }
 }
 
 /// Appends the next chunk of README blocks via `VecModel::extend` so long documents
 /// expand smoothly without rebuilding the entire model or resetting scroll position.
-/// Returns `true` when all blocks are now visible.
-pub fn extend_readme_blocks_ui(
+pub fn extend_readme_chunk_ui(
     win: &MainWindow,
-    blocks: &[ReadmeBlock],
-    is_light: bool,
+    chunk: ReadmeChunkResult,
     loader: &ReadmeImageLoader,
-) -> bool {
-    let model = win.get_detail_readme_blocks();
-    let shown = model.row_count();
-    if shown >= blocks.len() {
-        win.set_detail_readme_hidden_count(0);
-        return true;
-    }
-    let next_end = (shown + README_EXPAND_CHUNK).min(blocks.len());
-    let (new_items, to_fetch) =
-        build_ui_readme_blocks_vec(&blocks[shown..next_end], is_light, Some(loader));
-    if let Some(vec_model) = model.as_any().downcast_ref::<VecModel<UiReadmeBlock>>() {
-        vec_model.extend(new_items);
-    } else {
-        let (full_model, full_fetch) =
-            to_ui_readme_blocks(&blocks[..next_end], is_light, Some(loader));
-        win.set_detail_readme_blocks(full_model);
-        if !full_fetch.is_empty() {
-            loader.prefetch_urls(win.as_weak(), full_fetch);
+) {
+    if !chunk.items.is_empty() {
+        let model = win.get_detail_readme_blocks();
+        if let Some(vec_model) = model.as_any().downcast_ref::<VecModel<UiReadmeBlock>>() {
+            vec_model.extend(chunk.items);
+        } else {
+            win.set_detail_readme_blocks(ModelRc::from(Rc::new(VecModel::from(chunk.items))));
         }
-        win.set_detail_readme_hidden_count((blocks.len() - next_end) as i32);
-        return next_end >= blocks.len();
     }
-    let remaining = (blocks.len() - next_end) as i32;
-    win.set_detail_readme_hidden_count(remaining);
-    if !to_fetch.is_empty() {
-        loader.prefetch_urls(win.as_weak(), to_fetch);
+    win.set_detail_readme_hidden_count(chunk.remaining_visible as i32);
+    if !chunk.urls_to_fetch.is_empty() {
+        loader.prefetch_urls(win.as_weak(), chunk.urls_to_fetch);
     }
-    remaining == 0
 }
 
 pub struct FeedFlagsSnapshot {
@@ -1079,13 +1143,8 @@ pub fn refresh_selected_release_assets(
         state.ranked_assets.clear();
         state.changelog_blocks.clear();
         if state.readme_tab == "changelog" {
-            apply_readme_blocks_ui(
-                win,
-                &[],
-                state.is_light_theme,
-                state.readme_expanded_all,
-                readme_images,
-            );
+            let chunk = state.prepare_readme_initial_chunk(Some(readme_images));
+            apply_readme_chunk_ui(win, chunk, readme_images);
         }
         win.set_detail_assets(ModelRc::from(Rc::new(VecModel::<SharedString>::default())));
         let has_prerelease =
@@ -1143,13 +1202,8 @@ pub fn refresh_selected_release_assets(
         let parsed = parse_readme(&rel.body, &ctx);
         state.changelog_blocks = parsed.full_blocks;
         if state.readme_tab == "changelog" {
-            apply_readme_blocks_ui(
-                win,
-                &state.changelog_blocks,
-                state.is_light_theme,
-                state.readme_expanded_all,
-                readme_images,
-            );
+            let chunk = state.prepare_readme_initial_chunk(Some(readme_images));
+            apply_readme_chunk_ui(win, chunk, readme_images);
         }
     }
 

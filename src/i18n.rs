@@ -617,8 +617,8 @@ const EN_STRINGS: UiStrings = UiStrings {
     readme_empty: "No description available for this section.",
     readme_zoom: "[ ZOOM ]",
     readme_loading_image: "⟳ Loading image",
-    readme_expand_prefix: "↓ SHOW REMAINING README (",
-    readme_expand_suffix: " MORE BLOCKS)",
+    readme_expand_prefix: "↓ SHOW MORE (+80 · LEFT: ",
+    readme_expand_suffix: " BLOCKS)",
 
     settings_title: "[ SETTINGS ]",
     settings_tokens_hint: "Tokens are stored locally in ~/.config/gitshelf/config.toml (chmod 0600)",
@@ -820,7 +820,7 @@ const RU_STRINGS: UiStrings = UiStrings {
     readme_empty: "Описание отсутствует для данного раздела.",
     readme_zoom: "[ УВЕЛИЧИТЬ ]",
     readme_loading_image: "⟳ Загрузка изображения",
-    readme_expand_prefix: "↓ ПОКАЗАТЬ ОСТАЛЬНОЙ README (ЕЩЁ ",
+    readme_expand_prefix: "↓ ПОКАЗАТЬ ЕЩЁ +80 (ОСТАЛОСЬ ",
     readme_expand_suffix: " БЛОКОВ)",
 
     settings_title: "[ НАСТРОЙКИ ]",
@@ -1023,7 +1023,7 @@ const UA_STRINGS: UiStrings = UiStrings {
     readme_empty: "Опис відсутній для цього розділу.",
     readme_zoom: "[ ЗБІЛЬШИТИ ]",
     readme_loading_image: "⟳ Завантаження зображення",
-    readme_expand_prefix: "↓ ПОКАЗАТИ РЕШТУ README (ЩЕ ",
+    readme_expand_prefix: "↓ ПОКАЗАТИ ЩЕ +80 (ЗАЛИШИЛОСЬ ",
     readme_expand_suffix: " БЛОКІВ)",
 
     settings_title: "[ НАЛАШТУВАННЯ ]",
@@ -1226,7 +1226,7 @@ const ZH_STRINGS: UiStrings = UiStrings {
     readme_empty: "该部分暂无内容。",
     readme_zoom: "[ 放大 ]",
     readme_loading_image: "⟳ 正在加载图片",
-    readme_expand_prefix: "↓ 展开剩余 README（还有 ",
+    readme_expand_prefix: "↓ 加载更多 +80（剩余 ",
     readme_expand_suffix: " 个区块）",
 
     settings_title: "[ 设置 ]",
