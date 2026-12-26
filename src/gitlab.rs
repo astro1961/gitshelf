@@ -516,12 +516,11 @@ impl GitLab {
     /// when standard releases contain no downloadable assets.
     pub async fn releases_with_generic(&self, owner: &str, repo: &str) -> Result<Vec<ReleaseInfo>> {
         let mut releases = self.releases(owner, repo).await?;
-        let has_assets = releases.iter().any(|r| !r.assets.is_empty());
-        if !has_assets
+        if !releases.iter().any(|r| !r.assets.is_empty())
             && let Ok(project) = self.project(owner, repo)
-            && let Ok(Some(pkg_rel)) = self.fetch_generic_package_release(&project).await
+            && let Ok(pkg_rel) = self.fetch_generic_package_release(&project).await
         {
-            releases.push(pkg_rel);
+            merge_generic_package_release(&mut releases, pkg_rel);
         }
         Ok(releases)
     }
@@ -534,6 +533,9 @@ impl GitLab {
             )))
             .send()
             .await?;
+        if resp.status().is_server_error() || resp.status() == StatusCode::TOO_MANY_REQUESTS {
+            anyhow::bail!("GitLab Generic Packages HTTP {}", resp.status().as_u16());
+        }
         if !resp.status().is_success() {
             return Ok(None);
         }
@@ -548,6 +550,14 @@ impl GitLab {
             )
             .send()
             .await?;
+        if files_resp.status().is_server_error()
+            || files_resp.status() == StatusCode::TOO_MANY_REQUESTS
+        {
+            anyhow::bail!(
+                "GitLab Generic Package files HTTP {}",
+                files_resp.status().as_u16()
+            );
+        }
         if !files_resp.status().is_success() {
             return Ok(None);
         }
@@ -620,6 +630,9 @@ impl GitLab {
                 .await?;
             if resp.status() == StatusCode::NOT_FOUND {
                 continue;
+            }
+            if resp.status().is_server_error() || resp.status() == StatusCode::TOO_MANY_REQUESTS {
+                anyhow::bail!("GitLab README HTTP {}", resp.status().as_u16());
             }
             if resp.status().is_success() {
                 return Ok(resp.text().await?);
@@ -834,6 +847,7 @@ impl SourceProvider for GitLab {
             self.is_starred(&app.owner, &app.repo)
         );
 
+        let meta_err = meta_res.as_ref().err().map(ToString::to_string);
         let (summary, readme_url) = match meta_res {
             Ok(proj) => {
                 let ru = proj.readme_url.clone();
@@ -842,26 +856,47 @@ impl SourceProvider for GitLab {
             Err(_) => (app.clone(), None),
         };
 
-        let readme = self
+        let readme_res = self
             .readme(&project_url, &summary.default_branch, readme_url.as_deref())
-            .await
-            .unwrap_or_default();
+            .await;
+
+        if meta_err.is_some()
+            && readme_res.is_err()
+            && let Err(rel_err) = releases_res
+        {
+            return Err(rel_err.context(format!(
+                "Не удалось загрузить карточку {}/{}",
+                app.owner, app.repo
+            )));
+        }
+
+        let partial_error = match (&releases_res, &meta_err, &readme_res) {
+            (Err(e), _, _) => Some(e.to_string()),
+            (_, Some(e), _) => Some(e.clone()),
+            (_, _, Err(e)) => Some(e.to_string()),
+            _ => None,
+        };
 
         let mut releases = releases_res.unwrap_or_default();
-        if let Ok(Some(pkg_rel)) = pkg_res {
-            let already_has_assets = releases.first().is_some_and(|r| !r.assets.is_empty());
-            if !already_has_assets {
-                releases.push(pkg_rel);
-            }
+        if let Ok(pkg_rel) = pkg_res {
+            merge_generic_package_release(&mut releases, pkg_rel);
         }
 
         Ok(Details {
             app: summary,
-            readme,
+            readme: readme_res.unwrap_or_default(),
             releases,
             starred: starred_res.unwrap_or(false),
-            partial_error: None,
+            partial_error,
         })
+    }
+}
+
+fn merge_generic_package_release(releases: &mut Vec<ReleaseInfo>, pkg_rel: Option<ReleaseInfo>) {
+    if let Some(pkg) = pkg_rel
+        && !releases.iter().any(|r| !r.assets.is_empty())
+    {
+        releases.push(pkg);
     }
 }
 
@@ -870,6 +905,7 @@ impl GitLab {
         let cache_key = format!("gitlab:v1:detail:{}", app.full_name().to_ascii_lowercase());
         if let Ok(Some(raw)) = db.get_search_cache_async(cache_key.clone(), 300).await
             && let Ok(mut cached) = serde_json::from_str::<Details>(&raw)
+            && cached.partial_error.is_none()
         {
             if self.has_token() {
                 cached.starred = self
@@ -880,7 +916,9 @@ impl GitLab {
             return Ok(cached);
         }
         let details = self.fetch_details(app).await?;
-        if let Ok(raw) = serde_json::to_string(&details) {
+        if details.partial_error.is_none()
+            && let Ok(raw) = serde_json::to_string(&details)
+        {
             let _ = db.put_search_cache_async(cache_key, raw).await;
         }
         Ok(details)
@@ -1106,6 +1144,105 @@ mod tests {
             err.contains("requires [User: Read]"),
             "unexpected error: {err}"
         );
+    }
+
+    #[tokio::test]
+    async fn transient_503_not_cached_and_generic_pkg_checks_all_releases() {
+        let server = MockServer::start().await;
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = StoreDb::open(&dir.path().join("gitlab.db")).unwrap();
+        let lab = GitLab {
+            host: "git.example.org".into(),
+            api_root: format!("{}/api/v4", server.uri()),
+            api: format!("{}/api/v4/projects", server.uri()),
+            token: None,
+        };
+        let summary = AppSummary {
+            owner: "git.example.org/team".into(),
+            repo: "tool".into(),
+            name: "tool".into(),
+            description: String::new(),
+            category: "utils".into(),
+            platforms: vec!["linux".into()],
+            stars: 5,
+            forks: 0,
+            open_issues: 0,
+            downloads: 0,
+            latest_version: String::new(),
+            best_format: String::new(),
+            license: "MIT".into(),
+            pushed_at: String::new(),
+            default_branch: "main".into(),
+            is_new: false,
+            avatar_url: String::new(),
+        };
+
+        // First request: project OK, README OK, releases 503 -> partial_error set & NOT cached
+        Mock::given(method("GET"))
+            .and(path("/api/v4/projects/team%2Ftool"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "name": "tool",
+                "path_with_namespace": "team/tool",
+                "default_branch": "main",
+                "star_count": 5,
+                "forks_count": 0
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(
+                "/api/v4/projects/team%2Ftool/repository/files/README.md/raw",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_string("# Tool"))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v4/projects/team%2Ftool/releases"))
+            .respond_with(ResponseTemplate::new(503))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v4/projects/team%2Ftool/packages"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                {"id": 99, "name": "pkg", "version": "0.1.0"}
+            ])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(
+                "/api/v4/projects/team%2Ftool/packages/99/package_files",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                {"id": 1, "file_name": "pkg-0.1.0.AppImage", "size": 100}
+            ])))
+            .mount(&server)
+            .await;
+
+        let partial = lab.fetch_details_cached(&db, &summary).await.unwrap();
+        assert!(partial.partial_error.is_some());
+
+        // Second request: releases recovers with v2.0 (empty) + v1.0 (has asset).
+        // Because v1.0 has an asset, generic package must NOT be appended (consistent with releases_with_generic).
+        Mock::given(method("GET"))
+            .and(path("/api/v4/projects/team%2Ftool/releases"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                {"tag_name": "v2.0", "name": "v2.0", "released_at": "2026-12-02T00:00:00Z", "assets": {"links": []}},
+                {"tag_name": "v1.0", "name": "v1.0", "released_at": "2026-12-01T00:00:00Z", "assets": {"links": [
+                    {"id": 7, "url": "https://git.example.org/tool-v1.0-x86_64.AppImage", "direct_asset_url": "https://git.example.org/tool-v1.0-x86_64.AppImage"}
+                ]}}
+            ])))
+            .mount(&server)
+            .await;
+
+        let recovered = lab.fetch_details_cached(&db, &summary).await.unwrap();
+        assert!(
+            recovered.partial_error.is_none(),
+            "unexpected partial_error: {:?}",
+            recovered.partial_error
+        );
+        assert_eq!(recovered.releases.len(), 2);
+        assert!(recovered.releases.iter().all(|r| r.tag_name != "0.1.0"));
     }
 
     #[tokio::test]

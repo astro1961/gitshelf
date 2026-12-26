@@ -977,6 +977,32 @@ pub fn refresh_catalog_badges_from_state(
     }
 }
 
+pub fn select_preferred_release_idx(
+    filtered: &[ReleaseInfo],
+    installed: Option<&InstalledApp>,
+    host: &HostEnv,
+    hide_foreign: bool,
+) -> usize {
+    if filtered.is_empty() {
+        return 0;
+    }
+    let has_compatible = |r: &ReleaseInfo| {
+        select_release_assets(&r.assets, host, hide_foreign, false)
+            .iter()
+            .any(is_direct_managed_install)
+    };
+    if let Some(inst) = installed
+        && inst.has_update()
+        && !inst.latest_available.is_empty()
+        && let Some(idx) = filtered.iter().position(|r| {
+            r.tag_name.eq_ignore_ascii_case(&inst.latest_available) && has_compatible(r)
+        })
+    {
+        return idx;
+    }
+    filtered.iter().position(has_compatible).unwrap_or(0)
+}
+
 pub fn refresh_releases_ui(
     win: &MainWindow,
     state: &mut AppState,
@@ -1007,9 +1033,17 @@ pub fn refresh_releases_ui(
         .collect();
 
     state.filtered_releases = filtered;
-    state.selected_release_idx = state
-        .selected_release_idx
-        .min(state.filtered_releases.len().saturating_sub(1));
+    let installed = state.current_app.as_ref().and_then(|app| {
+        state
+            .installed_map
+            .get(&app.full_name().to_ascii_lowercase())
+    });
+    state.selected_release_idx = select_preferred_release_idx(
+        &state.filtered_releases,
+        installed,
+        &state.host,
+        state.config.install.hide_foreign_linux_pkgs,
+    );
 
     let ver_opts: Vec<SharedString> = state
         .filtered_releases

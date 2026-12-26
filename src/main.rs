@@ -3641,4 +3641,71 @@ mod engine_tests {
         assert_eq!(visible[0].name, "Green Upd");
         assert_eq!(visible[1].name, "Green");
     }
+
+    #[test]
+    fn preferred_release_matches_update_tag_skipping_empty_newer_release() {
+        use gitshelf::asset_ranker::{HostEnv, LinuxDistro};
+        use gitshelf::models::{InstalledApp, ReleaseAsset, ReleaseInfo};
+
+        let host = HostEnv {
+            distro: LinuxDistro::Arch,
+            arch: "x86_64".into(),
+        };
+        let mk_rel = |tag: &str, assets: Vec<ReleaseAsset>| ReleaseInfo {
+            id: 1,
+            tag_name: tag.into(),
+            name: tag.into(),
+            body: String::new(),
+            prerelease: false,
+            draft: false,
+            published_at: String::new(),
+            html_url: String::new(),
+            assets,
+        };
+        let appimage = ReleaseAsset {
+            id: 10,
+            name: "app-2.0-x86_64.AppImage".into(),
+            size: 1024,
+            download_count: 1,
+            browser_download_url: "https://example.invalid/app-2.0.AppImage".into(),
+            content_type: "application/octet-stream".into(),
+            digest: None,
+        };
+        let releases = vec![
+            mk_rel("v3.0.0", vec![]),
+            mk_rel("v2.0.0", vec![appimage.clone()]),
+            mk_rel("v1.0.0", vec![appimage]),
+        ];
+        let installed = InstalledApp {
+            full_name: "acme/app".into(),
+            name: "app".into(),
+            version: "v1.0.0".into(),
+            asset_id: 1,
+            asset_name: "app-1.0.AppImage".into(),
+            install_kind: "AppImage".into(),
+            exec_path: "/tmp/app".into(),
+            desktop_path: String::new(),
+            files: vec![],
+            installed_at: String::new(),
+            latest_available: "v2.0.0".into(),
+            description: String::new(),
+            avatar_url: String::new(),
+        };
+
+        // Must pick v2.0.0 (index 1) instead of empty v3.0.0 (index 0)
+        assert_eq!(
+            crate::app::state::select_preferred_release_idx(
+                &releases,
+                Some(&installed),
+                &host,
+                true
+            ),
+            1
+        );
+        // Even without an installed entry, picks first compatible release (v2.0.0)
+        assert_eq!(
+            crate::app::state::select_preferred_release_idx(&releases, None, &host, true),
+            1
+        );
+    }
 }

@@ -863,6 +863,15 @@ impl GitHubClient {
                                     Outcome::UpToDate
                                 }
                             } else {
+                                if app.has_update() {
+                                    let _ = self
+                                        .db
+                                        .set_latest_available_async(
+                                            app.full_name.clone(),
+                                            app.version.clone(),
+                                        )
+                                        .await;
+                                }
                                 Outcome::UpToDate
                             }
                         }
@@ -1672,5 +1681,73 @@ mod tests {
         assert_eq!(cached.releases.len(), 1);
         assert_eq!(cached.releases[0].tag_name, "v1.0.0");
         assert_eq!(cached.readme, "# Cached README");
+    }
+
+    #[tokio::test]
+    async fn stale_update_cleared_after_asset_removal_but_kept_on_network_error() {
+        let server = MockServer::start().await;
+        let dir = TempDir::new().unwrap();
+        let db = StoreDb::open(&dir.path().join("updates.db")).unwrap();
+
+        let installed = crate::models::InstalledApp {
+            full_name: "acme/recalled".into(),
+            name: "recalled".into(),
+            version: "v1.0.0".into(),
+            asset_id: 1,
+            asset_name: "recalled-x86_64.AppImage".into(),
+            install_kind: "appimage".into(),
+            exec_path: "/tmp/recalled".into(),
+            desktop_path: String::new(),
+            files: vec![],
+            installed_at: "2026-01-01T00:00:00Z".into(),
+            latest_available: "v2.0.0".into(),
+            description: String::new(),
+            avatar_url: String::new(),
+        };
+        db.upsert_installed(&installed).unwrap();
+        assert!(
+            db.get_installed("acme/recalled")
+                .unwrap()
+                .unwrap()
+                .has_update()
+        );
+
+        // 1. Network / 503 error must preserve previously known latest_available
+        Mock::given(method("GET"))
+            .and(path("/repos/acme/recalled/releases"))
+            .respond_with(ResponseTemplate::new(503))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+
+        let gh = GitHubClient::with_bases(db.clone(), None, &server.uri(), &server.uri()).unwrap();
+        let cfg = crate::config::AppConfig::default();
+        let err_sum = gh
+            .check_updates_for_installed_with_config(&cfg)
+            .await
+            .unwrap();
+        assert_eq!(err_sum.failed, 1);
+        assert_eq!(err_sum.checked, 0);
+        let after_err = db.get_installed("acme/recalled").unwrap().unwrap();
+        assert_eq!(after_err.latest_available, "v2.0.0");
+        assert!(after_err.has_update());
+
+        // 2. Successful HTTP 200 with empty releases must clear stale update candidate
+        Mock::given(method("GET"))
+            .and(path("/repos/acme/recalled/releases"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("[]"))
+            .mount(&server)
+            .await;
+
+        let ok_sum = gh
+            .check_updates_for_installed_with_config(&cfg)
+            .await
+            .unwrap();
+        assert_eq!(ok_sum.checked, 1);
+        assert_eq!(ok_sum.failed, 0);
+        assert_eq!(ok_sum.updates, 0);
+        let after_ok = db.get_installed("acme/recalled").unwrap().unwrap();
+        assert_eq!(after_ok.latest_available, "v1.0.0");
+        assert!(!after_ok.has_update());
     }
 }
