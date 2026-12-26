@@ -128,6 +128,41 @@ pub fn build_github_search_plan(
         };
         let supports_star_cursor = sort == "stars";
         let mut q = trimmed.to_string();
+        let lower_q = trimmed.to_ascii_lowercase();
+        let has_repo_or_owner_qual =
+            lower_q.contains("repo:") || lower_q.contains("user:") || lower_q.contains("org:");
+        if !has_repo_or_owner_qual && !lower_q.contains("topic:") {
+            match filter.platform.as_str() {
+                "linux" => q.push_str(" topic:linux"),
+                "windows" => q.push_str(" topic:windows"),
+                "macos" => q.push_str(" topic:macos"),
+                "android" => q.push_str(" topic:android"),
+                _ => {}
+            }
+        }
+        let existing_bool_ops = trimmed
+            .split_whitespace()
+            .filter(|tok| matches!(*tok, "OR" | "NOT") || tok.starts_with('-'))
+            .count();
+        let category_clause = match filter.category.as_str() {
+            "ai" => Some(("ai OR llm OR ollama", 2usize)),
+            "dev" => Some(("cli OR terminal OR editor", 2)),
+            "privacy" => Some(("privacy OR vpn OR password", 2)),
+            "network" => Some(("network OR torrent OR remote-desktop OR proxy", 3)),
+            "media" => Some(("video OR audio OR music OR player", 3)),
+            "games" => Some(("game OR gaming OR emulator OR launcher", 3)),
+            "reading" => Some(("notes OR markdown OR ebook OR reader", 3)),
+            "social" => Some(("chat OR matrix OR telegram OR messenger", 3)),
+            "utils" => Some(("utility OR file-manager OR monitor OR launcher", 3)),
+            _ => None,
+        };
+        if !has_repo_or_owner_qual
+            && let Some((clause, ops)) = category_clause
+            && existing_bool_ops + ops <= 4
+        {
+            q.push(' ');
+            q.push_str(clause);
+        }
         if supports_star_cursor && let Some(max_stars) = star_cursor {
             q.push_str(&format!(" stars:0..{max_stars}"));
         }
@@ -574,5 +609,44 @@ mod tests {
             dcur.advance_search_page(&disc, false, true, SEARCH_PER_PAGE, 1, Some(10), false);
         }
         assert!(!dcur.has_more);
+    }
+
+    #[test]
+    fn github_live_text_search_applies_platform_and_category_within_operator_budget() {
+        let linux_games = CatalogFilter {
+            query: "demo".into(),
+            platform: "linux".into(),
+            category: "games".into(),
+            ..Default::default()
+        };
+        let win_dev = CatalogFilter {
+            query: "demo".into(),
+            platform: "windows".into(),
+            category: "dev".into(),
+            ..Default::default()
+        };
+        let p_lg = build_github_search_plan(&linux_games, true, None).unwrap();
+        let p_wd = build_github_search_plan(&win_dev, true, None).unwrap();
+        assert_ne!(p_lg.query, p_wd.query);
+        assert!(p_lg.query.contains("topic:linux"));
+        assert!(p_lg.query.contains("game OR gaming"));
+        assert!(p_wd.query.contains("topic:windows"));
+        assert!(p_wd.query.contains("cli OR terminal"));
+
+        // Must stay within GitHub's boolean operator cap (<= 4) even if user supplies ORs
+        let heavy_user = CatalogFilter {
+            query: "foo OR bar OR baz".into(),
+            platform: "linux".into(),
+            category: "games".into(),
+            ..Default::default()
+        };
+        let p_heavy = build_github_search_plan(&heavy_user, true, None).unwrap();
+        assert!(p_heavy.query.contains("topic:linux"));
+        let bool_ops = p_heavy
+            .query
+            .split_whitespace()
+            .filter(|t| matches!(*t, "OR" | "NOT") || t.starts_with('-'))
+            .count();
+        assert!(bool_ops <= 4, "too many boolean ops: {}", p_heavy.query);
     }
 }

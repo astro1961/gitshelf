@@ -132,6 +132,7 @@ export component MainWindow inherits Window {
     in-out property <bool> detail-has-update: false;
     in-out property <string> detail-installed-version: "";
     in-out property <bool> detail-installing: false;
+    in-out property <bool> detail-uninstalling: false;
     in-out property <float> detail-install-progress: 0.0;
     in-out property <string> detail-install-stage: "";
 
@@ -591,6 +592,7 @@ export component MainWindow inherits Window {
                                 has-update: root.detail-has-update;
                                 installed-version: root.detail-installed-version;
                                 installing: root.detail-installing;
+                                uninstalling: root.detail-uninstalling;
                                 install-progress: root.detail-install-progress;
                                 install-stage: root.detail-install-stage;
 

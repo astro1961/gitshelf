@@ -27,14 +27,14 @@ pub async fn run_news_refresh(
         tracing::warn!("Не удалось проверить новинки: {err}");
         return;
     }
-    let viewing = state.lock().unwrap().filter.nav_section == "new";
-    let pending = match db.unread_news_async(viewing).await {
+    let pending = match db.unread_news_async(false).await {
         Ok(rows) => rows,
         Err(err) => {
             tracing::warn!("Не удалось прочитать новинки: {err}");
             return;
         }
     };
+    let db_c = db.clone();
     let state_c = state.clone();
     let icons_c = icons.clone();
     let rt_c = rt.clone();
@@ -42,6 +42,7 @@ pub async fn run_news_refresh(
     let _ = slint::invoke_from_event_loop(move || {
         let Some(w) = weak_c.upgrade() else { return };
         let mut s = state_c.lock().unwrap();
+        let viewing = s.filter.nav_section == "new";
         let before = s.feed.remote_apps.len();
         s.apply_unread_news(pending, viewing);
         let lang = s.lang();
@@ -49,6 +50,14 @@ pub async fn run_news_refresh(
             .then(|| snapshot_catalog_ui(&s, Some(&icons_c)));
         let notifications = snapshot.is_none().then(|| snapshot_notifications(&s));
         drop(s);
+        if viewing {
+            let db_mark = db_c.clone();
+            rt_c.spawn(async move {
+                if let Err(err) = db_mark.unread_news_async(true).await {
+                    tracing::warn!("Не удалось отметить новинки прочитанными: {err}");
+                }
+            });
+        }
         if let Some(snapshot) = snapshot {
             apply_catalog_snapshot_ui(&w, snapshot, Some((&icons_c, &rt_c)));
         } else if let Some(notifications) = notifications {

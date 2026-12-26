@@ -479,7 +479,20 @@ impl AppState {
         res
     }
 
+    pub fn close_detail(&mut self) {
+        if let Some(prev) = self.detail_cancel.take() {
+            prev.cancel();
+        }
+        self.detail_generation = self.detail_generation.wrapping_add(1);
+        self.current_app = None;
+    }
+
     pub fn find_app(&self, full_name: &str) -> Option<AppSummary> {
+        if let Some(ref cur) = self.current_app
+            && cur.full_name().eq_ignore_ascii_case(full_name)
+        {
+            return Some(cur.clone());
+        }
         if let Some(a) = self
             .feed
             .remote_apps

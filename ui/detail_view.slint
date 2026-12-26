@@ -50,6 +50,7 @@ export component DetailView inherits Rectangle {
     in property <bool> has-update: false;
     in property <string> installed-version: "";
     in property <bool> installing: false;
+    in property <bool> uninstalling: false;
     in property <float> install-progress: 0.0;
     in property <string> install-stage: "";
 
@@ -380,6 +381,7 @@ export component DetailView inherits Rectangle {
                                 horizontal-stretch: 1;
                                 label: Tr.detail-open-btn;
                                 success: true;
+                                enabled: !root.uninstalling;
                                 px-height: 34px;
                                 clicked => { root.launch-clicked(); }
                             }
@@ -387,12 +389,14 @@ export component DetailView inherits Rectangle {
                                 horizontal-stretch: 2;
                                 label: root.install-btn-label;
                                 primary: root.has-update;
+                                enabled: !root.uninstalling;
                                 px-height: 34px;
                                 clicked => { root.install-clicked(); }
                             }
                             PxButton {
-                                label: Tr.detail-uninstall-btn;
+                                label: root.uninstalling ? (Tr.detail-uninstall-btn + "…") : Tr.detail-uninstall-btn;
                                 danger: true;
+                                enabled: !root.uninstalling;
                                 px-height: 34px;
                                 clicked => { root.uninstall-clicked(); }
                             }

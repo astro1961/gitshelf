@@ -289,10 +289,19 @@ fn main() -> Result<()> {
             };
 
             if let Some(w) = weak.upgrade() {
-                let (inst_present, inst_update, inst_ver, lang, host_hdr, active_inst) = {
+                let (
+                    inst_present,
+                    inst_update,
+                    inst_ver,
+                    lang,
+                    host_hdr,
+                    active_inst,
+                    is_uninstalling,
+                ) = {
                     let st = state.lock().unwrap();
                     let lang = st.lang();
-                    let inst = st.installed_map.get(&app.full_name().to_lowercase());
+                    let key_lower = app.full_name().to_lowercase();
+                    let inst = st.installed_map.get(&key_lower);
                     (
                         inst.is_some(),
                         inst.map(|i| i.has_update()).unwrap_or(false),
@@ -300,6 +309,7 @@ fn main() -> Result<()> {
                         lang,
                         lang.format_asset_header_for_host(&st.host.label()),
                         st.active_install_for(&app.full_name()).cloned(),
+                        st.active_uninstalls.contains(&key_lower),
                     )
                 };
                 let initial_plats: Vec<SharedString> = app
@@ -350,6 +360,7 @@ fn main() -> Result<()> {
                     w.set_detail_install_progress(0.0);
                     w.set_detail_install_stage("".into());
                 }
+                w.set_detail_uninstalling(is_uninstalling);
                 w.set_detail_star_busy(false);
                 w.set_detail_translating(false);
                 w.set_detail_channel("stable".into());
@@ -1066,11 +1077,13 @@ fn main() -> Result<()> {
                 w.set_active_nav(nav.clone());
                 update_waybar_provider_badge(&w, &nav_str, gh_c.rate_limit());
                 if nav_str == "settings" {
+                    st.lock().unwrap().close_detail();
                     w.set_detail_open(false);
                     return;
                 }
-                let (snap, should_fetch) = {
+                let (snap, should_fetch, feed_gen) = {
                     let mut s = st.lock().unwrap();
+                    s.close_detail();
                     if matches!(nav_str.as_str(), "aur" | "flathub")
                         && !matches!(s.filter.platform.as_str(), "all" | "linux")
                     {
@@ -1087,7 +1100,7 @@ fn main() -> Result<()> {
                     let fetch = matches!(nav_str.as_str(), "starred" | "new")
                         || (s.feed.cursor.has_more
                             && snap.items.len() < SHORT_FEED_PREFETCH_THRESHOLD);
-                    (snap, fetch)
+                    (snap, fetch, s.feed.generation)
                 };
                 w.set_detail_open(false);
                 apply_catalog_snapshot_ui(&w, snap, Some((&ic, &rt_c)));
@@ -1098,13 +1111,14 @@ fn main() -> Result<()> {
                     let rt_bg = rt_c.clone();
                     let w_bg = w_weak.clone();
                     rt_c.spawn(async move {
-                        let res = db_bg.unread_news_async(true).await;
+                        let res = db_bg.unread_news_async(false).await;
                         let _ = slint::invoke_from_event_loop(move || {
                             let Some(w) = w_bg.upgrade() else { return };
                             match res {
                                 Ok(pending) => {
                                     let mut s = st_bg.lock().unwrap();
-                                    let still_new = s.filter.nav_section == "new";
+                                    let still_new = s.filter.nav_section == "new"
+                                        && s.feed.generation == feed_gen;
                                     let before = s.feed.remote_apps.len();
                                     s.apply_unread_news(pending, still_new);
                                     let snap = (still_new && s.feed.remote_apps.len() != before)
@@ -1113,6 +1127,23 @@ fn main() -> Result<()> {
                                         .is_none()
                                         .then(|| crate::app::state::snapshot_notifications(&s));
                                     drop(s);
+                                    if still_new {
+                                        let db_mark = db_bg.clone();
+                                        let w_mark = w_bg.clone();
+                                        rt_bg.spawn(async move {
+                                            if let Err(err) = db_mark.unread_news_async(true).await
+                                            {
+                                                let _ = slint::invoke_from_event_loop(move || {
+                                                    if let Some(w) = w_mark.upgrade() {
+                                                        w.set_toast_message(
+                                                            format!("Не удалось сохранить просмотр: {err}")
+                                                                .into(),
+                                                        );
+                                                    }
+                                                });
+                                            }
+                                        });
+                                    }
                                     if let Some(snap) = snap {
                                         apply_catalog_snapshot_ui(&w, snap, Some((&ic_bg, &rt_bg)));
                                     } else if let Some(notifs) = notifs {
@@ -1121,7 +1152,7 @@ fn main() -> Result<()> {
                                 }
                                 Err(err) => {
                                     w.set_toast_message(
-                                        format!("Не удалось сохранить просмотр: {err}").into(),
+                                        format!("Не удалось прочитать новинки: {err}").into(),
                                     );
                                 }
                             }
@@ -1398,10 +1429,22 @@ fn main() -> Result<()> {
                 return;
             }
 
-            if !matches!(
-                st.lock().unwrap().filter.nav_section.as_str(),
-                "aur" | "flathub" | "forge" | "gitlab"
-            ) && let Some((owner, repo)) = GitHubClient::parse_repo_input(&query)
+            let nav_now = st.lock().unwrap().filter.nav_section.clone();
+            if matches!(nav_now.as_str(), "installed" | "starred") {
+                let snap = {
+                    let mut s = st.lock().unwrap();
+                    s.filter.query = query;
+                    s.feed.scroll_reset_seq = s.feed.scroll_reset_seq.wrapping_add(1);
+                    snapshot_catalog_ui(&s, Some(&ic_c))
+                };
+                if let Some(w) = w_weak.upgrade() {
+                    apply_catalog_snapshot_ui(&w, snap, Some((&ic_c, &rt_c)));
+                }
+                return;
+            }
+
+            if !matches!(nav_now.as_str(), "aur" | "flathub" | "forge" | "gitlab")
+                && let Some((owner, repo)) = GitHubClient::parse_repo_input(&query)
             {
                 let feed_gen = {
                     let mut s = st.lock().unwrap();
@@ -1494,11 +1537,15 @@ fn main() -> Result<()> {
     {
         let st = state.clone();
         let db_c = db.clone();
+        let gh_c = gh.clone();
+        let ic_c = icon_loader.clone();
         let rt_c = rt.clone();
+        let load_more = load_next_page.clone();
         let loader = load_app_detail.clone();
         let w_weak = win.as_weak();
         win.on_notification_item_clicked(move |kind, full_name| {
             let key = full_name.to_string();
+            let mut should_fetch = false;
             if let Some(w) = w_weak.upgrade()
                 && w.get_active_nav() == "settings"
             {
@@ -1507,10 +1554,24 @@ fn main() -> Result<()> {
                 } else {
                     "discover"
                 };
-                st.lock().unwrap().filter.nav_section = target_nav.into();
+                let (snap, fetch) = {
+                    let mut s = st.lock().unwrap();
+                    s.filter.nav_section = target_nav.into();
+                    s.reset_feed(false);
+                    let snap = snapshot_catalog_ui(&s, Some(&ic_c));
+                    let fetch =
+                        s.feed.cursor.has_more && snap.items.len() < SHORT_FEED_PREFETCH_THRESHOLD;
+                    (snap, fetch)
+                };
                 w.set_active_nav(target_nav.into());
+                update_waybar_provider_badge(&w, target_nav, gh_c.rate_limit());
+                apply_catalog_snapshot_ui(&w, snap, Some((&ic_c, &rt_c)));
+                should_fetch = fetch;
             }
             loader(key.clone());
+            if should_fetch {
+                load_more();
+            }
             let Some(w) = w_weak.upgrade() else { return };
             let opened = w.get_detail_open()
                 && st
@@ -1561,12 +1622,15 @@ fn main() -> Result<()> {
         });
     }
 
-    // Close detail -> restore wide Grid / List
+    // Close detail -> restore wide Grid / List and cancel in-flight detail fetch
     {
+        let st = state.clone();
         let w_weak = win.as_weak();
         win.on_close_detail(move || {
+            st.lock().unwrap().close_detail();
             if let Some(w) = w_weak.upgrade() {
                 w.set_detail_open(false);
+                w.set_detail_readme_loading(false);
             }
         });
     }
@@ -1971,6 +2035,10 @@ fn main() -> Result<()> {
                                     w.set_detail_installed_version(
                                         installed.version.clone().into(),
                                     );
+                                    let s = st_ui.lock().unwrap();
+                                    if s.current_app.as_ref().is_some_and(|a| a.owner != AUR) {
+                                        update_selected_asset_cta(&w, &s);
+                                    }
                                 }
                                 let has_pending_fp_cleanup = installed
                                     .files
@@ -2098,6 +2166,7 @@ fn main() -> Result<()> {
                 (full, app.name)
             };
             if let Some(w) = w_weak.upgrade() {
+                w.set_detail_uninstalling(true);
                 w.set_status_text(format!("UNINSTALLING {app_name}").into());
             }
             let inst_inner = inst_c.clone();
@@ -2119,16 +2188,24 @@ fn main() -> Result<()> {
                 st_inner.lock().unwrap().finish_uninstall(&full);
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(w) = w_inner.upgrade() {
+                        let same_card = w
+                            .get_selected_full_name()
+                            .as_str()
+                            .eq_ignore_ascii_case(&full);
+                        if same_card {
+                            w.set_detail_uninstalling(false);
+                        }
                         w.set_status_text("READY".into());
                         match res {
                             Ok(()) => {
-                                if w.get_selected_full_name()
-                                    .as_str()
-                                    .eq_ignore_ascii_case(&full)
-                                {
+                                if same_card {
                                     w.set_detail_installed(false);
                                     w.set_detail_has_update(false);
                                     w.set_detail_installed_version("".into());
+                                    let s = st_inner.lock().unwrap();
+                                    if s.current_app.as_ref().is_some_and(|a| a.owner != AUR) {
+                                        update_selected_asset_cta(&w, &s);
+                                    }
                                 }
                                 refresh_catalog_badges_from_state(
                                     &w, &st_inner, &ic_inner, &rt_inner,
@@ -3762,5 +3839,47 @@ mod engine_tests {
             fetched_urls.len(),
             MAX_INLINE_IMAGES_PER_VIEW
         );
+    }
+
+    #[test]
+    fn find_app_recovers_open_read_news_and_close_detail_cancels_token() {
+        let mut state = AppState::new(AppConfig::default(), Vec::new(), false);
+        let news_app = gitshelf::models::AppSummary {
+            owner: "only-news".into(),
+            repo: "fresh".into(),
+            name: "Fresh".into(),
+            description: "Brand new release".into(),
+            category: "utils".into(),
+            platforms: vec!["linux".into()],
+            stars: 42,
+            forks: 1,
+            open_issues: 0,
+            downloads: 0,
+            latest_version: "v1.0.0".into(),
+            best_format: "AppImage".into(),
+            license: "MIT".into(),
+            pushed_at: String::new(),
+            default_branch: "main".into(),
+            is_new: true,
+            avatar_url: String::new(),
+        };
+        state.unread_news_items.push(news_app.clone());
+        state.unread_new = 1;
+        state.current_app = Some(news_app);
+        let token = CancellationToken::new();
+        state.detail_cancel = Some(token.clone());
+        let gen_before = state.detail_generation;
+
+        // Marking the news item read removes it from unread_news_items,
+        // yet find_app must still resolve it via current_app for refresh!
+        state.apply_news_item_read("only-news/fresh");
+        assert!(state.unread_news_items.is_empty());
+        assert!(state.find_app("only-news/fresh").is_some());
+
+        // Closing detail must cancel the active detail token, advance generation, and clear current_app
+        state.close_detail();
+        assert!(token.is_cancelled());
+        assert_eq!(state.detail_generation, gen_before.wrapping_add(1));
+        assert!(state.current_app.is_none());
     }
 }
