@@ -988,10 +988,18 @@ impl AppInstaller {
         match commit_res {
             Ok(installed) => {
                 // Phase 4: Commit succeeded — clean up backup and any obsolete GitShelf-owned files
+                let mut installed = installed;
                 if backup_dir.exists() {
                     let _ = fs::remove_dir_all(&backup_dir);
                 }
+                let mut pending_fp_refs: Vec<String> = Vec::new();
                 for old_file in &old_files {
+                    if let Some(fp_ref) = old_file.strip_prefix("flatpak-cleanup:") {
+                        if !pending_fp_refs.iter().any(|r| r == fp_ref) {
+                            pending_fp_refs.push(fp_ref.to_string());
+                        }
+                        continue;
+                    }
                     if !installed.files.iter().any(|nf| nf == old_file)
                         && let Err(err) = remove_owned_path_safe(
                             Path::new(old_file),
@@ -1003,16 +1011,11 @@ impl AppInstaller {
                         tracing::warn!("Не удалось удалить устаревший файл {old_file}: {err}");
                     }
                 }
-                // Clean up an empty legacy app directory after migrating to a unique hashed slug
+                // Clean up an empty legacy app directory or previous Flatpak after format switch
                 if let Some(ref prev) = old {
                     if let Some(fp_ref) = prev.exec_path.strip_prefix("flatpak:") {
-                        if let Err(err) = std::process::Command::new("flatpak")
-                            .args(["uninstall", "--user", "-y", fp_ref])
-                            .output()
-                        {
-                            tracing::warn!(
-                                "Не удалось удалить прежний Flatpak {fp_ref} при смене формата: {err}"
-                            );
+                        if !pending_fp_refs.iter().any(|r| r == fp_ref) {
+                            pending_fp_refs.push(fp_ref.to_string());
                         }
                     } else if let Some(old_dir) =
                         app_dir_from_exec(&prev.exec_path, &self.paths.apps_root)
@@ -1020,6 +1023,26 @@ impl AppInstaller {
                         && old_dir.exists()
                     {
                         let _ = fs::remove_dir(&old_dir);
+                    }
+                }
+                let mut still_pending_fp = Vec::new();
+                for fp_ref in pending_fp_refs {
+                    match uninstall_flatpak_ref_sync(&fp_ref) {
+                        Ok(()) => {}
+                        Err(err) => {
+                            tracing::warn!(
+                                "Не удалось удалить прежний Flatpak {fp_ref} при смене формата: {err}"
+                            );
+                            still_pending_fp.push(format!("flatpak-cleanup:{fp_ref}"));
+                        }
+                    }
+                }
+                if !still_pending_fp.is_empty() {
+                    installed.files.extend(still_pending_fp);
+                    if let Err(err) = self.db.upsert_installed(&installed) {
+                        tracing::warn!(
+                            "Не удалось сохранить отложенный Flatpak-ref для повторного удаления: {err}"
+                        );
                     }
                 }
                 refresh_desktop_db(&self.paths.applications_dir);
@@ -1146,9 +1169,33 @@ impl AppInstaller {
     }
 
     fn cleanup_managed_installation(&self, old: &InstalledApp) {
+        let other_apps: Option<Vec<InstalledApp>> = self.db.list_installed().ok().map(|list| {
+            list.into_iter()
+                .filter(|a| !a.full_name.eq_ignore_ascii_case(&old.full_name))
+                .collect()
+        });
+        let path_used_by_other = |p: &Path| -> bool {
+            other_apps.as_ref().is_none_or(|others| {
+                others.iter().any(|other| {
+                    Path::new(&other.exec_path) == p
+                        || other.files.iter().any(|f| Path::new(f) == p)
+                })
+            })
+        };
+
         for old_file in &old.files {
+            if let Some(fp_ref) = old_file.strip_prefix("flatpak-cleanup:") {
+                if let Err(err) = uninstall_flatpak_ref_sync(fp_ref) {
+                    tracing::warn!("Не удалось удалить прежний Flatpak {fp_ref}: {err}");
+                }
+                continue;
+            }
+            let p = Path::new(old_file);
+            if path_used_by_other(p) {
+                continue;
+            }
             if let Err(err) = remove_owned_path_safe(
-                Path::new(old_file),
+                p,
                 &self.paths.apps_root,
                 &self.paths.applications_dir,
                 &self.paths.icons_dir,
@@ -1161,7 +1208,22 @@ impl AppInstaller {
         if let Some(old_dir) = app_dir_from_exec(&old.exec_path, &self.paths.apps_root)
             && old_dir.exists()
         {
-            let _ = fs::remove_dir_all(&old_dir);
+            let shared_with_other = other_apps.as_ref().is_none_or(|others| {
+                others.iter().any(|other| {
+                    Path::new(&other.exec_path).starts_with(&old_dir)
+                        || other
+                            .files
+                            .iter()
+                            .any(|f| Path::new(f).starts_with(&old_dir))
+                })
+            });
+            if shared_with_other {
+                // Only remove the directory if it is completely empty so other apps
+                // sharing a legacy directory never lose their files.
+                let _ = fs::remove_dir(&old_dir);
+            } else {
+                let _ = fs::remove_dir_all(&old_dir);
+            }
         }
         refresh_desktop_db(&self.paths.applications_dir);
     }
@@ -1312,6 +1374,13 @@ impl AppInstaller {
         let mut remaining_files = Vec::new();
         let mut removal_errors = Vec::new();
         for f in &app.files {
+            if let Some(fp_ref) = f.strip_prefix("flatpak-cleanup:") {
+                if let Err(err) = uninstall_flatpak_ref_sync(fp_ref) {
+                    remaining_files.push(f.clone());
+                    removal_errors.push(format!("flatpak {fp_ref}: {err}"));
+                }
+                continue;
+            }
             if let Err(err) = remove_owned_path_safe(
                 Path::new(f),
                 &self.paths.apps_root,
@@ -2055,6 +2124,34 @@ fn app_dir_from_exec(exec_path: &str, apps_root: &Path) -> Option<PathBuf> {
     let rel = Path::new(exec_path).strip_prefix(apps_root).ok()?;
     let first = rel.components().next()?;
     Some(apps_root.join(first.as_os_str()))
+}
+
+fn uninstall_flatpak_ref_with_bin(bin: &str, fp_ref: &str) -> Result<()> {
+    let out = std::process::Command::new(bin)
+        .args(["uninstall", "--user", "-y", fp_ref])
+        .output()
+        .context("не удалось запустить flatpak uninstall")?;
+    if !out.status.success() {
+        let code = out
+            .status
+            .code()
+            .map(|c| c.to_string())
+            .unwrap_or_else(|| "signal".into());
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(anyhow!(
+            "flatpak uninstall завершился с кодом {code}{}",
+            if stderr.is_empty() {
+                String::new()
+            } else {
+                format!(": {stderr}")
+            }
+        ));
+    }
+    Ok(())
+}
+
+fn uninstall_flatpak_ref_sync(fp_ref: &str) -> Result<()> {
+    uninstall_flatpak_ref_with_bin("flatpak", fp_ref)
 }
 
 fn refresh_desktop_db(applications_dir: &Path) {
@@ -3502,5 +3599,99 @@ IsRuntime=true
             .unwrap_err();
         assert!(err.to_string().contains("сторонний файл"));
         assert_eq!(fs::read_link(&link).unwrap(), custom_bin);
+    }
+
+    #[test]
+    fn shared_directory_on_format_change_preserves_second_app_files() {
+        let dir = TempDir::new().unwrap();
+        let db = StoreDb::open(&dir.path().join("shared.db")).unwrap();
+        let paths = InstallPaths {
+            apps_root: dir.path().join("apps"),
+            bin_dir: dir.path().join("bin"),
+            applications_dir: dir.path().join("applications"),
+            icons_dir: dir.path().join("icons"),
+        };
+        let installer = AppInstaller::new(db.clone(), paths.clone()).unwrap();
+        let shared_dir = paths.apps_root.join("legacy");
+        fs::create_dir_all(&shared_dir).unwrap();
+        let bin_a = shared_dir.join("app-a");
+        let bin_b = shared_dir.join("app-b");
+        fs::write(&bin_a, b"a").unwrap();
+        fs::write(&bin_b, b"b").unwrap();
+
+        let rec_a = InstalledApp {
+            full_name: "acme/app-a".into(),
+            name: "App A".into(),
+            version: "v1.0.0".into(),
+            asset_id: 1,
+            asset_name: "app-a".into(),
+            install_kind: "Binary".into(),
+            exec_path: bin_a.to_string_lossy().to_string(),
+            desktop_path: String::new(),
+            files: vec![bin_a.to_string_lossy().to_string()],
+            installed_at: "2026-01-01T00:00:00Z".into(),
+            latest_available: "v1.0.0".into(),
+            description: String::new(),
+            avatar_url: String::new(),
+        };
+        let rec_b = InstalledApp {
+            full_name: "acme/app-b".into(),
+            name: "App B".into(),
+            version: "v1.0.0".into(),
+            asset_id: 2,
+            asset_name: "app-b".into(),
+            install_kind: "Binary".into(),
+            exec_path: bin_b.to_string_lossy().to_string(),
+            desktop_path: String::new(),
+            files: vec![bin_b.to_string_lossy().to_string()],
+            installed_at: "2026-01-01T00:00:00Z".into(),
+            latest_available: "v1.0.0".into(),
+            description: String::new(),
+            avatar_url: String::new(),
+        };
+        db.upsert_installed(&rec_a).unwrap();
+        db.upsert_installed(&rec_b).unwrap();
+
+        // Simulate switching App A to Flatpak and cleaning up its old managed files
+        installer.cleanup_managed_installation(&rec_a);
+
+        // App A's own binary is removed, while App B and the shared directory remain intact
+        assert!(!bin_a.exists());
+        assert!(bin_b.exists());
+        assert!(shared_dir.exists());
+    }
+
+    #[test]
+    fn flatpak_uninstall_checks_exit_code_and_missing_binary() {
+        let dir = TempDir::new().unwrap();
+        let fail_script = dir.path().join("fake-flatpak-fail");
+        fs::write(&fail_script, "#!/bin/sh\necho 'mock err' >&2\nexit 9\n").unwrap();
+        fs::set_permissions(&fail_script, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let err = uninstall_flatpak_ref_with_bin(
+            fail_script.to_str().unwrap(),
+            "app/org.example.App/x86_64/stable",
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("кодом 9"));
+
+        let ok_script = dir.path().join("fake-flatpak-ok");
+        fs::write(&ok_script, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&ok_script, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(
+            uninstall_flatpak_ref_with_bin(
+                ok_script.to_str().unwrap(),
+                "app/org.example.App/x86_64/stable",
+            )
+            .is_ok()
+        );
+
+        assert!(
+            uninstall_flatpak_ref_with_bin(
+                dir.path().join("does-not-exist").to_str().unwrap(),
+                "app/org.example.App/x86_64/stable",
+            )
+            .is_err()
+        );
     }
 }

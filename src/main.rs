@@ -1983,23 +1983,48 @@ fn main() -> Result<()> {
                                         installed.version.clone().into(),
                                     );
                                 }
-                                let msg = match lang {
-                                    Lang::En => format!(
-                                        "Installed {} {} → {}",
-                                        installed.name, installed.version, installed.exec_path
-                                    ),
-                                    Lang::Ru => format!(
-                                        "Установлено {} {} → {}",
-                                        installed.name, installed.version, installed.exec_path
-                                    ),
-                                    Lang::Ua => format!(
-                                        "Встановлено {} {} → {}",
-                                        installed.name, installed.version, installed.exec_path
-                                    ),
-                                    Lang::Zh => format!(
-                                        "已安装 {} {} → {}",
-                                        installed.name, installed.version, installed.exec_path
-                                    ),
+                                let has_pending_fp_cleanup = installed
+                                    .files
+                                    .iter()
+                                    .any(|f| f.starts_with("flatpak-cleanup:"));
+                                let msg = if has_pending_fp_cleanup {
+                                    match lang {
+                                        Lang::En => format!(
+                                            "Installed {} {}, but failed to remove previous Flatpak (will retry on next uninstall/update)",
+                                            installed.name, installed.version
+                                        ),
+                                        Lang::Ru => format!(
+                                            "Установлено {} {}, но не удалось удалить прежний Flatpak (повтор при удалении/обновлении)",
+                                            installed.name, installed.version
+                                        ),
+                                        Lang::Ua => format!(
+                                            "Встановлено {} {}, але не вдалося видалити попередній Flatpak (повтор при видаленні/оновленні)",
+                                            installed.name, installed.version
+                                        ),
+                                        Lang::Zh => format!(
+                                            "已安装 {} {}，但未能移除旧版 Flatpak（将在下次卸载/更新时重试）",
+                                            installed.name, installed.version
+                                        ),
+                                    }
+                                } else {
+                                    match lang {
+                                        Lang::En => format!(
+                                            "Installed {} {} → {}",
+                                            installed.name, installed.version, installed.exec_path
+                                        ),
+                                        Lang::Ru => format!(
+                                            "Установлено {} {} → {}",
+                                            installed.name, installed.version, installed.exec_path
+                                        ),
+                                        Lang::Ua => format!(
+                                            "Встановлено {} {} → {}",
+                                            installed.name, installed.version, installed.exec_path
+                                        ),
+                                        Lang::Zh => format!(
+                                            "已安装 {} {} → {}",
+                                            installed.name, installed.version, installed.exec_path
+                                        ),
+                                    }
                                 };
                                 w.set_toast_message(msg.into());
                             }
