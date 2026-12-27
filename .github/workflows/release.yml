@@ -6,14 +6,14 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   release-linux-x86_64:
-    name: Build & Publish Linux x86_64 Release
+    name: Build Linux x86_64 Release
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -156,12 +156,291 @@ jobs:
 
           run_artifact_smoke "AppImage" ./gitshelf-linux-x86_64.AppImage --appimage-extract-and-run
 
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+      - name: Upload Linux release artifacts
+        uses: actions/upload-artifact@v4
         with:
-          generate_release_notes: true
-          files: |
+          name: release-linux-x86_64
+          if-no-files-found: error
+          path: |
             gitshelf-linux-x86_64.tar.gz
             gitshelf-linux-x86_64.tar.gz.sha256
             gitshelf-linux-x86_64.AppImage
             gitshelf-linux-x86_64.AppImage.sha256
+
+  release-macos-universal:
+    name: Build macOS Universal 2 Release
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verify tag matches Cargo.toml version
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          PKG_VER="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)"
+          echo "Tag: $TAG_VER · Cargo.toml: $PKG_VER"
+          test "$TAG_VER" = "$PKG_VER"
+
+      - name: Run unit tests
+        run: cargo test --locked --all-features
+
+      - name: Smoke-test first UI frame in a clean profile
+        run: |
+          cargo build --locked --features screenshots
+          TMP_HOME="$(mktemp -d)"
+          trap 'rm -rf "$TMP_HOME"' EXIT
+          HOME="$TMP_HOME" ./target/debug/gitshelf --screenshot "$TMP_HOME/grid.png" --view grid --lang en
+          test -s "$TMP_HOME/grid.png"
+
+      - name: Build Universal 2 release binary
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          lipo -create \
+            target/aarch64-apple-darwin/release/gitshelf \
+            target/x86_64-apple-darwin/release/gitshelf \
+            -output gitshelf
+          chmod +x gitshelf
+          LIPO_INFO="$(lipo -info gitshelf)"
+          echo "$LIPO_INFO"
+          echo "$LIPO_INFO" | grep -q "x86_64"
+          echo "$LIPO_INFO" | grep -q "arm64"
+
+      - name: Generate macOS icon (.icns)
+        run: |
+          brew install librsvg
+          rm -rf gitshelf.iconset gitshelf.icns
+          mkdir -p gitshelf.iconset
+          for sz in 16 32 128 256 512; do
+            rsvg-convert -w "$sz" -h "$sz" assets/icons/gitshelf.svg -o "gitshelf.iconset/icon_${sz}x${sz}.png"
+            sz2=$((sz * 2))
+            rsvg-convert -w "$sz2" -h "$sz2" assets/icons/gitshelf.svg -o "gitshelf.iconset/icon_${sz}x${sz}@2x.png"
+          done
+          iconutil -c icns gitshelf.iconset -o gitshelf.icns
+          test -s gitshelf.icns
+
+      - name: Assemble and sign GitShelf.app
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          rm -rf GitShelf.app
+          mkdir -p GitShelf.app/Contents/MacOS GitShelf.app/Contents/Resources
+          cp gitshelf GitShelf.app/Contents/MacOS/gitshelf
+          chmod +x GitShelf.app/Contents/MacOS/gitshelf
+          cp gitshelf.icns GitShelf.app/Contents/Resources/gitshelf.icns
+          cat <<EOF > GitShelf.app/Contents/Info.plist
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>GitShelf</string>
+            <key>CFBundleDisplayName</key>
+            <string>GitShelf</string>
+            <key>CFBundleIdentifier</key>
+            <string>io.github.astro1961.gitshelf</string>
+            <key>CFBundleVersion</key>
+            <string>${TAG_VER}</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${TAG_VER}</string>
+            <key>CFBundleExecutable</key>
+            <string>gitshelf</string>
+            <key>CFBundleIconFile</key>
+            <string>gitshelf</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleInfoDictionaryVersion</key>
+            <string>6.0</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+            <key>LSMinimumSystemVersion</key>
+            <string>12.0</string>
+          </dict>
+          </plist>
+          EOF
+          plutil -lint GitShelf.app/Contents/Info.plist
+          codesign --force --deep --sign - GitShelf.app
+          codesign --verify --deep --strict GitShelf.app
+
+      - name: Package DMG, tarball & checksums
+        run: |
+          rm -rf dmg-root dmg-tar gitshelf-macos-universal.dmg gitshelf-macos-universal.tar.gz
+          mkdir -p dmg-root
+          ditto GitShelf.app dmg-root/GitShelf.app
+          ln -s /Applications dmg-root/Applications
+          hdiutil create -volname GitShelf -srcfolder dmg-root -ov -format UDZO gitshelf-macos-universal.dmg
+
+          mkdir -p dmg-tar
+          ditto GitShelf.app dmg-tar/GitShelf.app
+          cp LICENSE README.md dmg-tar/
+          COPYFILE_DISABLE=1 tar -C dmg-tar -czf gitshelf-macos-universal.tar.gz GitShelf.app LICENSE README.md
+
+          shasum -a 256 gitshelf-macos-universal.dmg > gitshelf-macos-universal.dmg.sha256
+          shasum -a 256 gitshelf-macos-universal.tar.gz > gitshelf-macos-universal.tar.gz.sha256
+
+      - name: Smoke-test DMG and verify checksums
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          MNT="$(mktemp -d)"
+          TMP_HOME="$(mktemp -d)"
+          cleanup() {
+            hdiutil detach -force "$MNT" >/dev/null 2>&1 || true
+            rm -rf "$MNT" "$TMP_HOME"
+          }
+          trap cleanup EXIT
+          hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$MNT" gitshelf-macos-universal.dmg
+          VER_OUT="$(HOME="$TMP_HOME" "$MNT/GitShelf.app/Contents/MacOS/gitshelf" --version)"
+          echo "dmg --version: $VER_OUT"
+          test "$VER_OUT" = "gitshelf $TAG_VER"
+          shasum -a 256 -c gitshelf-macos-universal.dmg.sha256 gitshelf-macos-universal.tar.gz.sha256
+
+      - name: Upload macOS release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-universal
+          if-no-files-found: error
+          path: |
+            gitshelf-macos-universal.dmg
+            gitshelf-macos-universal.dmg.sha256
+            gitshelf-macos-universal.tar.gz
+            gitshelf-macos-universal.tar.gz.sha256
+
+  release-windows-x86_64:
+    name: Build Windows x86_64 Release
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verify tag matches Cargo.toml version
+        run: |
+          $tagVer = $env:GITHUB_REF_NAME -replace '^v', ''
+          $pkgLine = Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"' | Select-Object -First 1
+          if (-not $pkgLine) { throw "Could not find version in Cargo.toml" }
+          $pkgVer = $pkgLine.Matches[0].Groups[1].Value
+          Write-Host "Tag: $tagVer · Cargo.toml: $pkgVer"
+          if ($tagVer -ne $pkgVer) { throw "Tag version ($tagVer) does not match Cargo.toml ($pkgVer)" }
+
+      - name: Run unit tests
+        run: cargo test --locked --all-features
+
+      - name: Smoke-test first UI frame in a clean profile
+        run: |
+          cargo build --locked --features screenshots
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tmp = Join-Path $env:RUNNER_TEMP "gitshelf-release-smoke"
+          if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
+          New-Item -ItemType Directory -Path $tmp | Out-Null
+          try {
+            $env:LOCALAPPDATA = Join-Path $tmp "Local"
+            $env:APPDATA = Join-Path $tmp "Roaming"
+            $env:USERPROFILE = $tmp
+            $shot = Join-Path $tmp "grid.png"
+            & .\target\debug\gitshelf.exe --screenshot $shot --view grid --lang en
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if (-not (Test-Path $shot) -or (Get-Item $shot).Length -eq 0) {
+              throw "Screenshot smoke test produced missing or empty PNG: $shot"
+            }
+          } finally {
+            Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+          }
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Package zip & checksum
+        run: |
+          $dist = "dist\gitshelf"
+          if (Test-Path dist) { Remove-Item -Recurse -Force dist }
+          if (Test-Path gitshelf-windows-x86_64.zip) { Remove-Item -Force gitshelf-windows-x86_64.zip }
+          New-Item -ItemType Directory -Path $dist | Out-Null
+          Copy-Item target\release\gitshelf.exe $dist\
+          Copy-Item LICENSE, README.md $dist\
+          Compress-Archive -Path "$dist\*" -DestinationPath gitshelf-windows-x86_64.zip -Force
+          $hash = (Get-FileHash -Algorithm SHA256 gitshelf-windows-x86_64.zip).Hash.ToLowerInvariant()
+          [System.IO.File]::WriteAllText(
+            (Join-Path $PWD "gitshelf-windows-x86_64.zip.sha256"),
+            "$hash  gitshelf-windows-x86_64.zip`n",
+            [System.Text.UTF8Encoding]::new($false)
+          )
+
+      - name: Smoke-test packaged zip in a clean profile
+        run: |
+          $tagVer = $env:GITHUB_REF_NAME -replace '^v', ''
+          $unpack = Join-Path $env:RUNNER_TEMP "gitshelf-zip-smoke"
+          if (Test-Path $unpack) { Remove-Item -Recurse -Force $unpack }
+          New-Item -ItemType Directory -Path $unpack | Out-Null
+          try {
+            Expand-Archive -Path gitshelf-windows-x86_64.zip -DestinationPath $unpack -Force
+            $env:LOCALAPPDATA = Join-Path $unpack "Local"
+            $env:APPDATA = Join-Path $unpack "Roaming"
+            $env:USERPROFILE = $unpack
+            $ver = (& "$unpack\gitshelf.exe" --version | Out-String).Trim()
+            $rc = $LASTEXITCODE
+            Write-Host "zip --version (exit $rc): $ver"
+            if ($rc -ne 0) { exit $rc }
+            if ($ver -ne "gitshelf $tagVer") {
+              throw "Expected 'gitshelf $tagVer', got '$ver'"
+            }
+          } finally {
+            Remove-Item -Recurse -Force $unpack -ErrorAction SilentlyContinue
+          }
+
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-x86_64
+          if-no-files-found: error
+          path: |
+            gitshelf-windows-x86_64.zip
+            gitshelf-windows-x86_64.zip.sha256
+
+  publish-release:
+    name: Verify Checksums & Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs: [release-linux-x86_64, release-macos-universal, release-windows-x86_64]
+    permissions:
+      contents: write
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Verify SHA-256 checksums for all artifacts
+        run: |
+          cd release-assets
+          ls -la
+          sha256sum -c *.sha256
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/gitshelf-linux-x86_64.tar.gz
+            release-assets/gitshelf-linux-x86_64.tar.gz.sha256
+            release-assets/gitshelf-linux-x86_64.AppImage
+            release-assets/gitshelf-linux-x86_64.AppImage.sha256
+            release-assets/gitshelf-macos-universal.dmg
+            release-assets/gitshelf-macos-universal.dmg.sha256
+            release-assets/gitshelf-macos-universal.tar.gz
+            release-assets/gitshelf-macos-universal.tar.gz.sha256
+            release-assets/gitshelf-windows-x86_64.zip
+            release-assets/gitshelf-windows-x86_64.zip.sha256
