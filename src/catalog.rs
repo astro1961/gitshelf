@@ -19,7 +19,7 @@ impl Default for CatalogFilter {
     fn default() -> Self {
         Self {
             nav_section: "discover".into(),
-            platform: "linux".into(),
+            platform: crate::asset_ranker::HostEnv::detect().platform_id().into(),
             category: "all".into(),
             sort_by: "popular".into(),
             query: String::new(),
@@ -428,7 +428,10 @@ mod tests {
 
     #[test]
     fn builds_discovery_and_cursor_queries_within_operator_budget() {
-        let f = CatalogFilter::default();
+        let f = CatalogFilter {
+            platform: "linux".into(),
+            ..Default::default()
+        };
         let plan = build_github_search_plan(&f, false, None).unwrap();
         assert_eq!(plan.sort, "stars");
         assert!(plan.supports_star_cursor);

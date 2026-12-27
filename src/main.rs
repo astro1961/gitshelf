@@ -1932,7 +1932,7 @@ fn main() -> Result<()> {
                     });
                 };
 
-                if !ranked.compatible_linux {
+                if !ranked.compatible_host {
                     let res = inst_inner
                         .download_asset_with_auth(&ranked, auth_header, cancel, progress_cb)
                         .await;
@@ -3699,10 +3699,7 @@ mod engine_tests {
         use gitshelf::asset_ranker::{HostEnv, LinuxDistro};
         use gitshelf::models::{InstalledApp, ReleaseAsset, ReleaseInfo};
 
-        let host = HostEnv {
-            distro: LinuxDistro::Arch,
-            arch: "x86_64".into(),
-        };
+        let host = HostEnv::linux(LinuxDistro::Arch, "x86_64");
         let mk_rel = |tag: &str, assets: Vec<ReleaseAsset>| ReleaseInfo {
             id: 1,
             tag_name: tag.into(),

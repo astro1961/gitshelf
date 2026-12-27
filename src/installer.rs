@@ -125,7 +125,7 @@ pub struct FlatpakRefSpec {
 /// System packages (`.pkg.tar.zst`, `.deb`, `.rpm`) and opaque `.flatpak` bundles without `libflatpak`
 /// are downloaded safely to `~/Downloads` with an escaped shell command instead.
 pub fn is_direct_managed_install(ranked: &RankedAsset) -> bool {
-    if !ranked.compatible_linux {
+    if !ranked.compatible_host {
         return false;
     }
     match ranked.kind {
@@ -2414,7 +2414,7 @@ mod tests {
             arch_tag: "x86_64".into(),
             badge: "TAR.GZ".into(),
             recommended: true,
-            compatible_linux: true,
+            compatible_host: true,
         };
         let app_dir = paths.apps_root.join("rtk-ai__rtk");
         fs::create_dir_all(&app_dir).unwrap();
@@ -2487,7 +2487,7 @@ mod tests {
             arch_tag: "x86_64".into(),
             badge: "TAR.GZ".into(),
             recommended: true,
-            compatible_linux: true,
+            compatible_host: true,
         };
 
         let v1 = installer
@@ -2606,7 +2606,7 @@ mod tests {
             arch_tag: "x86_64".into(),
             badge: "TAR.GZ".into(),
             recommended: true,
-            compatible_linux: true,
+            compatible_host: true,
         };
 
         let err = installer
@@ -2688,7 +2688,7 @@ IsRuntime=true
             arch_tag: "x86_64".into(),
             badge: "PKG".into(),
             recommended: false,
-            compatible_linux: true,
+            compatible_host: true,
         };
         assert!(!is_direct_managed_install(&arch_pkg));
 
@@ -2780,7 +2780,7 @@ IsRuntime=true
             arch_tag: "x86_64".into(),
             badge: "Linux · x86_64 · AppImage".into(),
             recommended: true,
-            compatible_linux: true,
+            compatible_host: true,
         };
         let err = installer
             .install_downloaded_file(
@@ -2854,7 +2854,7 @@ IsRuntime=true
             arch_tag: "x86_64".into(),
             badge: "AppImage".into(),
             recommended: true,
-            compatible_linux: true,
+            compatible_host: true,
         };
 
         // Case 1: org/foo.bar vs org/foo-bar must get distinct app dirs & desktop entries
@@ -2948,7 +2948,7 @@ IsRuntime=true
             arch_tag: "x86_64".into(),
             badge: "BIN".into(),
             recommended: true,
-            compatible_linux: true,
+            compatible_host: true,
         };
         let dir_a = paths.apps_root.join(app_slug("owner1", "mytool", "__"));
         let dir_b = paths.apps_root.join(app_slug("owner2", "mytool", "__"));
@@ -3013,7 +3013,7 @@ IsRuntime=true
             arch_tag: "x86_64".into(),
             badge: "PKG".into(),
             recommended: false,
-            compatible_linux: true,
+            compatible_host: true,
         };
 
         let saved1 = installer
@@ -3060,7 +3060,7 @@ IsRuntime=true
             arch_tag: "x86_64".into(),
             badge: "BIN".into(),
             recommended: true,
-            compatible_linux: true,
+            compatible_host: true,
         };
         let app = sample_app();
         let app_dir = paths.apps_root.join(app_slug(&app.owner, &app.repo, "__"));
@@ -3176,7 +3176,7 @@ IsRuntime=true
             arch_tag: "x86_64".into(),
             badge: "BIN".into(),
             recommended: true,
-            compatible_linux: true,
+            compatible_host: true,
         };
 
         let p1 = installer
@@ -3353,7 +3353,7 @@ IsRuntime=true
             arch_tag: "x86_64".into(),
             badge: "BIN".into(),
             recommended: true,
-            compatible_linux: true,
+            compatible_host: true,
         };
 
         // Valid size + valid sha256 succeeds
@@ -3447,7 +3447,7 @@ IsRuntime=true
             arch_tag: "x86_64".into(),
             badge: "BIN".into(),
             recommended: true,
-            compatible_linux: true,
+            compatible_host: true,
         };
         installer
             .install_downloaded_file_with_icon(
@@ -3514,7 +3514,7 @@ IsRuntime=true
             arch_tag: "x86_64".into(),
             badge: "BIN".into(),
             recommended: true,
-            compatible_linux: true,
+            compatible_host: true,
         };
 
         let cancel = CancellationToken::new();
@@ -3563,7 +3563,7 @@ IsRuntime=true
             arch_tag: "x86_64".into(),
             badge: "BIN".into(),
             recommended: true,
-            compatible_linux: true,
+            compatible_host: true,
         };
         let v1_bin = dir.path().join("rtk-v1");
         fs::write(&v1_bin, fs::read("/bin/true").unwrap()).unwrap();

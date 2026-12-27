@@ -99,6 +99,9 @@ pub enum AssetKind {
     DebPackage,
     RpmPackage,
     Flatpak,
+    MacDmg,
+    MacPkg,
+    WinInstaller,
     ForeignLinuxPkg,
     OtherOs,
     Auxiliary,
@@ -114,6 +117,9 @@ impl AssetKind {
             AssetKind::DebPackage => "DEB pkg",
             AssetKind::RpmPackage => "RPM pkg",
             AssetKind::Flatpak => "Flatpak",
+            AssetKind::MacDmg => "DMG",
+            AssetKind::MacPkg => "PKG",
+            AssetKind::WinInstaller => "Установщик",
             AssetKind::ForeignLinuxPkg => "Другой дистр.",
             AssetKind::OtherOs => "Другая ОС",
             AssetKind::Auxiliary => "Служебный",
@@ -129,7 +135,7 @@ pub struct RankedAsset {
     pub arch_tag: String,
     pub badge: String,
     pub recommended: bool,
-    pub compatible_linux: bool,
+    pub compatible_host: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
