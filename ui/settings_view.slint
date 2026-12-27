@@ -87,6 +87,8 @@ export component SettingsView inherits Rectangle {
     in property <string> forge-login: "";
 
     // Install & sync settings
+    in property <bool> is-linux-host: true;
+    in property <string> host-os-id: "linux";
     in-out property <bool> inst-desktop: true;
     in-out property <bool> inst-symlink: true;
     in-out property <bool> inst-hide-foreign: true;
@@ -506,7 +508,11 @@ export component SettingsView inherits Rectangle {
                             HorizontalLayout {
                                 spacing: 8px;
                                 PxIcon {
-                                    source: @image-url("../assets/icons/linux.svg");
+                                    source: root.host-os-id == "macos"
+                                        ? @image-url("../assets/icons/macos.svg")
+                                        : (root.host-os-id == "windows"
+                                            ? @image-url("../assets/icons/windows.svg")
+                                            : @image-url("../assets/icons/linux.svg"));
                                     icon-size: 15px;
                                     tint: Palette.cyan;
                                     y: (parent.height - self.height) / 2;
@@ -548,7 +554,7 @@ export component SettingsView inherits Rectangle {
                                 PxSwitch { checked <=> root.inst-symlink; toggled => { root.save-settings(); } }
                             }
 
-                            HorizontalLayout {
+                            if root.is-linux-host : HorizontalLayout {
                                 alignment: space-between;
                                 VerticalLayout {
                                     horizontal-stretch: 1;

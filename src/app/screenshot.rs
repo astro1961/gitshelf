@@ -90,7 +90,6 @@ pub fn run_headless_screenshot(out_path: &str, view: &str, lang_code: &str) -> R
     apply_theme_to_window(&main_win, &theme);
 
     let lang = LangPref::parse(lang_code).resolve();
-    apply_locale_to_window(&main_win, lang);
 
     let mut cfg = AppConfig::default();
     cfg.ui.language = lang.code().into();
@@ -98,6 +97,7 @@ pub fn run_headless_screenshot(out_path: &str, view: &str, lang_code: &str) -> R
     let dir = std::env::temp_dir().join("gitshelf_headless_check.db");
     let db = StoreDb::open(&dir)?;
     let mut state = AppState::new(cfg.clone(), Vec::new(), theme.is_light);
+    apply_locale_to_window(&main_win, lang, &state.host);
     state.installed_map.insert(
         "rtk-ai/rtk".into(),
         InstalledApp {
@@ -136,6 +136,11 @@ pub fn run_headless_screenshot(out_path: &str, view: &str, lang_code: &str) -> R
     );
 
     main_win.set_host_label(state.host.label().into());
+    main_win.set_is_linux_host(state.host.is_linux());
+    main_win.set_host_os_id(state.host.platform_id().into());
+    main_win.set_host_os_chip(state.host.os_chip_label().into());
+    main_win.set_selected_platform(state.host.platform_id().into());
+    main_win.set_app_version(env!("CARGO_PKG_VERSION").into());
     main_win.set_gh_authenticated(true);
     main_win.set_gh_login("astro1961".into());
     update_accounts_summary_ui(&main_win, lang);

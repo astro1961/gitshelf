@@ -1,3 +1,8 @@
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
 mod app;
 #[cfg(target_os = "linux")]
 mod scroll;
@@ -45,12 +50,26 @@ use tokio_util::sync::CancellationToken;
 slint::include_modules!();
 
 fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "gitshelf=info".into()),
-        )
-        .init();
+    let log_filter = std::env::var("GITSHELF_LOG_LEVEL")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| {
+            std::env::var("RUST_LOG")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+        })
+        .map(|v| {
+            let trimmed = v.trim();
+            if trimmed.contains('=') {
+                trimmed.to_string()
+            } else {
+                format!("gitshelf={trimmed}")
+            }
+        })
+        .unwrap_or_else(|| "gitshelf=info".to_string());
+    let env_filter = tracing_subscriber::EnvFilter::try_new(&log_filter)
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("gitshelf=info"));
+    tracing_subscriber::fmt().with_env_filter(env_filter).init();
 
     // Check CLI headless screenshot mode: `gitshelf --screenshot out.png [--view grid|list|detail|aur|settings|settings-system] [--lang en|ru|ua|zh]`
     let args: Vec<String> = std::env::args().collect();
@@ -64,10 +83,12 @@ fn main() -> Result<()> {
     }
     #[cfg(feature = "screenshots")]
     if let Some(pos) = args.iter().position(|a| a == "--screenshot") {
-        let out_path = args
-            .get(pos + 1)
-            .cloned()
-            .unwrap_or_else(|| "/tmp/gitshelf.png".into());
+        let out_path = args.get(pos + 1).cloned().unwrap_or_else(|| {
+            std::env::temp_dir()
+                .join("gitshelf.png")
+                .to_string_lossy()
+                .into_owned()
+        });
         let view = args
             .iter()
             .position(|a| a == "--view")
@@ -148,9 +169,10 @@ fn main() -> Result<()> {
 
     // Initial UI sync
     {
-        let (host_label, collapsed, view_mode, cfg_snap, cat_snap) = {
+        let (host, host_label, collapsed, view_mode, cfg_snap, cat_snap) = {
             let st = state.lock().unwrap();
             (
+                st.host.clone(),
                 st.host.label(),
                 st.config.ui.sidebar_collapsed,
                 st.config.ui.view_mode.clone(),
@@ -159,9 +181,14 @@ fn main() -> Result<()> {
             )
         };
         let init_lang = cfg_snap.effective_lang();
-        apply_locale_to_window(&win, init_lang);
+        apply_locale_to_window(&win, init_lang, &host);
         win.set_last_sync_text(init_lang.ui().notif_never_checked.into());
         win.set_host_label(host_label.into());
+        win.set_is_linux_host(host.is_linux());
+        win.set_host_os_id(host.platform_id().into());
+        win.set_host_os_chip(host.os_chip_label().into());
+        win.set_selected_platform(host.platform_id().into());
+        win.set_app_version(env!("CARGO_PKG_VERSION").into());
         win.set_sidebar_collapsed(collapsed);
         win.set_view_mode(view_mode.into());
         sync_settings_to_ui(&win, &cfg_snap, &db, Some(&image_cache));
@@ -1073,9 +1100,13 @@ fn main() -> Result<()> {
         let load_more = load_next_page.clone();
         let w_weak = win.as_weak();
         win.on_select_nav(move |nav| {
-            let nav_str = nav.to_string();
+            let mut nav_str = nav.to_string();
             let should_fetch = if let Some(w) = w_weak.upgrade() {
-                w.set_active_nav(nav.clone());
+                let is_linux_host = st.lock().unwrap().host.is_linux();
+                if !is_linux_host && matches!(nav_str.as_str(), "aur" | "flathub") {
+                    nav_str = "discover".to_string();
+                }
+                w.set_active_nav(nav_str.as_str().into());
                 update_waybar_provider_badge(&w, &nav_str, gh_c.rate_limit());
                 if nav_str == "settings" {
                     st.lock().unwrap().close_detail();
@@ -1839,7 +1870,7 @@ fn main() -> Result<()> {
                     return;
                 };
                 let Some(ranked) = s.ranked_assets.get(s.selected_asset_idx).cloned() else {
-                    let msg = s.lang().ui().action_no_linux;
+                    let msg = s.lang().format_no_host_build(&s.host);
                     drop(s);
                     if let Some(w) = w_weak.upgrade() {
                         w.set_toast_message(msg.into());
@@ -2529,7 +2560,7 @@ fn main() -> Result<()> {
         win.on_set_ui_language_clicked(move |code| {
             let Some(w) = weak.upgrade() else { return };
             let pref = LangPref::parse(&code);
-            let (lang, cfg_snap, cat_snap, detail_pushed_opt, refresh_detail_assets) = {
+            let (lang, host, cfg_snap, cat_snap, detail_pushed_opt, refresh_detail_assets) = {
                 let mut s = state.lock().unwrap();
                 s.config.ui.language = pref.as_config_str().into();
                 if let Err(err) = s.config.save() {
@@ -2544,13 +2575,14 @@ fn main() -> Result<()> {
                 let is_non_aur = s.current_app.as_ref().is_some_and(|a| a.owner != AUR);
                 (
                     lang,
+                    s.host.clone(),
                     s.config.clone(),
                     snapshot_catalog_ui(&s, Some(&ic_c)),
                     pushed,
                     is_non_aur,
                 )
             };
-            apply_locale_to_window(&w, lang);
+            apply_locale_to_window(&w, lang, &host);
             sync_settings_to_ui(&w, &cfg_snap, &db_c, Some(&img_c));
             update_accounts_summary_ui(&w, lang);
             apply_catalog_snapshot_ui(&w, cat_snap, Some((&ic_c, &rt_c)));

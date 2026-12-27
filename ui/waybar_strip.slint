@@ -3,6 +3,7 @@ import { PxIcon } from "components.slint";
 
 export component WaybarStrip inherits Rectangle {
     in property <string> host-label: "ARCH · x86_64";
+    in property <string> app-version: "0.3.0";
     in property <int> updates-count: 0;
     in property <int> new-count: 0;
     in property <string> translator-badge: "GOOGLE: RU";
@@ -49,7 +50,7 @@ export component WaybarStrip inherits Rectangle {
             }
 
             Text {
-                text: "v0.2.1";
+                text: "v" + root.app-version;
                 font-family: Palette.font-mono;
                 font-size: 10px;
                 font-weight: 600;

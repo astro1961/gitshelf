@@ -5,6 +5,7 @@ pub mod state;
 pub mod sync;
 
 use crate::{MainWindow, Palette, Tr};
+use gitshelf::asset_ranker::{HostEnv, HostOs};
 use gitshelf::config::{AppConfig, TranslateProviderKind};
 use gitshelf::db::StoreDb;
 use gitshelf::i18n::{Lang, LangPref};
@@ -84,9 +85,10 @@ pub fn apply_theme_to_window(win: &MainWindow, theme: &OmarchyTheme) {
     p.set_red(theme.red.to_slint_color());
 }
 
-pub fn apply_locale_to_window(win: &MainWindow, lang: Lang) {
+pub fn apply_locale_to_window(win: &MainWindow, lang: Lang, host: &HostEnv) {
     let tr = win.global::<Tr>();
     let s = lang.ui();
+    let os_s = lang.os_install_strings(&host.os);
 
     // Sidebar navigation & filters
     tr.set_nav_header(s.nav_header.into());
@@ -171,7 +173,7 @@ pub fn apply_locale_to_window(win: &MainWindow, lang: Lang) {
     tr.set_detail_update_btn(s.detail_update_btn.into());
     tr.set_detail_open_btn(s.detail_open_btn.into());
     tr.set_detail_uninstall_btn(s.detail_uninstall_btn.into());
-    tr.set_detail_source_only_banner(s.detail_source_only_banner.into());
+    tr.set_detail_source_only_banner(os_s.source_only_banner.into());
     tr.set_detail_open_install_section(s.detail_open_install_section.into());
     tr.set_detail_copy_btn(s.detail_copy_btn.into());
     tr.set_detail_stat_stars(s.detail_stat_stars.into());
@@ -194,7 +196,7 @@ pub fn apply_locale_to_window(win: &MainWindow, lang: Lang) {
 
     // Settings
     tr.set_settings_title(s.settings_title.into());
-    tr.set_settings_tokens_hint(s.settings_tokens_hint.into());
+    tr.set_settings_tokens_hint(os_s.tokens_hint.into());
     tr.set_settings_tab_accounts(s.settings_tab_accounts.into());
     tr.set_settings_tab_install(s.settings_tab_install.into());
     tr.set_settings_tab_translate(s.settings_tab_translate.into());
@@ -219,12 +221,12 @@ pub fn apply_locale_to_window(win: &MainWindow, lang: Lang) {
     tr.set_settings_forge_host_label(s.settings_forge_host_label.into());
     tr.set_settings_forge_pat_label(s.settings_forge_pat_label.into());
     tr.set_settings_forge_pat_ph(s.settings_forge_pat_ph.into());
-    tr.set_settings_inst_title(s.settings_inst_title.into());
-    tr.set_settings_inst_desc(s.settings_inst_desc.into());
-    tr.set_settings_inst_desktop_title(s.settings_inst_desktop_title.into());
-    tr.set_settings_inst_desktop_desc(s.settings_inst_desktop_desc.into());
-    tr.set_settings_inst_symlink_title(s.settings_inst_symlink_title.into());
-    tr.set_settings_inst_symlink_desc(s.settings_inst_symlink_desc.into());
+    tr.set_settings_inst_title(os_s.inst_title.into());
+    tr.set_settings_inst_desc(os_s.inst_desc.into());
+    tr.set_settings_inst_desktop_title(os_s.desktop_title.into());
+    tr.set_settings_inst_desktop_desc(os_s.desktop_desc.into());
+    tr.set_settings_inst_symlink_title(os_s.symlink_title.into());
+    tr.set_settings_inst_symlink_desc(os_s.symlink_desc.into());
     tr.set_settings_inst_hide_title(s.settings_inst_hide_title.into());
     tr.set_settings_inst_hide_desc(s.settings_inst_hide_desc.into());
     tr.set_settings_sync_title(s.settings_sync_title.into());
@@ -243,7 +245,14 @@ pub fn apply_locale_to_window(win: &MainWindow, lang: Lang) {
     tr.set_settings_tr_openai_title(s.settings_tr_openai_title.into());
     tr.set_settings_tr_disabled_title(s.settings_tr_disabled_title.into());
     tr.set_settings_tr_disabled_sub(s.settings_tr_disabled_sub.into());
-    tr.set_settings_tr_apikey_label(s.settings_tr_apikey_label.into());
+    let tr_apikey_label = match (&host.os, lang) {
+        (HostOs::Windows, Lang::En) => "API KEY (STORED LOCALLY)",
+        (HostOs::Windows, Lang::Ru) => "API KEY (ХРАНИТСЯ ЛОКАЛЬНО)",
+        (HostOs::Windows, Lang::Ua) => "API KEY (ЗБЕРІГАЄТЬСЯ ЛОКАЛЬНО)",
+        (HostOs::Windows, Lang::Zh) => "API KEY（仅保存在本地）",
+        _ => s.settings_tr_apikey_label,
+    };
+    tr.set_settings_tr_apikey_label(tr_apikey_label.into());
     tr.set_settings_tr_apikey_ph(s.settings_tr_apikey_ph.into());
     tr.set_settings_tr_lang_label(s.settings_tr_lang_label.into());
     tr.set_settings_tr_save(s.settings_tr_save.into());

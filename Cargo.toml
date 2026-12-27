@@ -1,13 +1,13 @@
 [package]
 name = "gitshelf"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
-description = "Native GitHub Apps Store for Linux built with Rust + Slint"
+description = "Native cross-platform app store for GitHub, GitLab, Codeberg, Flathub & AUR built with Rust + Slint"
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/astro1961/gitshelf"
 homepage = "https://github.com/astro1961/gitshelf"
-keywords = ["github", "store", "linux", "releases", "slint"]
+keywords = ["github", "store", "linux", "macos", "windows"]
 categories = ["gui", "command-line-utilities"]
 
 [features]
@@ -43,6 +43,9 @@ zstd = "0.13"
 
 [build-dependencies]
 slint-build = "1.19.1"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+slint = { version = "1.19.1", default-features = false, features = ["renderer-software"] }
 
 [dev-dependencies]
 tempfile = "3.19"

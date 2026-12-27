@@ -1,4 +1,18 @@
+use crate::asset_ranker::{HostEnv, HostOs};
 use crate::models::AssetKind;
+
+/// OS-specific installation, config-path, and source-only UI copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OsInstallStrings {
+    pub tokens_hint: &'static str,
+    pub inst_title: &'static str,
+    pub inst_desc: &'static str,
+    pub desktop_title: &'static str,
+    pub desktop_desc: &'static str,
+    pub symlink_title: &'static str,
+    pub symlink_desc: &'static str,
+    pub source_only_banner: &'static str,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lang {
@@ -70,7 +84,9 @@ impl Lang {
                 }
             }
         }
-        Self::En
+        crate::platform::detect_os_locale()
+            .map(|l| Self::from_locale_str(&l))
+            .unwrap_or(Self::En)
     }
 
     pub fn from_locale_str(locale: &str) -> Self {
@@ -90,6 +106,125 @@ impl Lang {
             Self::Ru => &RU_STRINGS,
             Self::Ua => &UA_STRINGS,
             Self::Zh => &ZH_STRINGS,
+        }
+    }
+
+    pub fn os_install_strings(self, os: &HostOs) -> OsInstallStrings {
+        match os {
+            HostOs::Linux(_) => {
+                let s = self.ui();
+                OsInstallStrings {
+                    tokens_hint: s.settings_tokens_hint,
+                    inst_title: s.settings_inst_title,
+                    inst_desc: s.settings_inst_desc,
+                    desktop_title: s.settings_inst_desktop_title,
+                    desktop_desc: s.settings_inst_desktop_desc,
+                    symlink_title: s.settings_inst_symlink_title,
+                    symlink_desc: s.settings_inst_symlink_desc,
+                    source_only_banner: s.detail_source_only_banner,
+                }
+            }
+            HostOs::MacOs => match self {
+                Self::En => OsInstallStrings {
+                    tokens_hint: "Tokens are stored locally in ~/Library/Application Support/gitshelf/config.toml (chmod 0600)",
+                    inst_title: "MACOS BINARY INSTALLATION",
+                    inst_desc: "GitShelf installs prebuilt macOS apps and binaries (.dmg, .pkg, archives). Source-only projects display the extracted README install guide.",
+                    desktop_title: "Install .app bundles into ~/Applications/GitShelf",
+                    desktop_desc: "GUI apps appear in Launchpad and Spotlight automatically",
+                    symlink_title: "Symlink CLI binaries → ~/.local/bin",
+                    symlink_desc: "Installed CLI tools become immediately available in your terminal",
+                    source_only_banner: "NO PREBUILT MACOS BINARIES · FOLLOW README INSTALL GUIDE",
+                },
+                Self::Ru => OsInstallStrings {
+                    tokens_hint: "Токены хранятся локально в ~/Library/Application Support/gitshelf/config.toml (chmod 0600)",
+                    inst_title: "УСТАНОВКА ГОТОВЫХ СБОРОК НА MACOS",
+                    inst_desc: "GitShelf устанавливает готовые macOS-приложения и бинарники (.dmg, .pkg, архивы). Для проектов без сборок отображается секция «Установка» и команда из README.",
+                    desktop_title: "Устанавливать .app в ~/Applications/GitShelf",
+                    desktop_desc: "Приложения автоматически появляются в Launchpad и Spotlight",
+                    symlink_title: "Симлинки CLI → ~/.local/bin",
+                    symlink_desc: "Утилиты сразу доступны из терминала по имени",
+                    source_only_banner: "ГОТОВЫХ БИНАРНИКОВ ДЛЯ MACOS НЕТ · УСТАНОВКА ПО README",
+                },
+                Self::Ua => OsInstallStrings {
+                    tokens_hint: "Токени зберігаються локально в ~/Library/Application Support/gitshelf/config.toml (chmod 0600)",
+                    inst_title: "ВСТАНОВЛЕННЯ ГОТОВИХ ЗБІРОК НА MACOS",
+                    inst_desc: "GitShelf встановлює готові macOS-застосунки й бінарники (.dmg, .pkg, архіви). Для проєктів без збірок показується інструкція з README.",
+                    desktop_title: "Встановлювати .app у ~/Applications/GitShelf",
+                    desktop_desc: "Застосунки одразу з'являються в Launchpad і Spotlight",
+                    symlink_title: "Симлінки CLI → ~/.local/bin",
+                    symlink_desc: "Утиліти одразу доступні з термінала за назвою",
+                    source_only_banner: "ГОТОВИХ БІНАРНИКІВ ДЛЯ MACOS НЕМАЄ · ВСТАНОВЛЕННЯ ЗА README",
+                },
+                Self::Zh => OsInstallStrings {
+                    tokens_hint: "令牌仅保存在本地 ~/Library/Application Support/gitshelf/config.toml (chmod 0600)",
+                    inst_title: "MACOS 预编译包安装",
+                    inst_desc: "GitShelf 安装预编译 macOS 应用与二进制文件（.dmg、.pkg、压缩包）。无预编译包的项目会显示 README 安装指南。",
+                    desktop_title: "将 .app 安装到 ~/Applications/GitShelf",
+                    desktop_desc: "图形应用会自动出现在启动台和聚焦搜索中",
+                    symlink_title: "创建 CLI 符号链接 → ~/.local/bin",
+                    symlink_desc: "安装后的命令行工具可直接在终端运行",
+                    source_only_banner: "无 macOS 预编译包 · 请参考 README 安装指南",
+                },
+            },
+            HostOs::Windows => match self {
+                Self::En => OsInstallStrings {
+                    tokens_hint: "Tokens are stored locally in %APPDATA%\\gitshelf\\config.toml",
+                    inst_title: "WINDOWS BINARY INSTALLATION",
+                    inst_desc: "GitShelf installs prebuilt Windows apps and binaries (.exe/.msi installers, archives). Source-only projects display the extracted README install guide.",
+                    desktop_title: "Auto-create Start Menu shortcuts",
+                    desktop_desc: "Installed apps appear in Start Menu (GitShelf) automatically",
+                    symlink_title: "Create CLI shims → %LOCALAPPDATA%\\gitshelf\\bin",
+                    symlink_desc: "Installed CLI tools can be launched by name from your terminal",
+                    source_only_banner: "NO PREBUILT WINDOWS BINARIES · FOLLOW README INSTALL GUIDE",
+                },
+                Self::Ru => OsInstallStrings {
+                    tokens_hint: "Токены хранятся локально в %APPDATA%\\gitshelf\\config.toml",
+                    inst_title: "УСТАНОВКА ГОТОВЫХ СБОРОК НА WINDOWS",
+                    inst_desc: "GitShelf устанавливает готовые Windows-приложения и бинарники (установщики .exe/.msi, архивы). Для проектов без сборок отображается секция «Установка» и команда из README.",
+                    desktop_title: "Авто-создание ярлыков в меню Пуск",
+                    desktop_desc: "Приложения автоматически появляются в меню Пуск (GitShelf)",
+                    symlink_title: "Создавать CLI-шимы → %LOCALAPPDATA%\\gitshelf\\bin",
+                    symlink_desc: "Утилиты сразу доступны из терминала по имени",
+                    source_only_banner: "ГОТОВЫХ БИНАРНИКОВ ДЛЯ WINDOWS НЕТ · УСТАНОВКА ПО README",
+                },
+                Self::Ua => OsInstallStrings {
+                    tokens_hint: "Токени зберігаються локально в %APPDATA%\\gitshelf\\config.toml",
+                    inst_title: "ВСТАНОВЛЕННЯ ГОТОВИХ ЗБІРОК НА WINDOWS",
+                    inst_desc: "GitShelf встановлює готові Windows-застосунки й бінарники (інсталятори .exe/.msi, архіви). Для проєктів без збірок показується інструкція з README.",
+                    desktop_title: "Автостворення ярликів у меню Пуск",
+                    desktop_desc: "Застосунки одразу з'являються в меню Пуск (GitShelf)",
+                    symlink_title: "Створювати CLI-шими → %LOCALAPPDATA%\\gitshelf\\bin",
+                    symlink_desc: "Утиліти одразу доступні з термінала за назвою",
+                    source_only_banner: "ГОТОВИХ БІНАРНИКІВ ДЛЯ WINDOWS НЕМАЄ · ВСТАНОВЛЕННЯ ЗА README",
+                },
+                Self::Zh => OsInstallStrings {
+                    tokens_hint: "令牌仅保存在本地 %APPDATA%\\gitshelf\\config.toml",
+                    inst_title: "WINDOWS 预编译包安装",
+                    inst_desc: "GitShelf 安装预编译 Windows 应用与二进制文件（.exe/.msi 安装程序、压缩包）。无预编译包的项目会显示 README 安装指南。",
+                    desktop_title: "自动创建开始菜单快捷方式",
+                    desktop_desc: "安装的应用会自动出现在开始菜单（GitShelf）中",
+                    symlink_title: "创建 CLI 启动脚本 → %LOCALAPPDATA%\\gitshelf\\bin",
+                    symlink_desc: "安装后的命令行工具可直接在终端运行",
+                    source_only_banner: "无 Windows 预编译包 · 请参考 README 安装指南",
+                },
+            },
+        }
+    }
+
+    pub fn format_no_host_build(self, host: &HostEnv) -> &'static str {
+        match (self, &host.os) {
+            (Self::En, HostOs::Linux(_)) => EN_STRINGS.action_no_linux,
+            (Self::En, HostOs::MacOs) => "NO MACOS BUILD",
+            (Self::En, HostOs::Windows) => "NO WINDOWS BUILD",
+            (Self::Ru, HostOs::Linux(_)) => RU_STRINGS.action_no_linux,
+            (Self::Ru, HostOs::MacOs) => "НЕТ ПОД MACOS",
+            (Self::Ru, HostOs::Windows) => "НЕТ ПОД WINDOWS",
+            (Self::Ua, HostOs::Linux(_)) => UA_STRINGS.action_no_linux,
+            (Self::Ua, HostOs::MacOs) => "НЕМАЄ ПІД MACOS",
+            (Self::Ua, HostOs::Windows) => "НЕМАЄ ПІД WINDOWS",
+            (Self::Zh, HostOs::Linux(_)) => ZH_STRINGS.action_no_linux,
+            (Self::Zh, HostOs::MacOs) => "无 macOS 版本",
+            (Self::Zh, HostOs::Windows) => "无 Windows 版本",
         }
     }
 
@@ -1359,5 +1494,136 @@ mod tests {
             assert!(!lang.page_title("discover", "").is_empty());
             assert!(!lang.format_relative_date("2026-01-01T00:00:00Z").is_empty());
         }
+    }
+
+    #[test]
+    fn os_install_strings_differ_by_os_and_are_populated_in_all_languages() {
+        use crate::asset_ranker::{HostOs, LinuxDistro};
+
+        for lang in [Lang::En, Lang::Ru, Lang::Ua, Lang::Zh] {
+            let ui = lang.ui();
+            for os in [
+                HostOs::Linux(LinuxDistro::Arch),
+                HostOs::MacOs,
+                HostOs::Windows,
+            ] {
+                let s = lang.os_install_strings(&os);
+                let fields = [
+                    s.tokens_hint,
+                    s.inst_title,
+                    s.inst_desc,
+                    s.desktop_title,
+                    s.desktop_desc,
+                    s.symlink_title,
+                    s.symlink_desc,
+                    s.source_only_banner,
+                ];
+                for field in fields {
+                    assert!(!field.is_empty(), "empty field for {lang:?} / {os:?}");
+                }
+                match os {
+                    HostOs::Linux(_) => {
+                        assert_eq!(s.tokens_hint, ui.settings_tokens_hint);
+                        assert_eq!(s.inst_title, ui.settings_inst_title);
+                        assert_eq!(s.inst_desc, ui.settings_inst_desc);
+                        assert_eq!(s.desktop_title, ui.settings_inst_desktop_title);
+                        assert_eq!(s.desktop_desc, ui.settings_inst_desktop_desc);
+                        assert_eq!(s.symlink_title, ui.settings_inst_symlink_title);
+                        assert_eq!(s.symlink_desc, ui.settings_inst_symlink_desc);
+                        assert_eq!(s.source_only_banner, ui.detail_source_only_banner);
+                    }
+                    HostOs::MacOs => {
+                        let joined = fields.join(" ");
+                        assert!(
+                            joined.contains("Applications") && joined.contains(".app"),
+                            "macOS strings missing Applications/.app for {lang:?}: {joined}"
+                        );
+                        assert!(
+                            !joined.contains(".desktop") && !joined.contains("FUSE2"),
+                            "macOS strings contain Linux text for {lang:?}: {joined}"
+                        );
+                    }
+                    HostOs::Windows => {
+                        let joined = fields.join(" ");
+                        assert!(
+                            joined.contains("Start Menu")
+                                || joined.contains("Пуск")
+                                || joined.contains("开始菜单"),
+                            "Windows strings missing Start Menu term for {lang:?}: {joined}"
+                        );
+                        assert!(
+                            joined.contains("GitShelf"),
+                            "Windows strings missing GitShelf for {lang:?}: {joined}"
+                        );
+                        assert!(
+                            joined.contains("%APPDATA%") && joined.contains("%LOCALAPPDATA%"),
+                            "Windows strings missing %APPDATA%/%LOCALAPPDATA% for {lang:?}: {joined}"
+                        );
+                        assert!(
+                            !joined.to_ascii_lowercase().contains("chmod 0600")
+                                && !joined.contains(".desktop"),
+                            "Windows strings contain POSIX text for {lang:?}: {joined}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn format_no_host_build_reflects_os() {
+        use crate::asset_ranker::{HostEnv, LinuxDistro};
+
+        assert_eq!(
+            Lang::En.format_no_host_build(&HostEnv::macos("aarch64")),
+            "NO MACOS BUILD"
+        );
+        assert_eq!(
+            Lang::En.format_no_host_build(&HostEnv::windows("x86_64")),
+            "NO WINDOWS BUILD"
+        );
+        assert_eq!(
+            Lang::En.format_no_host_build(&HostEnv::linux(LinuxDistro::Arch, "x86_64")),
+            "NO LINUX BUILD"
+        );
+
+        assert_eq!(
+            Lang::Ru.format_no_host_build(&HostEnv::macos("aarch64")),
+            "НЕТ ПОД MACOS"
+        );
+        assert_eq!(
+            Lang::Ru.format_no_host_build(&HostEnv::windows("x86_64")),
+            "НЕТ ПОД WINDOWS"
+        );
+        assert_eq!(
+            Lang::Ru.format_no_host_build(&HostEnv::linux(LinuxDistro::Arch, "x86_64")),
+            "НЕТ ПОД LINUX"
+        );
+
+        assert_eq!(
+            Lang::Ua.format_no_host_build(&HostEnv::macos("aarch64")),
+            "НЕМАЄ ПІД MACOS"
+        );
+        assert_eq!(
+            Lang::Ua.format_no_host_build(&HostEnv::windows("x86_64")),
+            "НЕМАЄ ПІД WINDOWS"
+        );
+        assert_eq!(
+            Lang::Ua.format_no_host_build(&HostEnv::linux(LinuxDistro::Arch, "x86_64")),
+            "НЕМАЄ ПІД LINUX"
+        );
+
+        assert_eq!(
+            Lang::Zh.format_no_host_build(&HostEnv::macos("aarch64")),
+            "无 macOS 版本"
+        );
+        assert_eq!(
+            Lang::Zh.format_no_host_build(&HostEnv::windows("x86_64")),
+            "无 Windows 版本"
+        );
+        assert_eq!(
+            Lang::Zh.format_no_host_build(&HostEnv::linux(LinuxDistro::Arch, "x86_64")),
+            "无 Linux 版本"
+        );
     }
 }

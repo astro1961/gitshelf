@@ -3,7 +3,9 @@ use crate::app::icons::{
 };
 use crate::{MainWindow, UiAppGridRow, UiAppItem, UiNotificationItem, UiReadmeBlock};
 use anyhow::Result;
-use gitshelf::asset_ranker::{HostEnv, detect_supported_platforms, select_release_assets};
+use gitshelf::asset_ranker::{
+    HostEnv, HostOs, detect_supported_platforms_for_host, select_release_assets,
+};
 use gitshelf::aur::AUR;
 use gitshelf::catalog::{
     CatalogFilter, SearchWindowCursor, build_github_search_plan, filter_catalog, load_seed_catalog,
@@ -1085,7 +1087,7 @@ pub fn refresh_releases_ui(
     state: &mut AppState,
     readme_images: &ReadmeImageLoader,
 ) {
-    let platforms = detect_supported_platforms(&state.releases);
+    let platforms = detect_supported_platforms_for_host(&state.releases, &state.host);
     let plat_opts: Vec<SharedString> = if !platforms.is_empty() {
         platforms.into_iter().map(Into::into).collect()
     } else if let Some(ref app) = state.current_app {
@@ -1279,21 +1281,63 @@ pub fn update_selected_asset_cta(win: &MainWindow, state: &AppState) {
         win.set_detail_install_label(label.into());
         win.set_detail_asset_badge(format!("{version} · {}", r.badge).into());
 
-        let target = if !managed {
-            format!("~/Downloads/{}", r.asset.name)
-        } else {
-            match r.kind {
-                AssetKind::AppImage => "Super + Space (.desktop)".to_string(),
-                AssetKind::Archive | AssetKind::Binary => {
-                    let name = state
-                        .current_app
-                        .as_ref()
-                        .map(|a| a.repo.to_lowercase())
-                        .unwrap_or_else(|| "app".into());
-                    format!("~/.local/bin/{name}")
+        let target = match state.host.os {
+            HostOs::MacOs => {
+                if !managed {
+                    format!("~/Downloads/{} · Finder", r.asset.name)
+                } else {
+                    match r.kind {
+                        AssetKind::MacDmg | AssetKind::MacPkg => {
+                            "~/Applications/GitShelf".to_string()
+                        }
+                        AssetKind::Archive | AssetKind::Binary => {
+                            let name = state
+                                .current_app
+                                .as_ref()
+                                .map(|a| a.repo.to_lowercase())
+                                .unwrap_or_else(|| "app".into());
+                            format!("~/.local/bin/{name}")
+                        }
+                        _ => format!("~/Downloads/{} · Finder", r.asset.name),
+                    }
                 }
-                AssetKind::Flatpak => "flatpak --user".to_string(),
-                _ => format!("~/Downloads/{}", r.asset.name),
+            }
+            HostOs::Windows => {
+                if !managed {
+                    format!("Downloads\\{} · Explorer", r.asset.name)
+                } else {
+                    match r.kind {
+                        AssetKind::WinInstaller => "Start Menu (GitShelf)".to_string(),
+                        AssetKind::Archive | AssetKind::Binary => {
+                            let name = state
+                                .current_app
+                                .as_ref()
+                                .map(|a| a.repo.to_lowercase())
+                                .unwrap_or_else(|| "app".into());
+                            format!("%LOCALAPPDATA%\\gitshelf\\bin\\{name}.cmd")
+                        }
+                        _ => format!("Downloads\\{} · Explorer", r.asset.name),
+                    }
+                }
+            }
+            HostOs::Linux(_) => {
+                if !managed {
+                    format!("~/Downloads/{}", r.asset.name)
+                } else {
+                    match r.kind {
+                        AssetKind::AppImage => "Super + Space (.desktop)".to_string(),
+                        AssetKind::Archive | AssetKind::Binary => {
+                            let name = state
+                                .current_app
+                                .as_ref()
+                                .map(|a| a.repo.to_lowercase())
+                                .unwrap_or_else(|| "app".into());
+                            format!("~/.local/bin/{name}")
+                        }
+                        AssetKind::Flatpak => "flatpak --user".to_string(),
+                        _ => format!("~/Downloads/{}", r.asset.name),
+                    }
+                }
             }
         };
         let target = if r.badge.contains("32-BIT") {
@@ -1310,7 +1354,7 @@ pub fn update_selected_asset_cta(win: &MainWindow, state: &AppState) {
             .map(|rel| !select_release_assets(&rel.assets, &state.host, false, true).is_empty())
             .unwrap_or(false);
         if has_other_os && !state.show_all_platforms {
-            win.set_detail_install_label(s.action_no_linux.into());
+            win.set_detail_install_label(lang.format_no_host_build(&state.host).into());
             win.set_detail_asset_badge(s.badge_other_os_only.into());
             win.set_detail_install_target(s.target_enable_all_or_readme.into());
             sync_source_only_ui(win, state, true);

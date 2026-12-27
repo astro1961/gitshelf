@@ -154,6 +154,8 @@ component AccordionHeader inherits Rectangle {
 export component Sidebar inherits Rectangle {
     in-out property <bool> collapsed: false;
     in property <string> active-nav: "discover"; // discover | new | popular | starred | installed | settings
+    in property <bool> is-linux-host: true;
+    in property <string> host-os-id: "linux";
     in property <string> selected-platform: "linux";
     in property <string> selected-category: "all";
     in property <int> new-count: 0;
@@ -276,13 +278,13 @@ export component Sidebar inherits Rectangle {
                     active: root.active-nav == "gitlab";
                     clicked => { root.select-nav("gitlab"); }
                 }
-                NavRow {
+                if root.is-linux-host : NavRow {
                     label: "Flathub";
                     icon: @image-url("../assets/icons/box.svg");
                     active: root.active-nav == "flathub";
                     clicked => { root.select-nav("flathub"); }
                 }
-                NavRow {
+                if root.is-linux-host : NavRow {
                     label: "AUR";
                     icon: @image-url("../assets/icons/terminal.svg");
                     active: root.active-nav == "aur";
@@ -481,13 +483,23 @@ export component Sidebar inherits Rectangle {
         PxIconButton { icon: @image-url("../assets/icons/flame.svg"); tooltip: Tr.nav-popular; tooltip-pos: "right"; active: root.active-nav == "popular"; clicked => { root.select-nav("popular"); } }
         PxIconButton { icon: @image-url("../assets/icons/globe.svg"); tooltip: "Codeberg / Gitea"; tooltip-pos: "right"; active: root.active-nav == "forge"; clicked => { root.select-nav("forge"); } }
         PxIconButton { icon: @image-url("../assets/icons/gitlab.svg"); tooltip: "GitLab"; tooltip-pos: "right"; active: root.active-nav == "gitlab"; clicked => { root.select-nav("gitlab"); } }
-        PxIconButton { icon: @image-url("../assets/icons/box.svg"); tooltip: "Flathub"; tooltip-pos: "right"; active: root.active-nav == "flathub"; clicked => { root.select-nav("flathub"); } }
-        PxIconButton { icon: @image-url("../assets/icons/terminal.svg"); tooltip: "AUR"; tooltip-pos: "right"; active: root.active-nav == "aur"; clicked => { root.select-nav("aur"); } }
+        if root.is-linux-host : PxIconButton { icon: @image-url("../assets/icons/box.svg"); tooltip: "Flathub"; tooltip-pos: "right"; active: root.active-nav == "flathub"; clicked => { root.select-nav("flathub"); } }
+        if root.is-linux-host : PxIconButton { icon: @image-url("../assets/icons/terminal.svg"); tooltip: "AUR"; tooltip-pos: "right"; active: root.active-nav == "aur"; clicked => { root.select-nav("aur"); } }
         PxIconButton { icon: @image-url("../assets/icons/star.svg"); tooltip: Tr.nav-starred; tooltip-pos: "right"; active: root.active-nav == "starred"; clicked => { root.select-nav("starred"); } }
 
         Rectangle { height: 2px; background: Palette.lighter-bg; }
 
-        PxIconButton { icon: @image-url("../assets/icons/linux.svg"); tooltip: Tr.filter-platforms; tooltip-pos: "right"; active: root.selected-platform == "linux"; clicked => { root.toggle-collapse(); } }
+        PxIconButton {
+            icon: root.host-os-id == "macos"
+                ? @image-url("../assets/icons/macos.svg")
+                : (root.host-os-id == "windows"
+                    ? @image-url("../assets/icons/windows.svg")
+                    : @image-url("../assets/icons/linux.svg"));
+            tooltip: Tr.filter-platforms;
+            tooltip-pos: "right";
+            active: root.selected-platform == root.host-os-id;
+            clicked => { root.toggle-collapse(); }
+        }
         PxIconButton { icon: @image-url("../assets/icons/tag.svg"); tooltip: Tr.filter-categories; tooltip-pos: "right"; active: root.selected-category != "all"; clicked => { root.toggle-collapse(); } }
 
         Rectangle { vertical-stretch: 1; }

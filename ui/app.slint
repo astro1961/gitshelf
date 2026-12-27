@@ -21,6 +21,10 @@ export component MainWindow inherits Window {
 
     // Global status & navigation
     in-out property <string> host-label: "ARCH · x86_64";
+    in-out property <bool> is-linux-host: true;
+    in-out property <string> host-os-id: "linux";
+    in-out property <string> host-os-chip: "LINUX";
+    in-out property <string> app-version: "0.3.0";
     in-out property <int> updates-count: 0;
     in-out property <string> translator-badge: "GOOGLE: RU";
     in-out property <string> rate-limit-text: "GH API 60/60";
@@ -301,6 +305,7 @@ export component MainWindow inherits Window {
 
                 WaybarStrip {
                     host-label: root.host-label;
+                    app-version: root.app-version;
                     updates-count: root.updates-count;
                     new-count: root.new-count;
                     translator-badge: root.translator-badge;
@@ -324,6 +329,8 @@ export component MainWindow inherits Window {
                     Sidebar {
                         collapsed <=> root.sidebar-collapsed;
                         active-nav: root.active-nav;
+                        is-linux-host: root.is-linux-host;
+                        host-os-id: root.host-os-id;
                         selected-platform: root.selected-platform;
                         selected-category: root.selected-category;
                         new-count: root.new-count;
@@ -353,13 +360,15 @@ export component MainWindow inherits Window {
                             search-query <=> root.search-query;
                             platform-chip: root.selected-platform == "all"
                                 ? Tr.all-os-chip
-                                : (root.selected-platform == "windows"
-                                    ? "WINDOWS"
-                                    : (root.selected-platform == "macos"
-                                        ? "MACOS"
-                                        : (root.selected-platform == "android"
-                                            ? "ANDROID"
-                                            : root.host-label)));
+                                : (root.selected-platform == root.host-os-id
+                                    ? root.host-label
+                                    : (root.selected-platform == "windows"
+                                        ? "WINDOWS"
+                                        : (root.selected-platform == "macos"
+                                            ? "MACOS"
+                                            : (root.selected-platform == "android"
+                                                ? "ANDROID"
+                                                : "LINUX"))));
                             sort-label: root.sort-label;
                             view-mode: root.view-mode;
                             detail-open: root.detail-open;
@@ -421,8 +430,6 @@ export component MainWindow inherits Window {
                                 { id: "discover", label: "GitHub" },
                                 { id: "forge", label: root.forge-host == "" ? "Codeberg" : "Forgejo / Gitea" },
                                 { id: "gitlab", label: "GitLab" },
-                                { id: "flathub", label: "Flathub" },
-                                { id: "aur", label: "AUR" },
                             ] : PxButton {
                                 label: source.label;
                                 px-height: 28px;
@@ -430,6 +437,20 @@ export component MainWindow inherits Window {
                                 primary: root.active-nav == source.id || (source.id == "discover" &&
                                     (root.active-nav == "new" || root.active-nav == "popular" || root.active-nav == "starred"));
                                 clicked => { root.select-nav(source.id); }
+                            }
+                            if root.is-linux-host : PxButton {
+                                label: "Flathub";
+                                px-height: 28px;
+                                y: (parent.height - self.height) / 2;
+                                primary: root.active-nav == "flathub";
+                                clicked => { root.select-nav("flathub"); }
+                            }
+                            if root.is-linux-host : PxButton {
+                                label: "AUR";
+                                px-height: 28px;
+                                y: (parent.height - self.height) / 2;
+                                primary: root.active-nav == "aur";
+                                clicked => { root.select-nav("aur"); }
                             }
                             PxButton {
                                 label: Tr.custom-server-btn;
@@ -488,6 +509,8 @@ export component MainWindow inherits Window {
                                 forge-authenticated: root.forge-authenticated;
                                 forge-login: root.forge-login;
 
+                                is-linux-host: root.is-linux-host;
+                                host-os-id: root.host-os-id;
                                 inst-desktop <=> root.set-inst-desktop;
                                 inst-symlink <=> root.set-inst-symlink;
                                 inst-hide-foreign <=> root.set-inst-hide-foreign;
@@ -582,6 +605,7 @@ export component MainWindow inherits Window {
                                 has-icon: root.detail-has-icon;
                                 description: root.detail-description;
                                 supported-platforms: root.detail-supported-platforms;
+                                host-os-chip: root.host-os-chip;
                                 license: root.detail-license;
                                 pushed-text: root.detail-pushed;
                                 stars-text: root.detail-stars;
