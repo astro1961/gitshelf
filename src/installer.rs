@@ -1438,13 +1438,18 @@ impl AppInstaller {
                 || old
                     .as_ref()
                     .is_some_and(|o| Path::new(&o.exec_path) == final_app_path);
-            let owned_by_other = self.db.list_installed().ok().is_some_and(|list| {
-                list.iter().any(|other| {
+            let owned_by_other = self
+                .db
+                .list_installed()
+                .context(
+                    "не удалось прочитать список установленных приложений для проверки конфликта .app",
+                )?
+                .iter()
+                .any(|other| {
                     !other.full_name.eq_ignore_ascii_case(&app.full_name())
                         && (Path::new(&other.exec_path) == final_app_path
                             || other.files.iter().any(|f| Path::new(f) == final_app_path))
-                })
-            });
+                });
             if exists && (!owned_by_self || owned_by_other) {
                 return Err(anyhow!(
                     "Конфликт: '{}' уже существует и не принадлежит этому приложению GitShelf",
@@ -1720,13 +1725,10 @@ impl AppInstaller {
             }
             PeSubsystem::Console => {
                 if cfg.symlink_cli_binaries {
-                    let stem = final_exec_path
-                        .file_stem()
-                        .map(|s| s.to_string_lossy().to_string())
-                        .unwrap_or_else(|| clean_binary_name(&app.repo));
-                    let shim_path = self.paths.bin_dir.join(format!(
-                        "{}.cmd",
-                        sanitize_filename(&stem.to_ascii_lowercase())
+                    let shim_path = self.paths.bin_dir.join(windows_shim_filename(
+                        ranked.kind,
+                        &final_exec_path,
+                        &app.repo,
                     ));
                     let content = crate::platform::format_windows_cmd_shim(&final_exec_path);
                     shim_spec = Some((shim_path, content));
@@ -1740,18 +1742,21 @@ impl AppInstaller {
             return Err(anyhow!("Установка отменена пользователем"));
         }
 
-        let other_apps = self.db.list_installed().ok().map(|list| {
-            list.into_iter()
-                .filter(|other| !other.full_name.eq_ignore_ascii_case(&app.full_name()))
-                .collect::<Vec<_>>()
-        });
+        let other_apps: Vec<InstalledApp> = self
+            .db
+            .list_installed()
+            .context(
+                "не удалось прочитать список установленных приложений для проверки конфликтов shim/ярлыков",
+            )?
+            .into_iter()
+            .filter(|other| !other.full_name.eq_ignore_ascii_case(&app.full_name()))
+            .collect();
         let prev_shim_content = if let Some((ref shim_path, _)) = shim_spec {
             let prev = ensure_safe_windows_shim_slot(shim_path, &old_files)?;
-            if other_apps.as_ref().is_some_and(|others| {
-                others
-                    .iter()
-                    .any(|o| o.files.iter().any(|f| Path::new(f) == shim_path))
-            }) {
+            if other_apps
+                .iter()
+                .any(|o| o.files.iter().any(|f| Path::new(f) == shim_path))
+            {
                 return Err(anyhow!(
                     "Конфликт: shim '{}' уже используется другим установленным приложением GitShelf",
                     shim_path.display()
@@ -1767,11 +1772,9 @@ impl AppInstaller {
                 || old
                     .as_ref()
                     .is_some_and(|o| Path::new(&o.desktop_path) == lnk_path);
-            let owned_by_other = other_apps.as_ref().is_some_and(|others| {
-                others.iter().any(|o| {
-                    Path::new(&o.desktop_path) == lnk_path
-                        || o.files.iter().any(|f| Path::new(f) == lnk_path)
-                })
+            let owned_by_other = other_apps.iter().any(|o| {
+                Path::new(&o.desktop_path) == lnk_path
+                    || o.files.iter().any(|f| Path::new(f) == lnk_path)
             });
             if exists && (!owned_by_self || owned_by_other) {
                 return Err(anyhow!(
@@ -2585,14 +2588,105 @@ fn ensure_no_symlink_ancestors(dest_dir: &Path, rel: &Path, check_leaf: bool) ->
 
 #[cfg(unix)]
 fn verify_extracted_symlinks(dest_dir: &Path, created_links: &[PathBuf]) -> Result<()> {
+    use std::collections::VecDeque;
+    use std::ffi::OsString;
+
+    enum Step {
+        Parent,
+        Normal(OsString),
+    }
+
+    fn push_target_front(target: &Path, pending: &mut VecDeque<Step>, link: &Path) -> Result<()> {
+        let mut steps = Vec::new();
+        for comp in target.components() {
+            match comp {
+                Component::CurDir => {}
+                Component::ParentDir => steps.push(Step::Parent),
+                Component::Normal(seg) => steps.push(Step::Normal(seg.to_os_string())),
+                Component::RootDir | Component::Prefix(_) => {
+                    return Err(anyhow!(
+                        "Обнаружен абсолютный связанный симлинк в архиве (Zip-Slip): {}",
+                        link.display()
+                    ));
+                }
+            }
+        }
+        for step in steps.into_iter().rev() {
+            pending.push_front(step);
+        }
+        Ok(())
+    }
+
+    const MAX_SYMLINK_HOPS: usize = 32;
     if created_links.is_empty() {
         return Ok(());
     }
     let canon_dest = fs::canonicalize(dest_dir)?;
     for link in created_links {
-        if let Ok(resolved) = fs::canonicalize(link)
-            && !resolved.starts_with(&canon_dest)
-        {
+        let rel = link.strip_prefix(dest_dir).map_err(|_| {
+            anyhow!(
+                "Обнаружен симлинк вне каталога распаковки: {}",
+                link.display()
+            )
+        })?;
+        let mut cur_parts: Vec<OsString> = Vec::new();
+        let mut pending: VecDeque<Step> = VecDeque::new();
+        for comp in rel.components() {
+            match comp {
+                Component::CurDir => {}
+                Component::ParentDir => pending.push_back(Step::Parent),
+                Component::Normal(seg) => pending.push_back(Step::Normal(seg.to_os_string())),
+                Component::RootDir | Component::Prefix(_) => {
+                    return Err(anyhow!(
+                        "Обнаружен небезопасный путь симлинка в архиве (Zip-Slip): {}",
+                        link.display()
+                    ));
+                }
+            }
+        }
+        let mut hops = 0usize;
+        while let Some(step) = pending.pop_front() {
+            match step {
+                Step::Parent => {
+                    if cur_parts.pop().is_none() {
+                        return Err(anyhow!(
+                            "Обнаружен небезопасный связанный симлинк в архиве (Zip-Slip): {}",
+                            link.display()
+                        ));
+                    }
+                }
+                Step::Normal(seg) => {
+                    let mut candidate = canon_dest.clone();
+                    for part in &cur_parts {
+                        candidate.push(part);
+                    }
+                    candidate.push(&seg);
+                    match fs::symlink_metadata(&candidate) {
+                        Ok(meta) if meta.file_type().is_symlink() => {
+                            hops += 1;
+                            if hops > MAX_SYMLINK_HOPS {
+                                return Err(anyhow!(
+                                    "Обнаружена циклическая цепочка симлинков в архиве: {}",
+                                    link.display()
+                                ));
+                            }
+                            let target = fs::read_link(&candidate)?;
+                            if target.as_os_str().is_empty() {
+                                return Err(anyhow!(
+                                    "Обнаружен пустой связанный симлинк в архиве: {}",
+                                    link.display()
+                                ));
+                            }
+                            push_target_front(&target, &mut pending, link)?;
+                        }
+                        Ok(_) => cur_parts.push(seg),
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => cur_parts.push(seg),
+                        Err(e) => return Err(e.into()),
+                    }
+                }
+            }
+        }
+        if cur_parts.is_empty() {
             return Err(anyhow!(
                 "Обнаружен небезопасный связанный симлинк в архиве (Zip-Slip): {}",
                 link.display()
@@ -3424,6 +3518,20 @@ fn sanitize_filename(s: &str) -> String {
             }
         })
         .collect()
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_shim_filename(kind: AssetKind, final_exec_path: &Path, repo: &str) -> String {
+    let stem = if kind == AssetKind::Binary {
+        let base = clean_binary_name(repo);
+        base.strip_suffix(".exe").unwrap_or(&base).to_string()
+    } else {
+        final_exec_path
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| clean_binary_name(repo))
+    };
+    format!("{}.cmd", sanitize_filename(&stem.to_ascii_lowercase()))
 }
 
 fn clean_binary_name(repo: &str) -> String {
@@ -5055,6 +5163,120 @@ IsRuntime=true
         let chain_out = dir.path().join("chain-out");
         fs::create_dir_all(&chain_out).unwrap();
         assert!(extract_archive_safe(&chain_tar, &chain_out).is_err());
+
+        // 5) Chained dangling symlink escape must fail on Unix
+        let dangling_tar = dir.path().join("dangling-escape.tar.gz");
+        {
+            let f = File::create(&dangling_tar).unwrap();
+            let enc = GzEncoder::new(f, Compression::fast());
+            let mut builder = tar::Builder::new(enc);
+            let mut l1 = tar::Header::new_gnu();
+            l1.set_entry_type(tar::EntryType::Symlink);
+            l1.set_size(0);
+            l1.set_mode(0o777);
+            l1.set_cksum();
+            builder.append_link(&mut l1, "a/b/c/l1", "../..").unwrap();
+            let mut l2 = tar::Header::new_gnu();
+            l2.set_entry_type(tar::EntryType::Symlink);
+            l2.set_size(0);
+            l2.set_mode(0o777);
+            l2.set_cksum();
+            builder
+                .append_link(&mut l2, "a/l2", "b/c/l1/../../nonexistent")
+                .unwrap();
+            builder.finish().unwrap();
+        }
+        let dangling_out = dir.path().join("dangling-out");
+        fs::create_dir_all(&dangling_out).unwrap();
+        #[cfg(unix)]
+        assert!(extract_archive_safe(&dangling_tar, &dangling_out).is_err());
+
+        // 6) Symlink loop must fail on Unix
+        let loop_tar = dir.path().join("loop.tar.gz");
+        {
+            let f = File::create(&loop_tar).unwrap();
+            let enc = GzEncoder::new(f, Compression::fast());
+            let mut builder = tar::Builder::new(enc);
+            let mut l1 = tar::Header::new_gnu();
+            l1.set_entry_type(tar::EntryType::Symlink);
+            l1.set_size(0);
+            l1.set_mode(0o777);
+            l1.set_cksum();
+            builder.append_link(&mut l1, "l1", "l2").unwrap();
+            let mut l2 = tar::Header::new_gnu();
+            l2.set_entry_type(tar::EntryType::Symlink);
+            l2.set_size(0);
+            l2.set_mode(0o777);
+            l2.set_cksum();
+            builder.append_link(&mut l2, "l2", "l1").unwrap();
+            builder.finish().unwrap();
+        }
+        let loop_out = dir.path().join("loop-out");
+        fs::create_dir_all(&loop_out).unwrap();
+        #[cfg(unix)]
+        assert!(extract_archive_safe(&loop_tar, &loop_out).is_err());
+
+        // 7) Valid contained chained relative symlink must succeed
+        let valid_chain_tar = dir.path().join("valid-chain.tar.gz");
+        {
+            let f = File::create(&valid_chain_tar).unwrap();
+            let enc = GzEncoder::new(f, Compression::fast());
+            let mut builder = tar::Builder::new(enc);
+            let payload = b"ok-chain";
+            let mut file_hdr = tar::Header::new_gnu();
+            file_hdr.set_size(payload.len() as u64);
+            file_hdr.set_mode(0o644);
+            file_hdr.set_cksum();
+            builder
+                .append_data(&mut file_hdr, "a/b/real", &payload[..])
+                .unwrap();
+            let mut l1 = tar::Header::new_gnu();
+            l1.set_entry_type(tar::EntryType::Symlink);
+            l1.set_size(0);
+            l1.set_mode(0o777);
+            l1.set_cksum();
+            builder.append_link(&mut l1, "a/l1", "b").unwrap();
+            let mut l2 = tar::Header::new_gnu();
+            l2.set_entry_type(tar::EntryType::Symlink);
+            l2.set_size(0);
+            l2.set_mode(0o777);
+            l2.set_cksum();
+            builder.append_link(&mut l2, "l2", "a/l1/real").unwrap();
+            builder.finish().unwrap();
+        }
+        let valid_chain_out = dir.path().join("valid-chain-out");
+        fs::create_dir_all(&valid_chain_out).unwrap();
+        extract_archive_safe(&valid_chain_tar, &valid_chain_out).unwrap();
+        #[cfg(unix)]
+        assert_eq!(fs::read(valid_chain_out.join("l2")).unwrap(), b"ok-chain");
+    }
+
+    #[test]
+    fn windows_shim_filename_uses_repo_name_for_standalone_binary_and_stem_for_archive() {
+        assert_eq!(
+            windows_shim_filename(
+                AssetKind::Binary,
+                Path::new("/apps/jq/jq-windows-amd64.exe"),
+                "jq"
+            ),
+            "jq.cmd"
+        );
+        assert_eq!(
+            windows_shim_filename(
+                AssetKind::Binary,
+                Path::new("/apps/jq/jq-windows-amd64.exe"),
+                "JQ.EXE"
+            ),
+            "jq.cmd"
+        );
+        assert_eq!(
+            windows_shim_filename(
+                AssetKind::Archive,
+                Path::new("/apps/ripgrep/unpacked-14/rg.exe"),
+                "ripgrep"
+            ),
+            "rg.cmd"
+        );
     }
 
     #[test]
