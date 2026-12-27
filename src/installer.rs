@@ -1,12 +1,17 @@
 use crate::config::InstallConfig;
 use crate::db::StoreDb;
 use crate::models::{AppSummary, AssetKind, InstalledApp, RankedAsset};
+pub use crate::platform::macos::{find_app_bundle, parse_info_plist_executable};
+pub use crate::platform::windows::ensure_safe_windows_shim_slot;
 use anyhow::{Context, Result, anyhow};
 use futures_util::StreamExt;
 use reqwest::Client;
 use std::fs::{self, File};
 use std::io::{self, Read};
-use std::os::unix::fs::{PermissionsExt, symlink};
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
 use std::path::{Component, Path, PathBuf};
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
@@ -23,11 +28,38 @@ impl InstallPaths {
     pub fn default_user() -> Self {
         let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
         let data = dirs::data_local_dir().unwrap_or_else(|| home.join(".local/share"));
-        Self {
-            apps_root: data.join("gitshelf").join("apps"),
-            bin_dir: home.join(".local/bin"),
-            applications_dir: data.join("applications"),
-            icons_dir: data.join("gitshelf").join("icons"),
+        #[cfg(target_os = "macos")]
+        {
+            Self {
+                apps_root: data.join("gitshelf").join("apps"),
+                bin_dir: home.join(".local/bin"),
+                applications_dir: home.join("Applications").join("GitShelf"),
+                icons_dir: data.join("gitshelf").join("icons"),
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            Self {
+                apps_root: data.join("gitshelf").join("apps"),
+                bin_dir: data.join("gitshelf").join("bin"),
+                applications_dir: dirs::config_dir()
+                    .unwrap_or_else(|| data.clone())
+                    .join("Microsoft")
+                    .join("Windows")
+                    .join("Start Menu")
+                    .join("Programs")
+                    .join("GitShelf"),
+                icons_dir: data.join("gitshelf").join("icons"),
+            }
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            Self {
+                apps_root: data.join("gitshelf").join("apps"),
+                bin_dir: home.join(".local/bin"),
+                applications_dir: data.join("applications"),
+                icons_dir: data.join("gitshelf").join("icons"),
+            }
         }
     }
 }
@@ -122,19 +154,23 @@ pub struct FlatpakRefSpec {
 }
 
 /// Returns true when the asset is installed & tracked directly by GitShelf.
-/// System packages (`.pkg.tar.zst`, `.deb`, `.rpm`) and opaque `.flatpak` bundles without `libflatpak`
-/// are downloaded safely to `~/Downloads` with an escaped shell command instead.
+/// System packages (`.pkg.tar.zst`, `.deb`, `.rpm`, `.pkg`, `.msi`, setup `.exe`) and opaque
+/// `.flatpak` bundles without `libflatpak` are downloaded safely to Downloads with a hint command.
 pub fn is_direct_managed_install(ranked: &RankedAsset) -> bool {
     if !ranked.compatible_host {
         return false;
     }
     match ranked.kind {
-        AssetKind::AppImage | AssetKind::Archive | AssetKind::Binary => true,
+        AssetKind::AppImage | AssetKind::Archive | AssetKind::Binary | AssetKind::MacDmg => true,
         AssetKind::Flatpak => {
             ranked.asset.name.to_lowercase().ends_with(".flatpakref")
                 || crate::flatpak::bundles_available()
         }
-        AssetKind::ArchPackage | AssetKind::DebPackage | AssetKind::RpmPackage => false,
+        AssetKind::ArchPackage
+        | AssetKind::DebPackage
+        | AssetKind::RpmPackage
+        | AssetKind::MacPkg
+        | AssetKind::WinInstaller => false,
         _ => false,
     }
 }
@@ -142,6 +178,26 @@ pub fn is_direct_managed_install(ranked: &RankedAsset) -> bool {
 pub fn shell_quote(path: &Path) -> String {
     let s = path.to_string_lossy();
     format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+pub fn hint_command_for_manual_package(kind: AssetKind, path: &Path) -> String {
+    match kind {
+        AssetKind::ArchPackage => format!("sudo pacman -U {}", shell_quote(path)),
+        AssetKind::DebPackage => format!("sudo apt install {}", shell_quote(path)),
+        AssetKind::RpmPackage => format!("sudo dnf install {}", shell_quote(path)),
+        AssetKind::Flatpak => format!("flatpak install --user {}", shell_quote(path)),
+        AssetKind::MacPkg | AssetKind::MacDmg => format!("open {}", shell_quote(path)),
+        AssetKind::WinInstaller => {
+            let raw = path.to_string_lossy().replace('"', "");
+            let quoted = format!("\"{raw}\"");
+            if raw.to_ascii_lowercase().ends_with(".msi") {
+                format!("msiexec /i {quoted}")
+            } else {
+                quoted
+            }
+        }
+        _ => shell_quote(path),
+    }
 }
 
 pub fn parse_flatpakref(content: &str) -> Result<FlatpakRefSpec> {
@@ -227,6 +283,15 @@ impl Drop for DirCleanupGuard {
         if self.0.exists() {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+}
+
+#[cfg(target_os = "macos")]
+struct EmptyDirCleanupGuard(PathBuf);
+#[cfg(target_os = "macos")]
+impl Drop for EmptyDirCleanupGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir(&self.0);
     }
 }
 
@@ -356,28 +421,27 @@ impl AppInstaller {
     where
         F: Fn(InstallProgress) + Send + Sync + 'static,
     {
-        // System packages (.pkg.tar.zst, .deb, .rpm) and opaque .flatpak bundles:
-        // download cleanly to ~/Downloads and show an escaped command without writing to installed_apps.
+        // System packages (.pkg.tar.zst, .deb, .rpm, .pkg, .msi/setup .exe) and opaque .flatpak
+        // bundles: download cleanly to Downloads and show an escaped command without writing to installed_apps.
         if matches!(
             ranked.kind,
-            AssetKind::ArchPackage | AssetKind::DebPackage | AssetKind::RpmPackage
+            AssetKind::ArchPackage
+                | AssetKind::DebPackage
+                | AssetKind::RpmPackage
+                | AssetKind::MacPkg
+                | AssetKind::WinInstaller
         ) {
             let path = self
                 .download_asset_with_auth(ranked, auth_header, cancel, on_progress)
                 .await?;
-            let hint_cmd = match ranked.kind {
-                AssetKind::ArchPackage => format!("sudo pacman -U {}", shell_quote(&path)),
-                AssetKind::DebPackage => format!("sudo apt install {}", shell_quote(&path)),
-                AssetKind::RpmPackage => format!("sudo dnf install {}", shell_quote(&path)),
-                _ => unreachable!(),
-            };
+            let hint_cmd = hint_command_for_manual_package(ranked.kind, &path);
             return Ok(InstallOutcome::DownloadedWithHint { path, hint_cmd });
         }
         if ranked.kind == AssetKind::Flatpak && !is_direct_managed_install(ranked) {
             let path = self
                 .download_asset_with_auth(ranked, auth_header, cancel, on_progress)
                 .await?;
-            let hint_cmd = format!("flatpak install --user {}", shell_quote(&path));
+            let hint_cmd = hint_command_for_manual_package(ranked.kind, &path);
             return Ok(InstallOutcome::DownloadedWithHint { path, hint_cmd });
         }
 
@@ -433,35 +497,35 @@ impl AppInstaller {
             },
         });
 
-        let installed = if ranked.kind == AssetKind::Flatpak {
-            self.install_flatpak_async(app, version, ranked, &final_download, &cancel)
-                .await?
-        } else {
-            let me = self.clone();
-            let app_c = app.clone();
-            let ver_c = version.to_string();
-            let ranked_c = ranked.clone();
-            let final_c = final_download.clone();
-            let app_dir_c = app_dir.clone();
-            let cfg_c = cfg.clone();
-            let cancel_c = cancel.clone();
-            tokio::task::spawn_blocking(move || {
-                me.install_downloaded_file_with_icon_and_cancel(
-                    &app_c,
-                    &ver_c,
-                    &ranked_c,
-                    &final_c,
-                    &app_dir_c,
-                    &cfg_c,
-                    icon_bytes.as_deref(),
-                    Some(&cancel_c),
-                )
-            })
-            .await
-            .context("ошибка фоновой задачи установки")??
-        };
+        if ranked.kind == AssetKind::Flatpak {
+            let installed = self
+                .install_flatpak_async(app, version, ranked, &final_download, &cancel)
+                .await?;
+            return Ok(InstallOutcome::Installed(Box::new(installed)));
+        }
 
-        Ok(InstallOutcome::Installed(Box::new(installed)))
+        let me = self.clone();
+        let app_c = app.clone();
+        let ver_c = version.to_string();
+        let ranked_c = ranked.clone();
+        let final_c = final_download.clone();
+        let app_dir_c = app_dir.clone();
+        let cfg_c = cfg.clone();
+        let cancel_c = cancel.clone();
+        tokio::task::spawn_blocking(move || {
+            me.install_downloaded_file_outcome(
+                &app_c,
+                &ver_c,
+                &ranked_c,
+                &final_c,
+                &app_dir_c,
+                &cfg_c,
+                icon_bytes.as_deref(),
+                Some(&cancel_c),
+            )
+        })
+        .await
+        .context("ошибка фоновой задачи установки")?
     }
 
     /// Downloads any release asset directly into `~/Downloads/<filename>` (for Windows/macOS/non-native files).
@@ -750,6 +814,36 @@ impl AppInstaller {
         icon_bytes: Option<&[u8]>,
         cancel: Option<&CancellationToken>,
     ) -> Result<InstalledApp> {
+        match self.install_downloaded_file_outcome(
+            app,
+            version,
+            ranked,
+            downloaded_file,
+            app_dir,
+            cfg,
+            icon_bytes,
+            cancel,
+        )? {
+            InstallOutcome::Installed(installed) => Ok(*installed),
+            InstallOutcome::DownloadedWithHint { path, hint_cmd } => Err(anyhow!(
+                "Пакет скачан в {} для ручной установки: {hint_cmd}",
+                path.display()
+            )),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn install_downloaded_file_outcome(
+        &self,
+        app: &AppSummary,
+        version: &str,
+        ranked: &RankedAsset,
+        downloaded_file: &Path,
+        app_dir: &Path,
+        cfg: &InstallConfig,
+        icon_bytes: Option<&[u8]>,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<InstallOutcome> {
         if cancel.is_some_and(CancellationToken::is_cancelled) {
             let _ = fs::remove_file(downloaded_file);
             return Err(anyhow!("Установка отменена пользователем"));
@@ -764,9 +858,74 @@ impl AppInstaller {
 
         // Flatpak (.flatpakref) is installed via user flatpak CLI and tracked by exact confirmed app ref.
         if ranked.kind == AssetKind::Flatpak {
-            return self.install_flatpak_file(app, version, ranked, downloaded_file);
+            return self
+                .install_flatpak_file(app, version, ranked, downloaded_file)
+                .map(|inst| InstallOutcome::Installed(Box::new(inst)));
         }
 
+        #[cfg(target_os = "macos")]
+        {
+            self.install_downloaded_file_macos(
+                app,
+                version,
+                ranked,
+                downloaded_file,
+                app_dir,
+                cfg,
+                icon_bytes,
+                cancel,
+                old,
+                old_files,
+            )
+        }
+        #[cfg(target_os = "windows")]
+        {
+            self.install_downloaded_file_windows(
+                app,
+                version,
+                ranked,
+                downloaded_file,
+                app_dir,
+                cfg,
+                icon_bytes,
+                cancel,
+                old,
+                old_files,
+            )
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            self.install_downloaded_file_linux(
+                app,
+                version,
+                ranked,
+                downloaded_file,
+                app_dir,
+                cfg,
+                icon_bytes,
+                cancel,
+                old,
+                old_files,
+            )
+            .map(|inst| InstallOutcome::Installed(Box::new(inst)))
+        }
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[allow(clippy::too_many_arguments)]
+    fn install_downloaded_file_linux(
+        &self,
+        app: &AppSummary,
+        version: &str,
+        ranked: &RankedAsset,
+        downloaded_file: &Path,
+        app_dir: &Path,
+        cfg: &InstallConfig,
+        icon_bytes: Option<&[u8]>,
+        cancel: Option<&CancellationToken>,
+        old: Option<InstalledApp>,
+        old_files: Vec<String>,
+    ) -> Result<InstalledApp> {
         let slug = app_slug(&app.owner, &app.repo, "-");
         let tag = unique_temp_tag();
         let stage_root = self.paths.apps_root.join(format!(".tx-stage-{slug}-{tag}"));
@@ -1006,6 +1165,7 @@ impl AppInstaller {
                             &self.paths.apps_root,
                             &self.paths.applications_dir,
                             &self.paths.icons_dir,
+                            &self.paths.bin_dir,
                         )
                     {
                         tracing::warn!("Не удалось удалить устаревший файл {old_file}: {err}");
@@ -1079,6 +1239,685 @@ impl AppInstaller {
                 }
                 Err(err)
             }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[allow(clippy::too_many_arguments)]
+    fn install_downloaded_file_macos(
+        &self,
+        app: &AppSummary,
+        version: &str,
+        ranked: &RankedAsset,
+        downloaded_file: &Path,
+        app_dir: &Path,
+        cfg: &InstallConfig,
+        icon_bytes: Option<&[u8]>,
+        cancel: Option<&CancellationToken>,
+        old: Option<InstalledApp>,
+        old_files: Vec<String>,
+    ) -> Result<InstallOutcome> {
+        let host_arch = crate::asset_ranker::SystemArch::from_str_arch(std::env::consts::ARCH);
+        let slug = app_slug(&app.owner, &app.repo, "-");
+        let tag = unique_temp_tag();
+        let stage_root = self.paths.apps_root.join(format!(".tx-stage-{slug}-{tag}"));
+        fs::create_dir_all(&stage_root)?;
+        let _stage_guard = DirCleanupGuard(stage_root.clone());
+
+        let icon_spec = prepare_app_icon_png(&self.paths.icons_dir, &slug, icon_bytes);
+        let mut tracked_files: Vec<String> = Vec::new();
+        if let Some((ref icon_path, _)) = icon_spec {
+            tracked_files.push(icon_path.to_string_lossy().to_string());
+        }
+
+        let mut bundle_spec: Option<(PathBuf, String)> = None; // (staged_app, bundle_name)
+        let mut cli_exec_rel: Option<(PathBuf, String)> = None; // (final_exec_path, unpack_or_file_tracked)
+        let mut symlink_spec: Option<(PathBuf, PathBuf)> = None;
+
+        match ranked.kind {
+            AssetKind::MacDmg => {
+                let mount_dir = self
+                    .paths
+                    .apps_root
+                    .join(format!(".dmg-mount-{slug}-{tag}"));
+                let _mount_dir_guard = EmptyDirCleanupGuard(mount_dir.clone());
+                let mount_guard =
+                    crate::platform::macos::mount_dmg_readonly(downloaded_file, &mount_dir)?;
+                let Some(src_app) = crate::platform::macos::find_app_bundle(&mount_dir, &app.repo)
+                else {
+                    if crate::platform::macos::find_pkg_in_dir(&mount_dir).is_some() {
+                        drop(mount_guard);
+                        let downloads_dir = dirs::download_dir().unwrap_or_else(|| {
+                            dirs::home_dir()
+                                .unwrap_or_else(|| PathBuf::from("."))
+                                .join("Downloads")
+                        });
+                        fs::create_dir_all(&downloads_dir)?;
+                        let clean_name = sanitize_filename(&ranked.asset.name);
+                        let part_path =
+                            downloads_dir.join(format!("{clean_name}.{}.part", unique_temp_tag()));
+                        if let Err(err) = fs::copy(downloaded_file, &part_path) {
+                            let _ = fs::remove_file(&part_path);
+                            return Err(err.into());
+                        }
+                        let saved_path = commit_part_file_without_overwrite(
+                            &part_path,
+                            &downloads_dir,
+                            &clean_name,
+                        )?;
+                        let hint_cmd = format!("open {}", shell_quote(&saved_path));
+                        return Ok(InstallOutcome::DownloadedWithHint {
+                            path: saved_path,
+                            hint_cmd,
+                        });
+                    }
+                    return Err(anyhow!(
+                        "В образе DMG '{}' не найден пакет .app или установщик .pkg",
+                        ranked.asset.name
+                    ));
+                };
+                let bundle_name = sanitize_app_bundle_name(
+                    &src_app
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default(),
+                    &app.repo,
+                );
+                let staged_app = stage_root.join(&bundle_name);
+                if staged_app.exists() {
+                    let _ = fs::remove_dir_all(&staged_app);
+                }
+                crate::platform::macos::copy_app_bundle_ditto(&src_app, &staged_app)?;
+                drop(mount_guard);
+                bundle_spec = Some((staged_app, bundle_name));
+            }
+            AssetKind::Archive => {
+                let unpack_rel = format!("unpacked-{}", sanitize_slug(version));
+                let staged_unpack = stage_root.join(&unpack_rel);
+                fs::create_dir_all(&staged_unpack)?;
+                extract_archive_safe(downloaded_file, &staged_unpack)?;
+
+                if let Some(found_app) =
+                    crate::platform::macos::find_app_bundle(&staged_unpack, &app.repo)
+                {
+                    let bundle_name = sanitize_app_bundle_name(
+                        &found_app
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default(),
+                        &app.repo,
+                    );
+                    bundle_spec = Some((found_app, bundle_name));
+                } else {
+                    let bins =
+                        crate::platform::macos::find_macho_executables(&staged_unpack, host_arch);
+                    let Some(staged_primary) = select_primary_binary(&bins, &app.repo) else {
+                        return Err(anyhow!(
+                            "В архиве {} нет готового исполняемого файла macOS (.app или Mach-O) для этой архитектуры",
+                            ranked.asset.name
+                        ));
+                    };
+                    crate::platform::set_executable_mode(&staged_primary, 0o755)?;
+                    let rel_primary = staged_primary
+                        .strip_prefix(&stage_root)
+                        .context("ошибка вычисления относительного пути бинарника")?;
+                    let final_exec = app_dir.join(rel_primary);
+                    if cfg.symlink_cli_binaries {
+                        let bin_name = final_exec
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_else(|| app.repo.clone());
+                        symlink_spec = Some((
+                            self.paths.bin_dir.join(sanitize_filename(&bin_name)),
+                            final_exec.clone(),
+                        ));
+                    }
+                    cli_exec_rel = Some((
+                        final_exec,
+                        app_dir.join(&unpack_rel).to_string_lossy().to_string(),
+                    ));
+                }
+            }
+            AssetKind::Binary => {
+                if !crate::platform::is_macho_executable(downloaded_file, host_arch) {
+                    return Err(anyhow!(
+                        "Файл '{}' не является валидным macOS Mach-O бинарником для текущей архитектуры",
+                        ranked.asset.name
+                    ));
+                }
+                let clean_name = sanitize_filename(&ranked.asset.name);
+                let staged_file = stage_root.join(&clean_name);
+                move_or_copy(downloaded_file, &staged_file)?;
+                crate::platform::set_executable_mode(&staged_file, 0o755)?;
+                let final_exec = app_dir.join(&clean_name);
+                if cfg.symlink_cli_binaries {
+                    let link_path = self.paths.bin_dir.join(clean_binary_name(&app.repo));
+                    symlink_spec = Some((link_path, final_exec.clone()));
+                }
+                cli_exec_rel = Some((final_exec.clone(), final_exec.to_string_lossy().to_string()));
+            }
+            AssetKind::MacPkg
+            | AssetKind::WinInstaller
+            | AssetKind::ArchPackage
+            | AssetKind::DebPackage
+            | AssetKind::RpmPackage => {
+                return Err(anyhow!(
+                    "Пакет устанавливается вручную через системный установщик"
+                ));
+            }
+            _ => {
+                return Err(anyhow!(
+                    "Формат '{}' не поддерживается для автоматической установки на macOS",
+                    ranked.asset.name
+                ));
+            }
+        }
+
+        if let Some((ref staged_app, ref bundle_name)) = bundle_spec
+            && crate::platform::macos::app_bundle_executable(staged_app, host_arch).is_none()
+        {
+            return Err(anyhow!(
+                "В приложении '{bundle_name}' не найден совместимый исполняемый файл Mach-O для {}",
+                std::env::consts::ARCH
+            ));
+        }
+
+        if cancel.is_some_and(CancellationToken::is_cancelled) {
+            let _ = fs::remove_file(downloaded_file);
+            return Err(anyhow!("Установка отменена пользователем"));
+        }
+
+        let prev_icon_bytes = icon_spec
+            .as_ref()
+            .and_then(|(icon_path, _)| fs::read(icon_path).ok());
+
+        if let Some((staged_app, bundle_name)) = bundle_spec {
+            let final_app_path = self.paths.applications_dir.join(&bundle_name);
+            let exists = fs::symlink_metadata(&final_app_path).is_ok();
+            let owned_by_self = old_files.iter().any(|f| Path::new(f) == final_app_path)
+                || old
+                    .as_ref()
+                    .is_some_and(|o| Path::new(&o.exec_path) == final_app_path);
+            let owned_by_other = self.db.list_installed().ok().is_some_and(|list| {
+                list.iter().any(|other| {
+                    !other.full_name.eq_ignore_ascii_case(&app.full_name())
+                        && (Path::new(&other.exec_path) == final_app_path
+                            || other.files.iter().any(|f| Path::new(f) == final_app_path))
+                })
+            });
+            if exists && (!owned_by_self || owned_by_other) {
+                return Err(anyhow!(
+                    "Конфликт: '{}' уже существует и не принадлежит этому приложению GitShelf",
+                    final_app_path.display()
+                ));
+            }
+            tracked_files.push(final_app_path.to_string_lossy().to_string());
+
+            let tmp_app = self
+                .paths
+                .applications_dir
+                .join(format!(".tx-stage-{slug}-{tag}"));
+            let backup_app = self
+                .paths
+                .applications_dir
+                .join(format!(".tx-backup-{slug}-{tag}"));
+            let _tmp_guard = DirCleanupGuard(tmp_app.clone());
+            move_dir_to_applications_stage(&staged_app, &tmp_app)?;
+
+            if exists {
+                fs::rename(&final_app_path, &backup_app)
+                    .context("не удалось создать бэкап предыдущего .app")?;
+            }
+
+            let commit_res: Result<InstalledApp> = (|| {
+                fs::rename(&tmp_app, &final_app_path)
+                    .context("не удалось перенести .app в каталог приложений")?;
+                if let Some((ref icon_path, ref png_bytes)) = icon_spec {
+                    write_file_atomic(icon_path, png_bytes)?;
+                }
+                let installed = InstalledApp {
+                    full_name: app.full_name(),
+                    name: app.name.clone(),
+                    version: version.to_string(),
+                    asset_id: ranked.asset.id,
+                    asset_name: ranked.asset.name.clone(),
+                    install_kind: ranked.kind.label().to_string(),
+                    exec_path: final_app_path.to_string_lossy().to_string(),
+                    desktop_path: String::new(),
+                    files: tracked_files.clone(),
+                    installed_at: chrono::Utc::now().to_rfc3339(),
+                    latest_available: version.to_string(),
+                    description: app.description.clone(),
+                    avatar_url: app.effective_avatar_url(),
+                };
+                self.db.upsert_installed(&installed)?;
+                Ok(installed)
+            })();
+
+            return match commit_res {
+                Ok(installed) => {
+                    if backup_app.exists() {
+                        let _ = fs::remove_dir_all(&backup_app);
+                    }
+                    self.cleanup_obsolete_files_after_commit(
+                        &installed,
+                        old.as_ref(),
+                        &old_files,
+                        app_dir,
+                    );
+                    Ok(InstallOutcome::Installed(Box::new(installed)))
+                }
+                Err(err) => {
+                    if final_app_path.exists() {
+                        let _ = fs::remove_dir_all(&final_app_path);
+                    }
+                    if exists && backup_app.exists() {
+                        let _ = fs::rename(&backup_app, &final_app_path);
+                    }
+                    if let Some((ref icon_path, _)) = icon_spec {
+                        if let Some(ref prev_bytes) = prev_icon_bytes {
+                            let _ = write_file_atomic(icon_path, prev_bytes);
+                        } else if icon_path.exists() {
+                            let _ = fs::remove_file(icon_path);
+                        }
+                    }
+                    Err(err)
+                }
+            };
+        }
+
+        let (final_exec_path, primary_tracked) =
+            cli_exec_rel.ok_or_else(|| anyhow!("Не удалось определить исполняемый файл"))?;
+        tracked_files.push(primary_tracked);
+
+        let prev_symlink_target = if let Some((ref link_path, _)) = symlink_spec {
+            ensure_safe_symlink_slot(link_path, &self.paths.apps_root, app_dir, &old_files)?
+        } else {
+            None
+        };
+        if let Some((ref link_path, _)) = symlink_spec {
+            tracked_files.push(link_path.to_string_lossy().to_string());
+        }
+
+        let backup_dir = self
+            .paths
+            .apps_root
+            .join(format!(".tx-backup-{slug}-{tag}"));
+        let had_existing_app_dir = app_dir.exists();
+        if had_existing_app_dir {
+            fs::rename(app_dir, &backup_dir)
+                .context("не удалось создать бэкап предыдущей версии")?;
+        }
+
+        let commit_res: Result<InstalledApp> = (|| {
+            fs::rename(&stage_root, app_dir)
+                .context("не удалось перенести подготовленные файлы приложения")?;
+            if let Some((ref link_path, ref target_path)) = symlink_spec {
+                replace_symlink_atomic(target_path, link_path)?;
+            }
+            if let Some((ref icon_path, ref png_bytes)) = icon_spec {
+                write_file_atomic(icon_path, png_bytes)?;
+            }
+            let installed = InstalledApp {
+                full_name: app.full_name(),
+                name: app.name.clone(),
+                version: version.to_string(),
+                asset_id: ranked.asset.id,
+                asset_name: ranked.asset.name.clone(),
+                install_kind: ranked.kind.label().to_string(),
+                exec_path: final_exec_path.to_string_lossy().to_string(),
+                desktop_path: String::new(),
+                files: tracked_files.clone(),
+                installed_at: chrono::Utc::now().to_rfc3339(),
+                latest_available: version.to_string(),
+                description: app.description.clone(),
+                avatar_url: app.effective_avatar_url(),
+            };
+            self.db.upsert_installed(&installed)?;
+            Ok(installed)
+        })();
+
+        match commit_res {
+            Ok(installed) => {
+                if backup_dir.exists() {
+                    let _ = fs::remove_dir_all(&backup_dir);
+                }
+                self.cleanup_obsolete_files_after_commit(
+                    &installed,
+                    old.as_ref(),
+                    &old_files,
+                    app_dir,
+                );
+                Ok(InstallOutcome::Installed(Box::new(installed)))
+            }
+            Err(err) => {
+                if app_dir.exists() {
+                    let _ = fs::remove_dir_all(app_dir);
+                }
+                if had_existing_app_dir && backup_dir.exists() {
+                    let _ = fs::rename(&backup_dir, app_dir);
+                }
+                if let Some((ref link_path, _)) = symlink_spec {
+                    if let Some(ref prev_target) = prev_symlink_target {
+                        let _ = replace_symlink_atomic(prev_target, link_path);
+                    } else if link_path.is_symlink() {
+                        let _ = fs::remove_file(link_path);
+                    }
+                }
+                if let Some((ref icon_path, _)) = icon_spec {
+                    if let Some(ref prev_bytes) = prev_icon_bytes {
+                        let _ = write_file_atomic(icon_path, prev_bytes);
+                    } else if icon_path.exists() {
+                        let _ = fs::remove_file(icon_path);
+                    }
+                }
+                Err(err)
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[allow(clippy::too_many_arguments)]
+    fn install_downloaded_file_windows(
+        &self,
+        app: &AppSummary,
+        version: &str,
+        ranked: &RankedAsset,
+        downloaded_file: &Path,
+        app_dir: &Path,
+        cfg: &InstallConfig,
+        icon_bytes: Option<&[u8]>,
+        cancel: Option<&CancellationToken>,
+        old: Option<InstalledApp>,
+        old_files: Vec<String>,
+    ) -> Result<InstallOutcome> {
+        use crate::platform::PeSubsystem;
+        use crate::platform::windows::format_windows_io_error;
+
+        let host_arch = crate::asset_ranker::SystemArch::from_str_arch(std::env::consts::ARCH);
+        let slug = app_slug(&app.owner, &app.repo, "-");
+        let tag = unique_temp_tag();
+        let stage_root = self.paths.apps_root.join(format!(".tx-stage-{slug}-{tag}"));
+        fs::create_dir_all(&stage_root)?;
+        let _stage_guard = DirCleanupGuard(stage_root.clone());
+
+        let icon_spec = prepare_app_icon_png(&self.paths.icons_dir, &slug, icon_bytes);
+        let mut tracked_files: Vec<String> = Vec::new();
+        if let Some((ref icon_path, _)) = icon_spec {
+            tracked_files.push(icon_path.to_string_lossy().to_string());
+        }
+
+        let (final_exec_path, subsystem) = match ranked.kind {
+            AssetKind::Archive => {
+                let unpack_rel = format!("unpacked-{}", sanitize_slug(version));
+                let staged_unpack = stage_root.join(&unpack_rel);
+                fs::create_dir_all(&staged_unpack)?;
+                extract_archive_safe(downloaded_file, &staged_unpack)?;
+
+                let bins = crate::platform::windows::find_pe_executables(&staged_unpack, host_arch);
+                let Some((staged_primary, sub)) = select_primary_pe_executable(&bins, &app.repo)
+                else {
+                    return Err(anyhow!(
+                        "В архиве {} нет готового исполняемого Windows-файла (.exe) для этой архитектуры",
+                        ranked.asset.name
+                    ));
+                };
+                let rel_primary = staged_primary
+                    .strip_prefix(&stage_root)
+                    .context("ошибка вычисления относительного пути бинарника")?;
+                tracked_files.push(app_dir.join(&unpack_rel).to_string_lossy().to_string());
+                (app_dir.join(rel_primary), sub)
+            }
+            AssetKind::Binary => {
+                let Some(sub @ (PeSubsystem::Gui | PeSubsystem::Console)) =
+                    crate::platform::inspect_pe_executable(downloaded_file, host_arch)
+                else {
+                    return Err(anyhow!(
+                        "Файл '{}' не является валидным Windows PE-исполняемым файлом для текущей архитектуры",
+                        ranked.asset.name
+                    ));
+                };
+                let mut clean_name = sanitize_filename(&ranked.asset.name);
+                if !clean_name.to_ascii_lowercase().ends_with(".exe") {
+                    clean_name.push_str(".exe");
+                }
+                let staged_file = stage_root.join(&clean_name);
+                move_or_copy(downloaded_file, &staged_file)?;
+                let final_exec = app_dir.join(&clean_name);
+                tracked_files.push(final_exec.to_string_lossy().to_string());
+                (final_exec, sub)
+            }
+            AssetKind::WinInstaller
+            | AssetKind::MacPkg
+            | AssetKind::ArchPackage
+            | AssetKind::DebPackage
+            | AssetKind::RpmPackage => {
+                return Err(anyhow!(
+                    "Пакет устанавливается вручную через системный установщик"
+                ));
+            }
+            _ => {
+                return Err(anyhow!(
+                    "Формат '{}' не поддерживается для автоматической установки на Windows",
+                    ranked.asset.name
+                ));
+            }
+        };
+
+        let mut shim_spec: Option<(PathBuf, String)> = None;
+        let mut lnk_spec: Option<(PathBuf, String)> = None;
+        match subsystem {
+            PeSubsystem::Gui => {
+                if cfg.create_desktop_entry {
+                    let lnk_name = format!(
+                        "{}.lnk",
+                        sanitize_windows_shortcut_name(&app.name, &app.repo)
+                    );
+                    let lnk_path = self.paths.applications_dir.join(lnk_name);
+                    let desc = app.description.replace(['\r', '\n'], " ");
+                    lnk_spec = Some((lnk_path, desc));
+                }
+            }
+            PeSubsystem::Console => {
+                if cfg.symlink_cli_binaries {
+                    let stem = final_exec_path
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().to_string())
+                        .unwrap_or_else(|| clean_binary_name(&app.repo));
+                    let shim_path = self.paths.bin_dir.join(format!(
+                        "{}.cmd",
+                        sanitize_filename(&stem.to_ascii_lowercase())
+                    ));
+                    let content = crate::platform::format_windows_cmd_shim(&final_exec_path);
+                    shim_spec = Some((shim_path, content));
+                }
+            }
+            PeSubsystem::Other => {}
+        }
+
+        if cancel.is_some_and(CancellationToken::is_cancelled) {
+            let _ = fs::remove_file(downloaded_file);
+            return Err(anyhow!("Установка отменена пользователем"));
+        }
+
+        let other_apps = self.db.list_installed().ok().map(|list| {
+            list.into_iter()
+                .filter(|other| !other.full_name.eq_ignore_ascii_case(&app.full_name()))
+                .collect::<Vec<_>>()
+        });
+        let prev_shim_content = if let Some((ref shim_path, _)) = shim_spec {
+            let prev = ensure_safe_windows_shim_slot(shim_path, &old_files)?;
+            if other_apps.as_ref().is_some_and(|others| {
+                others
+                    .iter()
+                    .any(|o| o.files.iter().any(|f| Path::new(f) == shim_path))
+            }) {
+                return Err(anyhow!(
+                    "Конфликт: shim '{}' уже используется другим установленным приложением GitShelf",
+                    shim_path.display()
+                ));
+            }
+            prev
+        } else {
+            None
+        };
+        let prev_lnk_bytes = if let Some((ref lnk_path, _)) = lnk_spec {
+            let exists = fs::symlink_metadata(lnk_path).is_ok();
+            let owned_by_self = old_files.iter().any(|f| Path::new(f) == lnk_path)
+                || old
+                    .as_ref()
+                    .is_some_and(|o| Path::new(&o.desktop_path) == lnk_path);
+            let owned_by_other = other_apps.as_ref().is_some_and(|others| {
+                others.iter().any(|o| {
+                    Path::new(&o.desktop_path) == lnk_path
+                        || o.files.iter().any(|f| Path::new(f) == lnk_path)
+                })
+            });
+            if exists && (!owned_by_self || owned_by_other) {
+                return Err(anyhow!(
+                    "Конфликт: ярлык '{}' уже существует и не принадлежит этому приложению GitShelf",
+                    lnk_path.display()
+                ));
+            }
+            exists.then(|| fs::read(lnk_path).ok()).flatten()
+        } else {
+            None
+        };
+        let prev_icon_bytes = icon_spec
+            .as_ref()
+            .and_then(|(icon_path, _)| fs::read(icon_path).ok());
+
+        if let Some((ref shim_path, _)) = shim_spec {
+            tracked_files.push(shim_path.to_string_lossy().to_string());
+        }
+        let desktop_path = if let Some((ref lnk_path, _)) = lnk_spec {
+            let s = lnk_path.to_string_lossy().to_string();
+            tracked_files.push(s.clone());
+            s
+        } else {
+            String::new()
+        };
+
+        let backup_dir = self
+            .paths
+            .apps_root
+            .join(format!(".tx-backup-{slug}-{tag}"));
+        let had_existing_app_dir = app_dir.exists();
+        if had_existing_app_dir {
+            fs::rename(app_dir, &backup_dir).map_err(|e| {
+                format_windows_io_error("не удалось создать бэкап предыдущей версии", e)
+            })?;
+        }
+
+        let commit_res: Result<InstalledApp> = (|| {
+            fs::rename(&stage_root, app_dir).map_err(|e| {
+                format_windows_io_error("не удалось перенести подготовленные файлы приложения", e)
+            })?;
+            if let Some((ref shim_path, ref content)) = shim_spec {
+                write_file_atomic(shim_path, content.as_bytes())?;
+            }
+            if let Some((ref lnk_path, ref desc)) = lnk_spec {
+                crate::platform::windows::create_start_menu_shortcut(
+                    lnk_path,
+                    &final_exec_path,
+                    desc,
+                )?;
+            }
+            if let Some((ref icon_path, ref png_bytes)) = icon_spec {
+                write_file_atomic(icon_path, png_bytes)?;
+            }
+            let installed = InstalledApp {
+                full_name: app.full_name(),
+                name: app.name.clone(),
+                version: version.to_string(),
+                asset_id: ranked.asset.id,
+                asset_name: ranked.asset.name.clone(),
+                install_kind: ranked.kind.label().to_string(),
+                exec_path: final_exec_path.to_string_lossy().to_string(),
+                desktop_path: desktop_path.clone(),
+                files: tracked_files.clone(),
+                installed_at: chrono::Utc::now().to_rfc3339(),
+                latest_available: version.to_string(),
+                description: app.description.clone(),
+                avatar_url: app.effective_avatar_url(),
+            };
+            self.db.upsert_installed(&installed)?;
+            Ok(installed)
+        })();
+
+        match commit_res {
+            Ok(installed) => {
+                if backup_dir.exists() {
+                    let _ = fs::remove_dir_all(&backup_dir);
+                }
+                self.cleanup_obsolete_files_after_commit(
+                    &installed,
+                    old.as_ref(),
+                    &old_files,
+                    app_dir,
+                );
+                Ok(InstallOutcome::Installed(Box::new(installed)))
+            }
+            Err(err) => {
+                if app_dir.exists() {
+                    let _ = fs::remove_dir_all(app_dir);
+                }
+                if had_existing_app_dir && backup_dir.exists() {
+                    let _ = fs::rename(&backup_dir, app_dir);
+                }
+                if let Some((ref shim_path, _)) = shim_spec {
+                    if let Some(ref prev_content) = prev_shim_content {
+                        let _ = write_file_atomic(shim_path, prev_content.as_bytes());
+                    } else if shim_path.exists() {
+                        let _ = fs::remove_file(shim_path);
+                    }
+                }
+                if let Some((ref lnk_path, _)) = lnk_spec {
+                    if let Some(ref prev_bytes) = prev_lnk_bytes {
+                        let _ = write_file_atomic(lnk_path, prev_bytes);
+                    } else if lnk_path.exists() {
+                        let _ = fs::remove_file(lnk_path);
+                    }
+                }
+                if let Some((ref icon_path, _)) = icon_spec {
+                    if let Some(ref prev_bytes) = prev_icon_bytes {
+                        let _ = write_file_atomic(icon_path, prev_bytes);
+                    } else if icon_path.exists() {
+                        let _ = fs::remove_file(icon_path);
+                    }
+                }
+                Err(err)
+            }
+        }
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    fn cleanup_obsolete_files_after_commit(
+        &self,
+        installed: &InstalledApp,
+        old: Option<&InstalledApp>,
+        old_files: &[String],
+        app_dir: &Path,
+    ) {
+        for old_file in old_files {
+            if !installed.files.iter().any(|nf| nf == old_file)
+                && let Err(err) = remove_owned_path_safe(
+                    Path::new(old_file),
+                    &self.paths.apps_root,
+                    &self.paths.applications_dir,
+                    &self.paths.icons_dir,
+                    &self.paths.bin_dir,
+                )
+            {
+                tracing::warn!("Не удалось удалить устаревший файл {old_file}: {err}");
+            }
+        }
+        if let Some(prev) = old
+            && let Some(old_dir) = app_dir_from_exec(&prev.exec_path, &self.paths.apps_root)
+            && old_dir != app_dir
+            && old_dir.exists()
+        {
+            let _ = fs::remove_dir(&old_dir);
         }
     }
 
@@ -1199,6 +2038,7 @@ impl AppInstaller {
                 &self.paths.apps_root,
                 &self.paths.applications_dir,
                 &self.paths.icons_dir,
+                &self.paths.bin_dir,
             ) {
                 tracing::warn!(
                     "Не удалось удалить прежний файл {old_file} при смене формата: {err}"
@@ -1386,6 +2226,7 @@ impl AppInstaller {
                 &self.paths.apps_root,
                 &self.paths.applications_dir,
                 &self.paths.icons_dir,
+                &self.paths.bin_dir,
             ) {
                 remaining_files.push(f.clone());
                 removal_errors.push(format!("{f}: {err}"));
@@ -1455,51 +2296,117 @@ impl AppInstaller {
             .db
             .get_installed(full_name)?
             .ok_or_else(|| anyhow!("Приложение не установлено"))?;
-        if let Some(fp_ref) = app.exec_path.strip_prefix("flatpak:") {
-            std::process::Command::new("flatpak")
-                .args(["run", fp_ref])
-                .spawn()
-                .with_context(|| format!("не удалось запустить Flatpak {fp_ref}"))?;
-            return Ok(());
-        }
-        if app.exec_path.is_empty() || !Path::new(&app.exec_path).exists() {
-            return Err(anyhow!("Исполняемый файл не найден: {}", app.exec_path));
-        }
-        if app.install_kind == AssetKind::Archive.label()
-            && !is_elf_executable(Path::new(&app.exec_path))
+        #[cfg(target_os = "macos")]
         {
-            return Err(anyhow!(
-                "Несовместимый файл. Переустановите приложение из Linux-сборки для {}",
-                std::env::consts::ARCH
-            ));
-        }
-        let cli_mode = terminal_mode(&app.full_name).or_else(|| {
-            if app.install_kind == AssetKind::Binary.label()
-                || (app.install_kind == AssetKind::Archive.label() && app.desktop_path.is_empty())
+            if app.exec_path.is_empty() || !Path::new(&app.exec_path).exists() {
+                return Err(anyhow!("Исполняемый файл не найден: {}", app.exec_path));
+            }
+            let exec_path = Path::new(&app.exec_path);
+            let mut child = if exec_path.is_dir()
+                && exec_path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("app"))
             {
-                Some(true)
+                crate::platform::macos::launch_app_bundle(exec_path)?
             } else {
-                None
+                let host_arch =
+                    crate::asset_ranker::SystemArch::from_str_arch(std::env::consts::ARCH);
+                if !crate::platform::is_macho_executable(exec_path, host_arch) {
+                    return Err(anyhow!(
+                        "Несовместимый файл. Переустановите приложение из macOS-сборки для {}",
+                        std::env::consts::ARCH
+                    ));
+                }
+                let hold = terminal_mode(&app.full_name).unwrap_or(true);
+                crate::terminal::spawn_in_terminal(exec_path, hold)?
+            };
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            Ok(())
+        }
+        #[cfg(target_os = "windows")]
+        {
+            use crate::platform::PeSubsystem;
+            if app.exec_path.is_empty() || !Path::new(&app.exec_path).exists() {
+                return Err(anyhow!("Исполняемый файл не найден: {}", app.exec_path));
             }
-        });
-        let mut command = if let Some(hold) = cli_mode {
-            let mut cmd = crate::terminal::command(crate::terminal::find()?, hold)?;
-            cmd.arg(&app.exec_path);
-            cmd
-        } else {
-            let mut cmd = std::process::Command::new(&app.exec_path);
-            if app.install_kind == AssetKind::AppImage.label() && !has_fuse2() {
-                cmd.env("APPIMAGE_EXTRACT_AND_RUN", "1");
+            let exec_path = Path::new(&app.exec_path);
+            let host_arch = crate::asset_ranker::SystemArch::from_str_arch(std::env::consts::ARCH);
+            let mut child = match crate::platform::inspect_pe_executable(exec_path, host_arch) {
+                Some(PeSubsystem::Gui) => {
+                    let mut cmd = std::process::Command::new(exec_path);
+                    if let Some(parent) = exec_path.parent() {
+                        cmd.current_dir(parent);
+                    }
+                    cmd.spawn()
+                        .with_context(|| format!("не удалось запустить {}", app.exec_path))?
+                }
+                Some(PeSubsystem::Console) => {
+                    let hold = terminal_mode(&app.full_name).unwrap_or(true);
+                    crate::terminal::spawn_in_terminal(exec_path, hold)?
+                }
+                Some(PeSubsystem::Other) | None => {
+                    return Err(anyhow!(
+                        "Несовместимый файл. Переустановите приложение из Windows-сборки для {}",
+                        std::env::consts::ARCH
+                    ));
+                }
+            };
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            Ok(())
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            if let Some(fp_ref) = app.exec_path.strip_prefix("flatpak:") {
+                std::process::Command::new("flatpak")
+                    .args(["run", fp_ref])
+                    .spawn()
+                    .with_context(|| format!("не удалось запустить Flatpak {fp_ref}"))?;
+                return Ok(());
             }
-            cmd
-        };
-        let mut child = command
-            .spawn()
-            .with_context(|| format!("не удалось запустить {}", app.exec_path))?;
-        std::thread::spawn(move || {
-            let _ = child.wait();
-        });
-        Ok(())
+            if app.exec_path.is_empty() || !Path::new(&app.exec_path).exists() {
+                return Err(anyhow!("Исполняемый файл не найден: {}", app.exec_path));
+            }
+            if app.install_kind == AssetKind::Archive.label()
+                && !is_elf_executable(Path::new(&app.exec_path))
+            {
+                return Err(anyhow!(
+                    "Несовместимый файл. Переустановите приложение из Linux-сборки для {}",
+                    std::env::consts::ARCH
+                ));
+            }
+            let cli_mode = terminal_mode(&app.full_name).or_else(|| {
+                if app.install_kind == AssetKind::Binary.label()
+                    || (app.install_kind == AssetKind::Archive.label()
+                        && app.desktop_path.is_empty())
+                {
+                    Some(true)
+                } else {
+                    None
+                }
+            });
+            let mut command = if let Some(hold) = cli_mode {
+                let mut cmd = crate::terminal::command(crate::terminal::find()?, hold)?;
+                cmd.arg(&app.exec_path);
+                cmd
+            } else {
+                let mut cmd = std::process::Command::new(&app.exec_path);
+                if app.install_kind == AssetKind::AppImage.label() && !has_fuse2() {
+                    cmd.env("APPIMAGE_EXTRACT_AND_RUN", "1");
+                }
+                cmd
+            };
+            let mut child = command
+                .spawn()
+                .with_context(|| format!("не удалось запустить {}", app.exec_path))?;
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            Ok(())
+        }
     }
 }
 
@@ -1545,15 +2452,40 @@ pub fn extract_archive_safe_with_limits(
             ));
         }
         let mut total_written = 0u64;
+        #[cfg(unix)]
+        let mut created_links: Vec<PathBuf> = Vec::new();
         for i in 0..archive.len() {
             let mut entry = archive.by_index(i)?;
-            let Some(rel) =
-                sanitize_rel_path_allow_root_dir(Path::new(entry.name()), entry.is_dir())?
+            let is_dir = entry.is_dir();
+            let is_symlink = entry.is_symlink();
+            let Some(rel) = sanitize_rel_path_allow_root_dir(Path::new(entry.name()), is_dir)?
             else {
                 continue;
             };
-            let out_path = dest_dir.join(rel);
-            if entry.is_dir() {
+            ensure_no_symlink_ancestors(dest_dir, &rel, true)?;
+            let out_path = dest_dir.join(&rel);
+            if is_symlink {
+                let mut target_buf = Vec::new();
+                copy_limited(
+                    &mut entry,
+                    &mut target_buf,
+                    4096,
+                    &mut total_written,
+                    limits.max_total_bytes,
+                )?;
+                let target_str = std::str::from_utf8(&target_buf).map_err(|_| {
+                    anyhow!("Некорректная кодировка цели симлинка: {}", rel.display())
+                })?;
+                crate::platform::validate_contained_symlink(dest_dir, &rel, Path::new(target_str))?;
+                #[cfg(unix)]
+                {
+                    if let Some(parent) = out_path.parent() {
+                        fs::create_dir_all(parent)?;
+                    }
+                    crate::platform::create_symlink_file(Path::new(target_str), &out_path)?;
+                    created_links.push(out_path);
+                }
+            } else if is_dir {
                 fs::create_dir_all(&out_path)?;
             } else {
                 if let Some(parent) = out_path.parent() {
@@ -1568,10 +2500,12 @@ pub fn extract_archive_safe_with_limits(
                     limits.max_total_bytes,
                 )?;
                 if let Some(mode) = entry.unix_mode() {
-                    let _ = fs::set_permissions(&out_path, fs::Permissions::from_mode(mode));
+                    let _ = crate::platform::set_executable_mode(&out_path, mode);
                 }
             }
         }
+        #[cfg(unix)]
+        verify_extracted_symlinks(dest_dir, &created_links)?;
         return Ok(());
     }
 
@@ -1624,6 +2558,50 @@ fn copy_limited<R: Read, W: io::Write>(
     Ok(file_written)
 }
 
+fn ensure_no_symlink_ancestors(dest_dir: &Path, rel: &Path, check_leaf: bool) -> Result<()> {
+    let mut cur = dest_dir.to_path_buf();
+    let comps: Vec<Component<'_>> = rel.components().collect();
+    let limit = if check_leaf {
+        comps.len()
+    } else {
+        comps.len().saturating_sub(1)
+    };
+    for comp in &comps[..limit] {
+        cur.push(comp.as_os_str());
+        match fs::symlink_metadata(&cur) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(anyhow!(
+                    "Обнаружена небезопасная запись через симлинк в архиве (Zip-Slip): {}",
+                    rel.display()
+                ));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => break,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn verify_extracted_symlinks(dest_dir: &Path, created_links: &[PathBuf]) -> Result<()> {
+    if created_links.is_empty() {
+        return Ok(());
+    }
+    let canon_dest = fs::canonicalize(dest_dir)?;
+    for link in created_links {
+        if let Ok(resolved) = fs::canonicalize(link)
+            && !resolved.starts_with(&canon_dest)
+        {
+            return Err(anyhow!(
+                "Обнаружен небезопасный связанный симлинк в архиве (Zip-Slip): {}",
+                link.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn unpack_tar_safe<R: Read>(
     mut archive: tar::Archive<R>,
     dest_dir: &Path,
@@ -1631,6 +2609,8 @@ fn unpack_tar_safe<R: Read>(
 ) -> Result<()> {
     let mut entries_seen = 0usize;
     let mut total_written = 0u64;
+    #[cfg(unix)]
+    let mut created_links: Vec<PathBuf> = Vec::new();
     for entry_res in archive.entries()? {
         entries_seen += 1;
         if entries_seen > limits.max_entries {
@@ -1641,15 +2621,32 @@ fn unpack_tar_safe<R: Read>(
         }
         let mut entry = entry_res?;
         let path = entry.path()?.into_owned();
-        let is_dir = entry.header().entry_type().is_dir();
+        let entry_type = entry.header().entry_type();
+        let is_dir = entry_type.is_dir();
+        let is_symlink = entry_type.is_symlink();
         let Some(rel) = sanitize_rel_path_allow_root_dir(&path, is_dir)? else {
             continue;
         };
-        let out_path = dest_dir.join(rel);
+        ensure_no_symlink_ancestors(dest_dir, &rel, true)?;
+        let out_path = dest_dir.join(&rel);
 
-        if is_dir {
+        if is_symlink {
+            let target = entry
+                .link_name()?
+                .ok_or_else(|| anyhow!("Пустая цель симлинка в архиве: {}", rel.display()))?
+                .into_owned();
+            crate::platform::validate_contained_symlink(dest_dir, &rel, &target)?;
+            #[cfg(unix)]
+            {
+                if let Some(parent) = out_path.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                crate::platform::create_symlink_file(&target, &out_path)?;
+                created_links.push(out_path);
+            }
+        } else if is_dir {
             fs::create_dir_all(&out_path)?;
-        } else if entry.header().entry_type().is_file() {
+        } else if entry_type.is_file() {
             if let Some(parent) = out_path.parent() {
                 fs::create_dir_all(parent)?;
             }
@@ -1662,10 +2659,12 @@ fn unpack_tar_safe<R: Read>(
                 limits.max_total_bytes,
             )?;
             if let Ok(mode) = entry.header().mode() {
-                let _ = fs::set_permissions(&out_path, fs::Permissions::from_mode(mode));
+                let _ = crate::platform::set_executable_mode(&out_path, mode);
             }
         }
     }
+    #[cfg(unix)]
+    verify_extracted_symlinks(dest_dir, &created_links)?;
     Ok(())
 }
 
@@ -1699,12 +2698,14 @@ pub fn sanitize_rel_path(path: &Path) -> Result<PathBuf> {
     sanitize_rel_path_allow_root_dir(path, false)?.ok_or_else(|| anyhow!("Пустой путь в архиве"))
 }
 
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn find_elf_executables(dir: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     walk_dir_elf(dir, &mut found, 0);
     found
 }
 
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn walk_dir_elf(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
     if depth > 6 {
         return;
@@ -1730,6 +2731,7 @@ fn walk_dir_elf(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
     }
 }
 
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn is_elf_executable(path: &Path) -> bool {
     let name = path
         .file_name()
@@ -1770,6 +2772,7 @@ fn is_elf_executable(path: &Path) -> bool {
         && header[24..entry_end].iter().any(|b| *b != 0)
 }
 
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn is_helper_binary(path: &Path) -> bool {
     let lower_path = path.to_string_lossy().to_lowercase();
     if lower_path.contains("/libexec/") || lower_path.contains("/helpers/") {
@@ -1796,6 +2799,7 @@ fn is_helper_binary(path: &Path) -> bool {
     )
 }
 
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn select_primary_binary_smart(
     bins: &[PathBuf],
     repo_name: &str,
@@ -1820,6 +2824,7 @@ fn select_primary_binary_smart(
     select_primary_binary(&owned, repo_name)
 }
 
+#[cfg(unix)]
 fn select_primary_binary(bins: &[PathBuf], repo_name: &str) -> Option<PathBuf> {
     let target = match repo_name {
         "ripgrep" => "rg",
@@ -1841,6 +2846,7 @@ fn select_primary_binary(bins: &[PathBuf], repo_name: &str) -> Option<PathBuf> {
     }
 }
 
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn find_desktop_exec_basename(dir: &Path) -> Option<String> {
     let entries = fs::read_dir(dir).ok()?;
     for entry in entries.flatten() {
@@ -1870,6 +2876,7 @@ fn find_desktop_exec_basename(dir: &Path) -> Option<String> {
     None
 }
 
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn has_fuse2() -> bool {
     [
         "/usr/lib/libfuse.so.2",
@@ -1906,6 +2913,7 @@ fn prepare_app_icon_png(
     Some((out, encoded.into_inner()))
 }
 
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn has_desktop_in_dir(dir: &Path) -> bool {
     let Ok(entries) = fs::read_dir(dir) else {
         return false;
@@ -1936,6 +2944,7 @@ fn terminal_mode(full_name: &str) -> Option<bool> {
     }
 }
 
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn build_desktop_entry(
     name: &str,
     comment: &str,
@@ -1954,6 +2963,7 @@ fn build_desktop_entry(
     )
 }
 
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn build_desktop_entry_raw_exec(
     name: &str,
     comment: &str,
@@ -1985,6 +2995,7 @@ fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 fn ensure_safe_symlink_slot(
     link_path: &Path,
     apps_root: &Path,
@@ -2043,6 +3054,7 @@ fn ensure_safe_symlink_slot(
     }
 }
 
+#[cfg(unix)]
 fn replace_symlink_atomic(target: &Path, link_path: &Path) -> Result<()> {
     let parent = link_path
         .parent()
@@ -2068,6 +3080,7 @@ fn remove_owned_path_safe(
     apps_root: &Path,
     applications_dir: &Path,
     icons_dir: &Path,
+    bin_dir: &Path,
 ) -> Result<()> {
     let meta = match fs::symlink_metadata(path) {
         Ok(m) => m,
@@ -2078,6 +3091,12 @@ fn remove_owned_path_safe(
         match res {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            #[cfg(target_os = "windows")]
+            Err(e) => Err(crate::platform::windows::format_windows_io_error(
+                &format!("не удалось удалить {}", path.display()),
+                e,
+            )),
+            #[cfg(not(target_os = "windows"))]
             Err(e) => Err(e.into()),
         }
     };
@@ -2111,10 +3130,124 @@ fn remove_owned_path_safe(
     {
         return ignore_not_found(fs::remove_file(path));
     }
+    if meta.is_dir()
+        && path.parent() == Some(applications_dir)
+        && path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+    {
+        return ignore_not_found(fs::remove_dir_all(path));
+    }
+    if meta.is_file()
+        && path.parent() == Some(applications_dir)
+        && path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
+    {
+        return ignore_not_found(fs::remove_file(path));
+    }
+    if meta.is_file()
+        && path.parent() == Some(bin_dir)
+        && path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd"))
+    {
+        if let Ok(content) = fs::read_to_string(path)
+            && crate::platform::is_gitshelf_cmd_shim(&content)
+        {
+            return ignore_not_found(fs::remove_file(path));
+        }
+        return Ok(());
+    }
     if path.starts_with(icons_dir) && path.extension().is_some_and(|ext| ext == "png") {
         return ignore_not_found(fs::remove_file(path));
     }
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn sanitize_app_bundle_name(raw: &str, repo: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '/' | '\\' | ':'))
+        .collect::<String>()
+        .trim()
+        .to_string();
+    if cleaned.len() > 4
+        && cleaned.to_ascii_lowercase().ends_with(".app")
+        && !matches!(cleaned.as_str(), ".app" | "..app")
+    {
+        cleaned
+    } else {
+        format!("{}.app", clean_binary_name(repo))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn move_dir_to_applications_stage(src: &Path, dst: &Path) -> Result<()> {
+    if dst.exists() {
+        let _ = fs::remove_dir_all(dst);
+    }
+    if fs::rename(src, dst).is_ok() {
+        return Ok(());
+    }
+    crate::platform::macos::copy_app_bundle_ditto(src, dst)
+}
+
+#[cfg(target_os = "windows")]
+fn select_primary_pe_executable(
+    bins: &[(PathBuf, crate::platform::PeSubsystem)],
+    repo_name: &str,
+) -> Option<(PathBuf, crate::platform::PeSubsystem)> {
+    use crate::platform::PeSubsystem;
+    let target = match repo_name {
+        "ripgrep" => "rg",
+        "neovim" => "nvim",
+        "fd" => "fd",
+        name => name,
+    };
+    let matching: Vec<&(PathBuf, PeSubsystem)> = bins
+        .iter()
+        .filter(|(path, _)| {
+            path.file_stem()
+                .is_some_and(|stem| stem.eq_ignore_ascii_case(target))
+        })
+        .collect();
+    if matching.len() == 1 {
+        return Some(matching[0].clone());
+    }
+    if matching.len() > 1 {
+        let gui: Vec<_> = matching
+            .iter()
+            .filter(|(_, sub)| *sub == PeSubsystem::Gui)
+            .collect();
+        return (gui.len() == 1).then(|| (*gui[0]).clone());
+    }
+    if bins.len() == 1 {
+        return Some(bins[0].clone());
+    }
+    let gui_only: Vec<&(PathBuf, PeSubsystem)> = bins
+        .iter()
+        .filter(|(_, sub)| *sub == PeSubsystem::Gui)
+        .collect();
+    (gui_only.len() == 1).then(|| gui_only[0].clone())
+}
+
+#[cfg(target_os = "windows")]
+fn sanitize_windows_shortcut_name(name: &str, repo: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .filter(|c| {
+            !c.is_control() && !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+        })
+        .collect::<String>()
+        .trim_matches(|c| c == ' ' || c == '.')
+        .to_string();
+    if cleaned.is_empty() {
+        clean_binary_name(repo)
+    } else {
+        cleaned
+    }
 }
 
 fn app_dir_from_exec(exec_path: &str, apps_root: &Path) -> Option<PathBuf> {
@@ -2155,12 +3288,19 @@ fn uninstall_flatpak_ref_sync(fp_ref: &str) -> Result<()> {
 }
 
 fn refresh_desktop_db(applications_dir: &Path) {
-    let dir = applications_dir.to_path_buf();
-    std::thread::spawn(move || {
-        let _ = std::process::Command::new("update-desktop-database")
-            .arg(dir)
-            .output();
-    });
+    #[cfg(target_os = "linux")]
+    {
+        let dir = applications_dir.to_path_buf();
+        std::thread::spawn(move || {
+            let _ = std::process::Command::new("update-desktop-database")
+                .arg(dir)
+                .output();
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = applications_dir;
+    }
 }
 
 fn app_slug(owner: &str, repo: &str, separator: &str) -> String {
@@ -2298,6 +3438,7 @@ mod tests {
     use flate2::write::GzEncoder;
     use tempfile::TempDir;
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn reject_foreign_modules_helpers_and_source_scripts() {
         let dir = TempDir::new().unwrap();
@@ -2324,6 +3465,7 @@ mod tests {
         assert!(select_primary_binary(&bins, "other").is_none());
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn cli_launch_modes() {
         assert_eq!(terminal_mode("neovim/neovim"), Some(false));
@@ -2334,6 +3476,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
     fn sample_app() -> AppSummary {
         AppSummary {
             owner: "rtk-ai".into(),
@@ -2366,6 +3509,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn installs_tar_gz_elf_creates_symlink_and_cleanly_uninstalls() {
         let dir = TempDir::new().unwrap();
@@ -2445,6 +3589,7 @@ mod tests {
         assert!(db.get_installed("rtk-ai/rtk").unwrap().is_none());
     }
 
+    #[cfg(target_os = "linux")]
     fn build_tar_gz(path: &Path, entry_path: &str, bytes: &[u8]) {
         let f = File::create(path).unwrap();
         let enc = GzEncoder::new(f, Compression::default());
@@ -2457,6 +3602,7 @@ mod tests {
         builder.finish().unwrap();
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn failed_update_preserves_working_previous_version_and_db_record() {
         let dir = TempDir::new().unwrap();
@@ -2571,6 +3717,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn refuses_to_overwrite_user_script_or_foreign_symlink_in_bin_dir() {
         let dir = TempDir::new().unwrap();
@@ -2716,6 +3863,7 @@ IsRuntime=true
         assert!(is_direct_managed_install(&fp_ref));
     }
 
+    #[cfg(unix)]
     #[test]
     fn flatpak_command_failures() {
         use std::process::Command;
@@ -2752,6 +3900,7 @@ IsRuntime=true
         assert!(!path.exists());
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn rejects_html_disguised_as_appimage_and_filters_electron_helpers() {
         let dir = TempDir::new().unwrap();
@@ -2805,6 +3954,7 @@ IsRuntime=true
         );
     }
 
+    #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn prevents_slug_directory_desktop_and_symlink_collisions() {
         use wiremock::matchers::{method, path};
@@ -3032,6 +4182,7 @@ IsRuntime=true
         assert_eq!(fs::read(&saved2).unwrap(), b"NEW_DOWNLOAD");
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn uninstall_propagates_removal_errors_and_preserves_db_record() {
         let dir = TempDir::new().unwrap();
@@ -3405,6 +4556,7 @@ IsRuntime=true
         assert!(err_sha.to_string().contains("SHA-256"));
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn failed_update_rolls_back_icon_to_previous_version() {
         let dir = TempDir::new().unwrap();
@@ -3484,6 +4636,7 @@ IsRuntime=true
         assert_eq!(fs::read(&icon_path).unwrap(), saved_v1);
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn cancelled_before_commit_aborts_without_db_record() {
         let dir = TempDir::new().unwrap();
@@ -3535,6 +4688,7 @@ IsRuntime=true
         assert!(db.get_installed(&app.full_name()).unwrap().is_none());
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn update_refuses_to_overwrite_user_repointed_cli_symlink() {
         let dir = TempDir::new().unwrap();
@@ -3661,8 +4815,10 @@ IsRuntime=true
         assert!(shared_dir.exists());
     }
 
+    #[cfg(unix)]
     #[test]
     fn flatpak_uninstall_checks_exit_code_and_missing_binary() {
+        use std::os::unix::fs::PermissionsExt;
         let dir = TempDir::new().unwrap();
         let fail_script = dir.path().join("fake-flatpak-fail");
         fs::write(&fail_script, "#!/bin/sh\necho 'mock err' >&2\nexit 9\n").unwrap();
@@ -3693,5 +4849,354 @@ IsRuntime=true
             )
             .is_err()
         );
+    }
+
+    fn make_test_ranked(name: &str, kind: AssetKind, compatible_host: bool) -> RankedAsset {
+        RankedAsset {
+            asset: ReleaseAsset {
+                id: 1,
+                name: name.into(),
+                size: 10,
+                download_count: 1,
+                browser_download_url: String::new(),
+                content_type: String::new(),
+                digest: None,
+            },
+            kind,
+            score: 100,
+            arch_tag: "x86_64".into(),
+            badge: "TEST".into(),
+            recommended: false,
+            compatible_host,
+        }
+    }
+
+    #[test]
+    fn direct_managed_install_matrix_for_linux_macos_and_windows() {
+        assert!(is_direct_managed_install(&make_test_ranked(
+            "App.dmg",
+            AssetKind::MacDmg,
+            true
+        )));
+        assert!(!is_direct_managed_install(&make_test_ranked(
+            "App.dmg",
+            AssetKind::MacDmg,
+            false
+        )));
+        assert!(!is_direct_managed_install(&make_test_ranked(
+            "App.pkg",
+            AssetKind::MacPkg,
+            true
+        )));
+        assert!(!is_direct_managed_install(&make_test_ranked(
+            "App-Setup.exe",
+            AssetKind::WinInstaller,
+            true
+        )));
+        assert!(is_direct_managed_install(&make_test_ranked(
+            "app.tar.gz",
+            AssetKind::Archive,
+            true
+        )));
+        assert!(!is_direct_managed_install(&make_test_ranked(
+            "app.tar.gz",
+            AssetKind::Archive,
+            false
+        )));
+        assert!(is_direct_managed_install(&make_test_ranked(
+            "tool",
+            AssetKind::Binary,
+            true
+        )));
+        assert!(!is_direct_managed_install(&make_test_ranked(
+            "tool",
+            AssetKind::Binary,
+            false
+        )));
+    }
+
+    #[test]
+    fn hint_command_for_manual_package_formats_macos_and_windows_safely() {
+        assert_eq!(
+            hint_command_for_manual_package(AssetKind::MacPkg, Path::new("/tmp/My App.pkg")),
+            "open '/tmp/My App.pkg'"
+        );
+        assert_eq!(
+            hint_command_for_manual_package(
+                AssetKind::WinInstaller,
+                Path::new(r"C:\Users\me\Downloads\app.msi")
+            ),
+            r#"msiexec /i "C:\Users\me\Downloads\app.msi""#
+        );
+        assert_eq!(
+            hint_command_for_manual_package(
+                AssetKind::WinInstaller,
+                Path::new(r"C:\Users\me\Downloads\app-setup.exe")
+            ),
+            r#""C:\Users\me\Downloads\app-setup.exe""#
+        );
+        assert_eq!(
+            hint_command_for_manual_package(AssetKind::DebPackage, Path::new("/tmp/app.deb")),
+            "sudo apt install '/tmp/app.deb'"
+        );
+    }
+
+    #[test]
+    fn extract_archive_preserves_contained_relative_symlink_and_rejects_escape() {
+        let dir = TempDir::new().unwrap();
+
+        // 1) Valid .tar.gz with contained framework symlink
+        let ok_tar = dir.path().join("framework.tar.gz");
+        {
+            let f = File::create(&ok_tar).unwrap();
+            let enc = GzEncoder::new(f, Compression::fast());
+            let mut builder = tar::Builder::new(enc);
+            let data = b"macho-stub";
+            let mut file_hdr = tar::Header::new_gnu();
+            file_hdr.set_size(data.len() as u64);
+            file_hdr.set_mode(0o755);
+            file_hdr.set_cksum();
+            builder
+                .append_data(
+                    &mut file_hdr,
+                    "Demo.app/Contents/Frameworks/Foo.framework/Versions/A/Foo",
+                    &data[..],
+                )
+                .unwrap();
+
+            let mut link_hdr = tar::Header::new_gnu();
+            link_hdr.set_entry_type(tar::EntryType::Symlink);
+            link_hdr.set_size(0);
+            link_hdr.set_mode(0o777);
+            link_hdr.set_cksum();
+            builder
+                .append_link(
+                    &mut link_hdr,
+                    "Demo.app/Contents/Frameworks/Foo.framework/Versions/Current",
+                    "A",
+                )
+                .unwrap();
+            builder.finish().unwrap();
+        }
+        let ok_out = dir.path().join("ok-out");
+        fs::create_dir_all(&ok_out).unwrap();
+        extract_archive_safe(&ok_tar, &ok_out).unwrap();
+        #[cfg(unix)]
+        {
+            let link = ok_out.join("Demo.app/Contents/Frameworks/Foo.framework/Versions/Current");
+            assert!(link.is_symlink());
+            assert_eq!(fs::read_link(&link).unwrap(), PathBuf::from("A"));
+            assert_eq!(fs::read(link.join("Foo")).unwrap(), b"macho-stub");
+        }
+
+        // 2) Escaping relative symlink must fail
+        let escape_tar = dir.path().join("escape.tar.gz");
+        {
+            let f = File::create(&escape_tar).unwrap();
+            let enc = GzEncoder::new(f, Compression::fast());
+            let mut builder = tar::Builder::new(enc);
+            let mut link_hdr = tar::Header::new_gnu();
+            link_hdr.set_entry_type(tar::EntryType::Symlink);
+            link_hdr.set_size(0);
+            link_hdr.set_mode(0o777);
+            link_hdr.set_cksum();
+            builder
+                .append_link(&mut link_hdr, "evil", "../../../etc/passwd")
+                .unwrap();
+            builder.finish().unwrap();
+        }
+        let escape_out = dir.path().join("escape-out");
+        fs::create_dir_all(&escape_out).unwrap();
+        assert!(extract_archive_safe(&escape_tar, &escape_out).is_err());
+
+        // 3) Absolute symlink must fail
+        let abs_tar = dir.path().join("abs.tar.gz");
+        {
+            let f = File::create(&abs_tar).unwrap();
+            let enc = GzEncoder::new(f, Compression::fast());
+            let mut builder = tar::Builder::new(enc);
+            let mut link_hdr = tar::Header::new_gnu();
+            link_hdr.set_entry_type(tar::EntryType::Symlink);
+            link_hdr.set_size(0);
+            link_hdr.set_mode(0o777);
+            link_hdr.set_cksum();
+            builder
+                .append_link(&mut link_hdr, "abs", "/etc/passwd")
+                .unwrap();
+            builder.finish().unwrap();
+        }
+        let abs_out = dir.path().join("abs-out");
+        fs::create_dir_all(&abs_out).unwrap();
+        assert!(extract_archive_safe(&abs_tar, &abs_out).is_err());
+
+        // 4) Chained symlink write-through (symlink dir + file through it) must fail
+        let chain_tar = dir.path().join("chain.tar.gz");
+        {
+            let f = File::create(&chain_tar).unwrap();
+            let enc = GzEncoder::new(f, Compression::fast());
+            let mut builder = tar::Builder::new(enc);
+            let mut link_hdr = tar::Header::new_gnu();
+            link_hdr.set_entry_type(tar::EntryType::Symlink);
+            link_hdr.set_size(0);
+            link_hdr.set_mode(0o777);
+            link_hdr.set_cksum();
+            builder.append_link(&mut link_hdr, "sub", "real").unwrap();
+
+            let data = b"via-symlink";
+            let mut file_hdr = tar::Header::new_gnu();
+            file_hdr.set_size(data.len() as u64);
+            file_hdr.set_mode(0o644);
+            file_hdr.set_cksum();
+            builder
+                .append_data(&mut file_hdr, "sub/payload", &data[..])
+                .unwrap();
+            builder.finish().unwrap();
+        }
+        let chain_out = dir.path().join("chain-out");
+        fs::create_dir_all(&chain_out).unwrap();
+        assert!(extract_archive_safe(&chain_tar, &chain_out).is_err());
+    }
+
+    #[test]
+    fn find_app_bundle_and_parse_info_plist_executable() {
+        let dir = TempDir::new().unwrap();
+        let app_dir = dir.path().join("Foo.app");
+        let macos_dir = app_dir.join("Contents/MacOS");
+        fs::create_dir_all(&macos_dir).unwrap();
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key>
+    <string>FooBin</string>
+</dict>
+</plist>"#;
+        fs::write(app_dir.join("Contents/Info.plist"), xml).unwrap();
+        fs::write(macos_dir.join("FooBin"), b"stub").unwrap();
+
+        assert_eq!(find_app_bundle(dir.path(), "foo"), Some(app_dir.clone()));
+        assert_eq!(parse_info_plist_executable(xml).as_deref(), Some("FooBin"));
+        assert_eq!(
+            parse_info_plist_executable(
+                "<dict><key>CFBundleExecutable</key><string>../evil</string></dict>"
+            ),
+            None
+        );
+        assert_eq!(
+            parse_info_plist_executable(
+                "<dict><key>CFBundleExecutable</key><string>a/b</string></dict>"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn windows_shim_slot_protects_foreign_cmd_and_allows_owned_shim() {
+        let dir = TempDir::new().unwrap();
+        let missing = dir.path().join("missing.cmd");
+        assert_eq!(ensure_safe_windows_shim_slot(&missing, &[]).unwrap(), None);
+
+        let owned = dir.path().join("owned.cmd");
+        let owned_content = crate::platform::format_windows_cmd_shim(Path::new(
+            r"C:\Users\me\AppData\Local\gitshelf\apps\rg\rg.exe",
+        ));
+        fs::write(&owned, &owned_content).unwrap();
+        assert_eq!(
+            ensure_safe_windows_shim_slot(&owned, &[]).unwrap(),
+            Some(owned_content)
+        );
+
+        let foreign = dir.path().join("foreign.cmd");
+        fs::write(&foreign, "@echo off\r\necho custom\r\n").unwrap();
+        assert!(ensure_safe_windows_shim_slot(&foreign, &[]).is_err());
+    }
+
+    #[test]
+    fn remove_owned_path_safe_handles_macos_app_and_windows_lnk_and_cmd_shim() {
+        let dir = TempDir::new().unwrap();
+        let apps_root = dir.path().join("apps");
+        let bin_dir = dir.path().join("bin");
+        let applications_dir = dir.path().join("applications");
+        let icons_dir = dir.path().join("icons");
+        fs::create_dir_all(&apps_root).unwrap();
+        fs::create_dir_all(&bin_dir).unwrap();
+        fs::create_dir_all(&applications_dir).unwrap();
+        fs::create_dir_all(&icons_dir).unwrap();
+
+        let owned_app = applications_dir.join("Demo.app");
+        fs::create_dir_all(owned_app.join("Contents/MacOS")).unwrap();
+        remove_owned_path_safe(
+            &owned_app,
+            &apps_root,
+            &applications_dir,
+            &icons_dir,
+            &bin_dir,
+        )
+        .unwrap();
+        assert!(!owned_app.exists());
+
+        let foreign_app = dir.path().join("Outside.app");
+        fs::create_dir_all(foreign_app.join("Contents/MacOS")).unwrap();
+        remove_owned_path_safe(
+            &foreign_app,
+            &apps_root,
+            &applications_dir,
+            &icons_dir,
+            &bin_dir,
+        )
+        .unwrap();
+        assert!(foreign_app.exists());
+
+        let owned_lnk = applications_dir.join("Demo.lnk");
+        fs::write(&owned_lnk, b"lnk-stub").unwrap();
+        remove_owned_path_safe(
+            &owned_lnk,
+            &apps_root,
+            &applications_dir,
+            &icons_dir,
+            &bin_dir,
+        )
+        .unwrap();
+        assert!(!owned_lnk.exists());
+
+        let outside_txt = dir.path().join("notes.txt");
+        fs::write(&outside_txt, b"keep").unwrap();
+        remove_owned_path_safe(
+            &outside_txt,
+            &apps_root,
+            &applications_dir,
+            &icons_dir,
+            &bin_dir,
+        )
+        .unwrap();
+        assert!(outside_txt.exists());
+
+        let owned_cmd = bin_dir.join("rg.cmd");
+        fs::write(
+            &owned_cmd,
+            crate::platform::format_windows_cmd_shim(Path::new(r"C:\apps\rg\rg.exe")),
+        )
+        .unwrap();
+        remove_owned_path_safe(
+            &owned_cmd,
+            &apps_root,
+            &applications_dir,
+            &icons_dir,
+            &bin_dir,
+        )
+        .unwrap();
+        assert!(!owned_cmd.exists());
+
+        let foreign_cmd = bin_dir.join("user.cmd");
+        fs::write(&foreign_cmd, "@echo off\r\necho user script\r\n").unwrap();
+        remove_owned_path_safe(
+            &foreign_cmd,
+            &apps_root,
+            &applications_dir,
+            &icons_dir,
+            &bin_dir,
+        )
+        .unwrap();
+        assert!(foreign_cmd.exists());
     }
 }

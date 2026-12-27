@@ -2088,6 +2088,7 @@ fn main() -> Result<()> {
                             }
                             Ok(InstallOutcome::DownloadedWithHint { path, hint_cmd }) => {
                                 copy_to_clipboard(&hint_cmd);
+                                gitshelf::platform::reveal_in_file_manager(&path);
                                 let msg = match lang {
                                     Lang::En => format!(
                                         "Downloaded → {} · Command copied: {hint_cmd}",

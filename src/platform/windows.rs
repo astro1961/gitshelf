@@ -1,7 +1,12 @@
-use super::{sanitize_single_line_paste, validate_external_url};
-use anyhow::{Result, bail};
-use std::io::Write;
-use std::path::Path;
+use super::{
+    PeSubsystem, inspect_pe_executable, is_gitshelf_cmd_shim, is_windows_helper_binary,
+    sanitize_single_line_paste, validate_external_url,
+};
+use crate::asset_ranker::SystemArch;
+use anyhow::{Result, anyhow, bail};
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 #[cfg(target_os = "windows")]
@@ -124,4 +129,101 @@ pub fn create_start_menu_shortcut(
         );
     }
     Ok(())
+}
+
+pub fn find_pe_executables(dir: &Path, host_arch: SystemArch) -> Vec<(PathBuf, PeSubsystem)> {
+    fn walk(
+        dir: &Path,
+        host_arch: SystemArch,
+        out: &mut Vec<(PathBuf, PeSubsystem)>,
+        depth: usize,
+    ) {
+        if depth > 6 {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let path = entry.path();
+            if kind.is_dir() {
+                if !matches!(
+                    entry.file_name().to_str(),
+                    Some("node_modules" | "prebuilds" | ".git")
+                ) {
+                    walk(&path, host_arch, out, depth + 1);
+                }
+            } else if kind.is_file()
+                && path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+                && !is_windows_helper_binary(&path)
+                && let Some(sub @ (PeSubsystem::Gui | PeSubsystem::Console)) =
+                    inspect_pe_executable(&path, host_arch)
+            {
+                out.push((path, sub));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(dir, host_arch, &mut found, 0);
+    found
+}
+
+/// Ensures `shim_path` is either absent or an existing GitShelf-owned `.cmd` shim.
+pub fn ensure_safe_windows_shim_slot(
+    shim_path: &Path,
+    _old_files: &[String],
+) -> Result<Option<String>> {
+    match fs::symlink_metadata(shim_path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+        Ok(meta) => {
+            if !meta.file_type().is_file() {
+                return Err(anyhow!(
+                    "Конфликт в {}: '{}' уже существует и не принадлежит GitShelf",
+                    shim_path
+                        .parent()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default(),
+                    shim_path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default(),
+                ));
+            }
+            let content = fs::read_to_string(shim_path).map_err(|_| {
+                anyhow!(
+                    "Конфликт: '{}' уже существует и не принадлежит GitShelf",
+                    shim_path.display()
+                )
+            })?;
+            if is_gitshelf_cmd_shim(&content) {
+                Ok(Some(content))
+            } else {
+                Err(anyhow!(
+                    "Конфликт: '{}' уже существует и не принадлежит GitShelf (отсутствует маркер {})",
+                    shim_path.display(),
+                    super::WINDOWS_SHIM_MARKER
+                ))
+            }
+        }
+    }
+}
+
+pub fn is_locked_file_error(err: &io::Error) -> bool {
+    err.kind() == io::ErrorKind::PermissionDenied || matches!(err.raw_os_error(), Some(5 | 32 | 33))
+}
+
+pub fn format_windows_io_error(context_msg: &str, err: io::Error) -> anyhow::Error {
+    if is_locked_file_error(&err) {
+        anyhow!(
+            "Файл приложения занят другим процессом — закройте приложение и повторите попытку ({context_msg}: {err})"
+        )
+    } else {
+        anyhow!("{context_msg}: {err}")
+    }
 }
