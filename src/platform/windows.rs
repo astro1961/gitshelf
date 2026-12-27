@@ -1,4 +1,4 @@
-use super::sanitize_single_line_paste;
+use super::{sanitize_single_line_paste, validate_external_url};
 use anyhow::{Result, bail};
 use std::io::Write;
 use std::path::Path;
@@ -15,12 +15,9 @@ pub(crate) fn configure_no_window(cmd: &mut Command) {
 pub(crate) fn configure_no_window(_cmd: &mut Command) {}
 
 pub fn open_external_url(url: &str) {
-    let Ok(parsed) = url::Url::parse(url) else {
+    let Some(safe_url) = validate_external_url(url) else {
         return;
     };
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return;
-    }
     let mut cmd = Command::new("powershell.exe");
     cmd.args([
         "-NoProfile",
@@ -28,7 +25,7 @@ pub fn open_external_url(url: &str) {
         "-Command",
         "Start-Process -FilePath $env:GITSHELF_OPEN_TARGET",
     ])
-    .env("GITSHELF_OPEN_TARGET", url);
+    .env("GITSHELF_OPEN_TARGET", safe_url);
     configure_no_window(&mut cmd);
     let _ = cmd.spawn();
 }
@@ -107,7 +104,8 @@ pub fn create_start_menu_shortcut(
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        "$ws = New-Object -ComObject WScript.Shell; \
+        "$ErrorActionPreference = 'Stop'; \
+         $ws = New-Object -ComObject WScript.Shell; \
          $s = $ws.CreateShortcut($env:GITSHELF_LNK_PATH); \
          $s.TargetPath = $env:GITSHELF_LNK_TARGET; \
          $s.WorkingDirectory = Split-Path -Parent $env:GITSHELF_LNK_TARGET; \
@@ -119,7 +117,7 @@ pub fn create_start_menu_shortcut(
     .env("GITSHELF_LNK_DESC", description);
     configure_no_window(&mut cmd);
     let status = cmd.status()?;
-    if !status.success() {
+    if !status.success() || !lnk_path.is_file() {
         bail!(
             "Не удалось создать ярлык Start Menu: {}",
             lnk_path.display()

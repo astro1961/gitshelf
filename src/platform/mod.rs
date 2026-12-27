@@ -142,12 +142,15 @@ fn is_single_macho64_compatible(bytes: &[u8], host_arch: SystemArch) -> bool {
     filetype == MH_EXECUTE && macho_cpu_compatible(cputype, host_arch)
 }
 
-pub fn is_macho_bytes_compatible(bytes: &[u8], host_arch: SystemArch) -> bool {
-    if bytes.len() >= 16 && is_single_macho64_compatible(bytes, host_arch) {
-        return true;
-    }
+struct FatSlice {
+    cputype: u32,
+    offset: u64,
+    size: u64,
+}
+
+fn parse_fat_macho_slices(bytes: &[u8]) -> Option<(usize, Vec<FatSlice>)> {
     if bytes.len() < 8 {
-        return false;
+        return None;
     }
     let fat_magic = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
     let (is_64, big_endian) = match fat_magic {
@@ -155,7 +158,7 @@ pub fn is_macho_bytes_compatible(bytes: &[u8], host_arch: SystemArch) -> bool {
         FAT_CIGAM => (false, false),
         FAT_MAGIC_64 => (true, true),
         FAT_CIGAM_64 => (true, false),
-        _ => return false,
+        _ => return None,
     };
     let read_u32 = |b: [u8; 4]| {
         if big_endian {
@@ -174,50 +177,109 @@ pub fn is_macho_bytes_compatible(bytes: &[u8], host_arch: SystemArch) -> bool {
     let nfat_arch = read_u32([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize;
     // Cap at 32 slices (also guards against Java .class files sharing 0xCAFEBABE).
     if nfat_arch == 0 || nfat_arch > 32 {
-        return false;
+        return None;
     }
     let entry_size = if is_64 { 32 } else { 20 };
-    let Some(header_end) = 8usize.checked_add(nfat_arch * entry_size) else {
-        return false;
-    };
+    let header_end = 8usize.checked_add(nfat_arch * entry_size)?;
     if bytes.len() < header_end {
-        return false;
+        return None;
     }
+    let mut slices = Vec::with_capacity(nfat_arch);
     for i in 0..nfat_arch {
         let base = 8 + i * entry_size;
         let entry = &bytes[base..base + entry_size];
         let cputype = read_u32([entry[0], entry[1], entry[2], entry[3]]);
-        if !macho_cpu_compatible(cputype, host_arch) {
+        let (offset, size) = if is_64 {
+            (
+                read_u64(entry[8..16].try_into().unwrap()),
+                read_u64(entry[16..24].try_into().unwrap()),
+            )
+        } else {
+            (
+                u64::from(read_u32([entry[8], entry[9], entry[10], entry[11]])),
+                u64::from(read_u32([entry[12], entry[13], entry[14], entry[15]])),
+            )
+        };
+        slices.push(FatSlice {
+            cputype,
+            offset,
+            size,
+        });
+    }
+    Some((header_end, slices))
+}
+
+pub fn is_macho_bytes_compatible(bytes: &[u8], host_arch: SystemArch) -> bool {
+    if bytes.len() >= 16 && is_single_macho64_compatible(bytes, host_arch) {
+        return true;
+    }
+    let Some((header_end, slices)) = parse_fat_macho_slices(bytes) else {
+        return false;
+    };
+    for slice in slices {
+        if !macho_cpu_compatible(slice.cputype, host_arch) {
             continue;
         }
-        let offset = if is_64 {
-            read_u64(entry[8..16].try_into().unwrap())
-        } else {
-            u64::from(read_u32([entry[8], entry[9], entry[10], entry[11]]))
+        if slice.offset < header_end as u64 || slice.size < 16 {
+            continue;
+        }
+        let Some(end_u64) = slice.offset.checked_add(16) else {
+            continue;
         };
-        if offset >= header_end as u64
-            && let Ok(off) = usize::try_from(offset)
-            && off.checked_add(16).is_some_and(|end| end <= bytes.len())
+        if let (Ok(off), Ok(end)) = (usize::try_from(slice.offset), usize::try_from(end_u64))
+            && end <= bytes.len()
         {
             if is_single_macho64_compatible(&bytes[off..], host_arch) {
                 return true;
             }
             continue;
         }
+        // Header-only buffer: slice offset is valid and beyond the inspected prefix.
         return true;
     }
     false
 }
 
 pub fn is_macho_executable(path: &Path, host_arch: SystemArch) -> bool {
-    let Ok(file) = File::open(path) else {
+    let Ok(mut file) = File::open(path) else {
         return false;
     };
+    let file_len = file.metadata().ok().map_or(0, |m| m.len());
     let mut buf = Vec::with_capacity(4096);
-    if file.take(4096).read_to_end(&mut buf).is_err() {
+    if file.by_ref().take(4096).read_to_end(&mut buf).is_err() {
         return false;
     }
-    is_macho_bytes_compatible(&buf, host_arch)
+    if buf.len() >= 16 && is_single_macho64_compatible(&buf, host_arch) {
+        return true;
+    }
+    let Some((header_end, slices)) = parse_fat_macho_slices(&buf) else {
+        return false;
+    };
+    for slice in slices {
+        if !macho_cpu_compatible(slice.cputype, host_arch) {
+            continue;
+        }
+        if slice.offset < header_end as u64 || slice.size < 16 {
+            continue;
+        }
+        if slice
+            .offset
+            .checked_add(slice.size)
+            .is_none_or(|end| end > file_len)
+        {
+            continue;
+        }
+        if file.seek(SeekFrom::Start(slice.offset)).is_err() {
+            continue;
+        }
+        let mut slice_hdr = [0u8; 16];
+        if file.read_exact(&mut slice_hdr).is_ok()
+            && is_single_macho64_compatible(&slice_hdr, host_arch)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 pub fn is_windows_helper_binary(path: &Path) -> bool {
@@ -285,11 +347,10 @@ pub fn is_gitshelf_cmd_shim(content: &str) -> bool {
         .any(|line| line.trim() == WINDOWS_SHIM_MARKER)
 }
 
-/// Validates that a relative symlink stays contained inside the top-level subtree of `dest_dir`.
+/// Validates that a relative symlink stays lexically contained within `dest_dir`.
 ///
-/// Rejects empty targets, absolute/prefixed paths, and `..` segments that would climb out of the
-/// leading archive directory component (for example `Contents/Frameworks/Foo.framework/Versions/Current`
-/// pointing to `../../../../etc/passwd`).
+/// Rejects empty targets, absolute/prefixed paths, empty resolved paths, and any `..` segment
+/// that would escape above the root of `dest_dir`.
 pub fn validate_contained_symlink(dest_dir: &Path, link_rel: &Path, target: &Path) -> Result<()> {
     if target.as_os_str().is_empty() {
         return Err(anyhow!(
@@ -323,14 +384,13 @@ pub fn validate_contained_symlink(dest_dir: &Path, link_rel: &Path, target: &Pat
             Component::CurDir => {}
             Component::Normal(seg) => stack.push(seg.to_os_string()),
             Component::ParentDir => {
-                if stack.len() <= 1 {
+                if stack.pop().is_none() {
                     return Err(anyhow!(
                         "Обнаружен небезопасный симлинк в архиве (Zip-Slip): {} -> {}",
                         link_rel.display(),
                         target.display()
                     ));
                 }
-                stack.pop();
             }
             Component::RootDir | Component::Prefix(_) => {
                 return Err(anyhow!(
@@ -393,18 +453,26 @@ pub fn ui_fonts() -> (&'static str, &'static str) {
     }
 }
 
+pub fn validate_external_url(url: &str) -> Option<String> {
+    let parsed = url::Url::parse(url).ok()?;
+    matches!(parsed.scheme(), "http" | "https").then(|| parsed.to_string())
+}
+
 pub fn open_external_url(url: &str) {
+    let Some(safe_url) = validate_external_url(url) else {
+        return;
+    };
     #[cfg(target_os = "macos")]
     {
-        macos::open_external_url(url);
+        macos::open_external_url(&safe_url);
     }
     #[cfg(target_os = "windows")]
     {
-        windows::open_external_url(url);
+        windows::open_external_url(&safe_url);
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        linux::open_external_url(url);
+        linux::open_external_url(&safe_url);
     }
 }
 
@@ -689,14 +757,93 @@ mod tests {
         let link = Path::new("Contents/Frameworks/Foo.framework/Versions/Current");
 
         assert!(validate_contained_symlink(dest, link, Path::new("A")).is_ok());
-        assert!(validate_contained_symlink(dest, link, Path::new("/etc/passwd")).is_err());
         assert!(
-            validate_contained_symlink(dest, link, Path::new("../../../../etc/passwd")).is_err()
+            validate_contained_symlink(dest, Path::new("bin/tool"), Path::new("../lib/tool"))
+                .is_ok()
         );
+        assert!(validate_contained_symlink(dest, link, Path::new("/etc/passwd")).is_err());
         assert!(
             validate_contained_symlink(dest, link, Path::new("../../../../../etc/passwd")).is_err()
         );
+        assert!(
+            validate_contained_symlink(dest, Path::new("bin/tool"), Path::new("../../etc/passwd"))
+                .is_err()
+        );
         assert!(validate_contained_symlink(dest, link, Path::new("")).is_err());
+    }
+
+    #[test]
+    fn macho_fat_rejects_overlapping_or_tiny_slices_and_verifies_on_disk() {
+        // Overlapping offset (< header_end = 28) must be rejected.
+        let mut overlapping = Vec::new();
+        overlapping.extend_from_slice(&0xCAFE_BABEu32.to_be_bytes());
+        overlapping.extend_from_slice(&1u32.to_be_bytes());
+        overlapping.extend_from_slice(&0x0100_000Cu32.to_be_bytes());
+        overlapping.extend_from_slice(&0u32.to_be_bytes());
+        overlapping.extend_from_slice(&16u32.to_be_bytes());
+        overlapping.extend_from_slice(&0x100u32.to_be_bytes());
+        overlapping.extend_from_slice(&0u32.to_be_bytes());
+        assert!(!is_macho_bytes_compatible(
+            &overlapping,
+            SystemArch::Aarch64
+        ));
+
+        // Tiny slice (< 16 bytes) must be rejected.
+        let mut tiny = Vec::new();
+        tiny.extend_from_slice(&0xCAFE_BABEu32.to_be_bytes());
+        tiny.extend_from_slice(&1u32.to_be_bytes());
+        tiny.extend_from_slice(&0x0100_000Cu32.to_be_bytes());
+        tiny.extend_from_slice(&0u32.to_be_bytes());
+        tiny.extend_from_slice(&0x4000u32.to_be_bytes());
+        tiny.extend_from_slice(&8u32.to_be_bytes());
+        tiny.extend_from_slice(&0u32.to_be_bytes());
+        assert!(!is_macho_bytes_compatible(&tiny, SystemArch::Aarch64));
+
+        // Real 16 KiB-aligned Universal Fat files on disk.
+        let dir = tempfile::tempdir().unwrap();
+        let write_fat_file = |name: &str, filetype: u32| -> PathBuf {
+            let mut file_buf = vec![0u8; 0x4000];
+            let mut hdr = Vec::new();
+            hdr.extend_from_slice(&0xCAFE_BABEu32.to_be_bytes());
+            hdr.extend_from_slice(&1u32.to_be_bytes());
+            hdr.extend_from_slice(&0x0100_000Cu32.to_be_bytes());
+            hdr.extend_from_slice(&0u32.to_be_bytes());
+            hdr.extend_from_slice(&0x4000u32.to_be_bytes());
+            hdr.extend_from_slice(&32u32.to_be_bytes());
+            hdr.extend_from_slice(&14u32.to_be_bytes());
+            file_buf[..hdr.len()].copy_from_slice(&hdr);
+            file_buf.extend_from_slice(&make_macho64_le(0x0100_000C, filetype));
+            let path = dir.path().join(name);
+            std::fs::write(&path, file_buf).unwrap();
+            path
+        };
+
+        let fat_exec = write_fat_file("universal-exec", 2);
+        let fat_dylib = write_fat_file("universal-dylib", 6);
+        assert!(is_macho_executable(&fat_exec, SystemArch::Aarch64));
+        assert!(!is_macho_executable(&fat_exec, SystemArch::X86_64));
+        assert!(!is_macho_executable(&fat_dylib, SystemArch::Aarch64));
+
+        // Truncated Fat file whose slice offset points past EOF must be rejected.
+        let truncated_path = dir.path().join("truncated-fat");
+        std::fs::write(&truncated_path, make_fat_macho(&[0x0100_000C])).unwrap();
+        assert!(!is_macho_executable(&truncated_path, SystemArch::Aarch64));
+    }
+
+    #[test]
+    fn validates_external_url_scheme_strictly() {
+        assert_eq!(
+            validate_external_url("https://github.com/astro1961/gitshelf").as_deref(),
+            Some("https://github.com/astro1961/gitshelf")
+        );
+        assert_eq!(
+            validate_external_url("http://example.com/path").as_deref(),
+            Some("http://example.com/path")
+        );
+        assert_eq!(validate_external_url("file:///etc/passwd"), None);
+        assert_eq!(validate_external_url("javascript:alert(1)"), None);
+        assert_eq!(validate_external_url("smb://evil.example/share"), None);
+        assert_eq!(validate_external_url("not a url"), None);
     }
 
     #[test]

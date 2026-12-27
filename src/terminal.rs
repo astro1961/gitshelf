@@ -43,7 +43,7 @@ pub(crate) fn executable(name: &str) -> Option<PathBuf> {
         }
         return None;
     }
-    for dir in std::env::split_paths(&std::env::var_os("PATH")?) {
+    for dir in std::env::split_paths(&std::env::var_os("PATH")?).filter(|dir| dir.is_absolute()) {
         for ext in &exts {
             let p = dir.join(format!("{name}{ext}"));
             if is_executable_file(&p) {
@@ -64,7 +64,8 @@ fn is_executable_file(path: &Path) -> bool {
 
 #[cfg(windows)]
 fn is_executable_file(path: &Path) -> bool {
-    path.is_file()
+    // Also accept WindowsApps reparse-point App Execution Aliases such as wt.exe.
+    path.is_file() || std::fs::symlink_metadata(path).is_ok_and(|m| !m.is_dir())
 }
 
 pub(crate) fn find() -> Result<PathBuf> {
@@ -78,22 +79,19 @@ pub(crate) fn find() -> Result<PathBuf> {
     }
     #[cfg(target_os = "macos")]
     {
-        if let Some(found) = ["ghostty", "kitty", "alacritty", "wezterm"]
+        Ok(["ghostty", "kitty", "alacritty", "wezterm"]
             .into_iter()
             .find_map(executable)
-        {
-            return Ok(found);
-        }
-        return Ok(PathBuf::from("Terminal.app"));
+            .unwrap_or_else(|| PathBuf::from("Terminal.app")))
     }
     #[cfg(target_os = "windows")]
     {
-        return ["wt.exe", "pwsh.exe", "powershell.exe", "cmd.exe"]
+        ["wt.exe", "pwsh.exe", "powershell.exe", "cmd.exe"]
             .into_iter()
             .find_map(executable)
             .context(
                 "Не найден поддерживаемый терминал (wt.exe, pwsh.exe, powershell.exe, cmd.exe)",
-            );
+            )
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -162,17 +160,8 @@ pub(crate) fn command(terminal: PathBuf, hold: bool) -> Result<Command> {
             }
             cmd.arg("-x");
         }
-        Some("wt.exe") => {
-            cmd.args(["cmd", if hold { "/K" } else { "/C" }]);
-        }
-        Some("pwsh.exe") | Some("powershell.exe") => {
-            if hold {
-                cmd.arg("-NoExit");
-            }
-            cmd.args(["-Command", "&"]);
-        }
-        Some("cmd.exe") => {
-            cmd.args([if hold { "/K" } else { "/C" }]);
+        Some("wt.exe" | "pwsh.exe" | "powershell.exe" | "cmd.exe") => {
+            anyhow::bail!("Терминалы Windows должны запускаться через terminal::spawn_in_terminal");
         }
         _ => {
             cmd.arg("-e");
@@ -186,13 +175,14 @@ pub fn spawn_in_terminal(exec_path: &Path, hold: bool) -> Result<Child> {
     {
         let term = find()?;
         if term == Path::new("Terminal.app") {
-            return crate::platform::macos::launch_in_macos_terminal_app(exec_path, hold);
+            crate::platform::macos::launch_in_macos_terminal_app(exec_path, hold)
+        } else {
+            let mut cmd = command(term, hold)?;
+            cmd.arg(exec_path);
+            cmd.spawn().with_context(|| {
+                format!("Не удалось запустить {} в терминале", exec_path.display())
+            })
         }
-        let mut cmd = command(term, hold)?;
-        cmd.arg(exec_path);
-        return cmd
-            .spawn()
-            .with_context(|| format!("Не удалось запустить {} в терминале", exec_path.display()));
     }
     #[cfg(target_os = "windows")]
     {
@@ -202,30 +192,38 @@ pub fn spawn_in_terminal(exec_path: &Path, hold: bool) -> Result<Child> {
             .and_then(|s| s.to_str())
             .unwrap_or_default()
             .to_ascii_lowercase();
-        let mut cmd = Command::new(&term);
-        match lower.as_str() {
-            "wt.exe" => {
-                if let Some(parent) = exec_path.parent() {
-                    cmd.arg("-d").arg(parent);
-                }
-                cmd.args(["cmd", if hold { "/K" } else { "/C" }])
-                    .arg(exec_path);
+        let mut cmd = if lower == "wt.exe" {
+            let mut c = Command::new(&term);
+            if let Some(parent) = exec_path.parent() {
+                c.arg("-d").arg(parent);
             }
-            "pwsh.exe" | "powershell.exe" => {
-                if hold {
-                    cmd.arg("-NoExit");
-                }
-                cmd.args(["-Command", "& $env:GITSHELF_RUN_TARGET"])
-                    .env("GITSHELF_RUN_TARGET", exec_path);
-            }
-            _ => {
-                cmd.args(["/C", "start", "", "cmd", if hold { "/K" } else { "/C" }])
-                    .arg(exec_path);
-            }
+            let shell = executable("pwsh.exe")
+                .or_else(|| executable("powershell.exe"))
+                .unwrap_or_else(|| PathBuf::from("powershell.exe"));
+            c.arg(shell);
+            c
+        } else if matches!(lower.as_str(), "pwsh.exe" | "powershell.exe") {
+            Command::new(&term)
+        } else {
+            Command::new(
+                executable("pwsh.exe")
+                    .or_else(|| executable("powershell.exe"))
+                    .unwrap_or_else(|| PathBuf::from("powershell.exe")),
+            )
+        };
+        if lower != "wt.exe"
+            && let Some(parent) = exec_path.parent()
+        {
+            cmd.current_dir(parent);
         }
-        return cmd
-            .spawn()
-            .with_context(|| format!("Не удалось запустить {} в терминале", exec_path.display()));
+        cmd.arg("-NoProfile");
+        if hold {
+            cmd.arg("-NoExit");
+        }
+        cmd.args(["-Command", "& $env:GITSHELF_RUN_TARGET"])
+            .env("GITSHELF_RUN_TARGET", exec_path);
+        cmd.spawn()
+            .with_context(|| format!("Не удалось запустить {} в терминале", exec_path.display()))
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -253,5 +251,12 @@ mod tests {
 
         let wezterm = command(PathBuf::from("wezterm"), false).unwrap();
         assert_eq!(wezterm.get_args().collect::<Vec<_>>(), ["start", "--"]);
+    }
+
+    #[test]
+    fn refuses_unsafe_windows_command_args_helper() {
+        for term in ["wt.exe", "pwsh.exe", "powershell.exe", "cmd.exe"] {
+            assert!(command(PathBuf::from(term), true).is_err());
+        }
     }
 }

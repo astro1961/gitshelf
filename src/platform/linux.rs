@@ -1,10 +1,13 @@
-use super::sanitize_single_line_paste;
+use super::{sanitize_single_line_paste, validate_external_url};
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
 pub fn open_external_url(url: &str) {
-    let _ = Command::new("xdg-open").arg(url).spawn();
+    let Some(safe_url) = validate_external_url(url) else {
+        return;
+    };
+    let _ = Command::new("xdg-open").arg(safe_url).spawn();
 }
 
 pub fn reveal_in_file_manager(_path: &Path) {

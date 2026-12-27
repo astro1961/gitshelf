@@ -247,7 +247,7 @@ where
     #[cfg(not(target_os = "linux"))]
     {
         let _ = on_change;
-        return None;
+        None
     }
     #[cfg(target_os = "linux")]
     {

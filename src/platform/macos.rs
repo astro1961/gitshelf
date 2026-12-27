@@ -1,6 +1,6 @@
 use super::{
     parse_macos_apple_languages, sanitize_single_line_paste, set_executable_mode,
-    set_owner_only_mode,
+    set_owner_only_mode, validate_external_url,
 };
 use anyhow::{Context, Result, bail};
 use std::fs::OpenOptions;
@@ -31,7 +31,10 @@ impl Drop for DmgMountGuard {
 }
 
 pub fn open_external_url(url: &str) {
-    let _ = Command::new("open").arg(url).spawn();
+    let Some(safe_url) = validate_external_url(url) else {
+        return;
+    };
+    let _ = Command::new("open").arg(safe_url).spawn();
 }
 
 pub fn reveal_in_file_manager(path: &Path) {
