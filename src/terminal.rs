@@ -170,6 +170,52 @@ pub(crate) fn command(terminal: PathBuf, hold: bool) -> Result<Command> {
     Ok(cmd)
 }
 
+/// Encodes a PowerShell invocation `& '<path>'` as UTF-16LE Base64 for `-EncodedCommand`.
+///
+/// Using `-EncodedCommand` avoids both `cmd`/PowerShell quoting hazards and environment-variable
+/// loss when `wt.exe` delegates execution over IPC to an existing Windows Terminal server.
+pub fn powershell_encoded_run_command(exec_path: &Path) -> String {
+    let escaped = exec_path.to_string_lossy().replace('\'', "''");
+    let script = format!("& '{escaped}'");
+    let mut utf16le = Vec::with_capacity(script.len() * 2);
+    for unit in script.encode_utf16() {
+        utf16le.extend_from_slice(&unit.to_le_bytes());
+    }
+    base64_encode(&utf16le)
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = if chunk.len() > 1 {
+            u32::from(chunk[1])
+        } else {
+            0
+        };
+        let b2 = if chunk.len() > 2 {
+            u32::from(chunk[2])
+        } else {
+            0
+        };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
 pub fn spawn_in_terminal(exec_path: &Path, hold: bool) -> Result<Child> {
     #[cfg(target_os = "macos")]
     {
@@ -220,8 +266,10 @@ pub fn spawn_in_terminal(exec_path: &Path, hold: bool) -> Result<Child> {
         if hold {
             cmd.arg("-NoExit");
         }
-        cmd.args(["-Command", "& $env:GITSHELF_RUN_TARGET"])
-            .env("GITSHELF_RUN_TARGET", exec_path);
+        cmd.args([
+            "-EncodedCommand",
+            &powershell_encoded_run_command(exec_path),
+        ]);
         cmd.spawn()
             .with_context(|| format!("Не удалось запустить {} в терминале", exec_path.display()))
     }
@@ -258,5 +306,57 @@ mod tests {
         for term in ["wt.exe", "pwsh.exe", "powershell.exe", "cmd.exe"] {
             assert!(command(PathBuf::from(term), true).is_err());
         }
+    }
+
+    #[test]
+    fn encodes_powershell_command_as_utf16le_base64() {
+        fn decode_base64(input: &str) -> Vec<u8> {
+            fn val(b: u8) -> u32 {
+                match b {
+                    b'A'..=b'Z' => u32::from(b - b'A'),
+                    b'a'..=b'z' => u32::from(b - b'a' + 26),
+                    b'0'..=b'9' => u32::from(b - b'0' + 52),
+                    b'+' => 62,
+                    b'/' => 63,
+                    _ => panic!("unexpected base64 byte: {b}"),
+                }
+            }
+            let bytes = input.as_bytes();
+            assert_eq!(bytes.len() % 4, 0);
+            let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
+            for chunk in bytes.chunks_exact(4) {
+                let n = (val(chunk[0]) << 18)
+                    | (val(chunk[1]) << 12)
+                    | (if chunk[2] == b'=' { 0 } else { val(chunk[2]) } << 6)
+                    | (if chunk[3] == b'=' { 0 } else { val(chunk[3]) });
+                out.push((n >> 16) as u8);
+                if chunk[2] != b'=' {
+                    out.push((n >> 8) as u8);
+                }
+                if chunk[3] != b'=' {
+                    out.push(n as u8);
+                }
+            }
+            out
+        }
+
+        let tricky = Path::new(r"C:\My Apps\O'Brien; $env:PATH\tool-привет.exe");
+        let encoded = powershell_encoded_run_command(tricky);
+        assert!(
+            encoded
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+        );
+        let raw = decode_base64(&encoded);
+        assert_eq!(raw.len() % 2, 0);
+        let units: Vec<u16> = raw
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        let decoded = String::from_utf16(&units).unwrap();
+        assert_eq!(
+            decoded,
+            r"& 'C:\My Apps\O''Brien; $env:PATH\tool-привет.exe'"
+        );
     }
 }
