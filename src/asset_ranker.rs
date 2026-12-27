@@ -170,7 +170,12 @@ impl HostEnv {
             HostOs::MacOs => "MACOS",
             HostOs::Windows => "WINDOWS",
         };
-        format!("{d} · {}", self.arch)
+        let arch = if !self.is_linux() && self.arch.eq_ignore_ascii_case("aarch64") {
+            "arm64"
+        } else {
+            self.arch.as_str()
+        };
+        format!("{d} · {arch}")
     }
 }
 
@@ -304,6 +309,19 @@ pub fn select_release_assets(
                 ))
             })
             .then_with(|| {
+                // On Windows ARM64, prefer emulated 64-bit x64 over 32-bit x86.
+                let width_rank = |name: &str| match (&host.os, host_arch, match_architecture(name))
+                {
+                    (
+                        HostOs::Windows,
+                        SystemArch::Aarch64,
+                        ArchMatch::Known(SystemArch::X86_64),
+                    ) => 1u8,
+                    _ => 0u8,
+                };
+                width_rank(&b.asset.name).cmp(&width_rank(&a.asset.name))
+            })
+            .then_with(|| {
                 extension_rank_for_asset(b, ext_priority)
                     .cmp(&extension_rank_for_asset(a, ext_priority))
             })
@@ -407,8 +425,8 @@ pub fn is_arch_compatible(asset_name: &str, host_arch: SystemArch) -> bool {
 }
 
 fn is_arch_compatible_for_os(asset_name: &str, os: &HostOs, host_arch: SystemArch) -> bool {
-    if matches!(os, HostOs::MacOs) {
-        return match match_architecture(asset_name) {
+    match os {
+        HostOs::MacOs => match match_architecture(asset_name) {
             ArchMatch::Universal => true,
             ArchMatch::Foreign => false,
             ArchMatch::Known(arch) => match host_arch {
@@ -418,9 +436,24 @@ fn is_arch_compatible_for_os(asset_name: &str, os: &HostOs, host_arch: SystemArc
                 SystemArch::Arm => arch == SystemArch::Arm,
                 SystemArch::Unknown => true,
             },
-        };
+        },
+        HostOs::Windows => match match_architecture(asset_name) {
+            ArchMatch::Universal => true,
+            ArchMatch::Foreign => false,
+            ArchMatch::Known(arch) => match host_arch {
+                SystemArch::Aarch64 => {
+                    arch == SystemArch::Aarch64
+                        || arch == SystemArch::X86_64
+                        || arch == SystemArch::X86
+                }
+                SystemArch::X86_64 => arch == SystemArch::X86_64 || arch == SystemArch::X86,
+                SystemArch::X86 => arch == SystemArch::X86,
+                SystemArch::Arm => arch == SystemArch::Arm,
+                SystemArch::Unknown => true,
+            },
+        },
+        HostOs::Linux(_) => is_arch_compatible(asset_name, host_arch),
     }
-    is_arch_compatible(asset_name, host_arch)
 }
 
 fn arch_rank_for_os(asset_name: &str, os: &HostOs, host_arch: SystemArch) -> u8 {
@@ -499,13 +532,25 @@ fn extension_priority_for(platform: &str, host_os: &HostOs) -> &'static [&'stati
             ".exe",
             ".tar.zst",
             ".tar.xz",
+            ".txz",
             ".tar.gz",
+            ".tgz",
             ".msi",
             ".installer.exe",
             ".msix",
             ".appx",
         ],
-        "macos" => &[".dmg", ".pkg", ".tar.gz", ".zip"],
+        "macos" => &[
+            ".dmg",
+            ".app.tar.gz",
+            ".zip",
+            ".tar.gz",
+            ".tgz",
+            ".tar.xz",
+            ".txz",
+            ".tar.zst",
+            ".pkg",
+        ],
         "android" => &[".apk", ".aab"],
         "linux" => {
             let distro = match host_os {
@@ -579,11 +624,11 @@ fn extension_priority_for(platform: &str, host_os: &HostOs) -> &'static [&'stati
 
 fn extension_rank_for_asset(ranked: &RankedAsset, priority: &[&str]) -> i32 {
     let lower = ranked.asset.name.to_lowercase();
-    if ranked.kind == AssetKind::WinInstaller && lower.ends_with(".exe") {
-        return match priority.iter().position(|ext| *ext == ".installer.exe") {
-            Some(idx) => (priority.len() - idx) as i32,
-            None => -1,
-        };
+    if ranked.kind == AssetKind::WinInstaller
+        && lower.ends_with(".exe")
+        && let Some(idx) = priority.iter().position(|ext| *ext == ".installer.exe")
+    {
+        return (priority.len() - idx) as i32;
     }
     extension_rank(&ranked.asset.name, priority)
 }
@@ -789,19 +834,20 @@ fn classify_asset(
     };
 
     let mut badge_parts: Vec<&str> = Vec::new();
-    if matches!(host.os, HostOs::MacOs)
-        && host_arch == SystemArch::Aarch64
-        && arch_match == ArchMatch::Known(SystemArch::X86_64)
-    {
-        badge_parts.push("ROSETTA");
-    } else if !matches!(host.os, HostOs::MacOs)
-        && matches!(
-            (host_arch, arch_match),
-            (SystemArch::X86_64, ArchMatch::Known(SystemArch::X86))
-                | (SystemArch::Aarch64, ArchMatch::Known(SystemArch::Arm))
+    match (&host.os, host_arch, arch_match) {
+        (HostOs::MacOs, SystemArch::Aarch64, ArchMatch::Known(SystemArch::X86_64)) => {
+            badge_parts.push("ROSETTA");
+        }
+        (
+            HostOs::Windows,
+            SystemArch::X86_64 | SystemArch::Aarch64,
+            ArchMatch::Known(SystemArch::X86),
         )
-    {
-        badge_parts.push("32-BIT");
+        | (HostOs::Linux(_), SystemArch::X86_64, ArchMatch::Known(SystemArch::X86))
+        | (HostOs::Linux(_), SystemArch::Aarch64, ArchMatch::Known(SystemArch::Arm)) => {
+            badge_parts.push("32-BIT");
+        }
+        _ => {}
     }
     if !os_display.is_empty() {
         badge_parts.push(os_display);
@@ -1362,5 +1408,88 @@ mod tests {
             "rg-14.1.0-x86_64-pc-windows-msvc.exe"
         ));
         assert!(!is_windows_installer_exe("fd.exe"));
+    }
+
+    #[test]
+    fn windows_x64_all_platforms_ranks_setup_exe_with_exe_priority() {
+        let host = HostEnv::windows("x86_64");
+        let assets = vec![
+            mk(1, "tool-win-x64.zip", 15_000_000),
+            mk(2, "tool-win-x64-setup.exe", 18_000_000),
+            mk(3, "tool-linux-x86_64.deb", 16_000_000),
+            mk(4, "tool-linux-x86_64.rpm", 16_000_000),
+            mk(5, "tool-macos-x86_64.pkg", 16_000_000),
+        ];
+
+        let ranked = select_release_assets(&assets, &host, true, true);
+        let names: Vec<&str> = ranked.iter().map(|r| r.asset.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "tool-win-x64-setup.exe",
+                "tool-win-x64.zip",
+                "tool-linux-x86_64.deb",
+                "tool-linux-x86_64.rpm",
+                "tool-macos-x86_64.pkg",
+            ]
+        );
+        assert_eq!(ranked[0].kind, AssetKind::WinInstaller);
+    }
+
+    #[test]
+    fn windows_arm64_emulates_x64_and_x86_and_rejects_linux_armv7() {
+        let host = HostEnv::windows("aarch64");
+        let assets = vec![
+            mk(1, "tool-win-x86.zip", 30_000_000),
+            mk(2, "tool-win-x64.zip", 12_000_000),
+            mk(3, "tool-win-arm64.zip", 10_000_000),
+            mk(4, "tool-win-armv7.zip", 10_000_000),
+        ];
+
+        let ranked = select_release_assets(&assets, &host, true, false);
+        assert_eq!(ranked.len(), 3);
+
+        assert_eq!(ranked[0].asset.name, "tool-win-arm64.zip");
+        assert!(ranked[0].compatible_host);
+        assert!(!ranked[0].badge.contains("32-BIT"));
+
+        assert_eq!(ranked[1].asset.name, "tool-win-x64.zip");
+        assert!(!ranked[1].compatible_host);
+        assert!(!ranked[1].badge.contains("32-BIT"));
+
+        assert_eq!(ranked[2].asset.name, "tool-win-x86.zip");
+        assert!(!ranked[2].compatible_host);
+        assert!(ranked[2].badge.contains("32-BIT"));
+    }
+
+    #[test]
+    fn host_env_label_and_macos_extension_priority_match_spec() {
+        assert_eq!(HostEnv::macos("aarch64").label(), "MACOS · arm64");
+        assert_eq!(HostEnv::windows("aarch64").label(), "WINDOWS · arm64");
+        assert_eq!(
+            HostEnv::linux(LinuxDistro::Arch, "aarch64").label(),
+            "ARCH · aarch64"
+        );
+
+        let host = HostEnv::macos("aarch64");
+        let assets = vec![
+            mk(1, "app-macos-arm64.pkg", 20_000_000),
+            mk(2, "app-macos-arm64.tar.gz", 20_000_000),
+            mk(3, "app-macos-arm64.zip", 20_000_000),
+            mk(4, "app-macos-arm64.app.tar.gz", 20_000_000),
+            mk(5, "app-macos-arm64.dmg", 20_000_000),
+        ];
+        let ranked = select_release_assets(&assets, &host, true, false);
+        let names: Vec<&str> = ranked.iter().map(|r| r.asset.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "app-macos-arm64.dmg",
+                "app-macos-arm64.app.tar.gz",
+                "app-macos-arm64.zip",
+                "app-macos-arm64.tar.gz",
+                "app-macos-arm64.pkg",
+            ]
+        );
     }
 }
