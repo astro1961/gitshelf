@@ -12,6 +12,7 @@ pub mod i18n;
 pub mod image_cache;
 pub mod installer;
 pub mod models;
+pub mod platform;
 pub mod readme_parser;
 pub mod sources;
 pub mod theme;

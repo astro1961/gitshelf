@@ -78,6 +78,9 @@ pub fn apply_theme_to_window(win: &MainWindow, theme: &OmarchyTheme) {
     p.set_yellow(theme.yellow.to_slint_color());
     p.set_cyan(theme.cyan.to_slint_color());
     p.set_magenta(theme.magenta.to_slint_color());
+    let (ui_font, mono_font) = gitshelf::platform::ui_fonts();
+    p.set_font_family(ui_font.into());
+    p.set_font_mono(mono_font.into());
     p.set_red(theme.red.to_slint_color());
 }
 
@@ -396,50 +399,19 @@ pub fn update_waybar_provider_badge(win: &MainWindow, nav: &str, gh_rate: (u32, 
 }
 
 pub fn open_external_url(url: &str) {
-    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    gitshelf::platform::open_external_url(url);
 }
 
 pub fn copy_to_clipboard(text: &str) {
-    use std::io::Write;
-    for (cmd, args) in [
-        ("wl-copy", &[][..]),
-        ("xclip", &["-selection", "clipboard"][..]),
-    ] {
-        if let Ok(mut child) = std::process::Command::new(cmd)
-            .args(args)
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-        {
-            if let Some(mut stdin) = child.stdin.take() {
-                let _ = stdin.write_all(text.as_bytes());
-            }
-            return;
-        }
-    }
+    gitshelf::platform::copy_to_clipboard(text);
 }
 
 pub fn sanitize_single_line_paste(raw: &str) -> String {
-    raw.trim_matches(|c| matches!(c, '\r' | '\n'))
-        .replace(['\r', '\n'], "")
+    gitshelf::platform::sanitize_single_line_paste(raw)
 }
 
 pub fn read_from_clipboard() -> String {
-    for (cmd, args) in [
-        ("wl-paste", &["--no-newline"][..]),
-        ("wl-paste", &[][..]),
-        ("xclip", &["-o", "-selection", "clipboard"][..]),
-        ("xsel", &["--clipboard", "--output"][..]),
-    ] {
-        if let Ok(out) = std::process::Command::new(cmd).args(args).output()
-            && out.status.success()
-        {
-            let text = sanitize_single_line_paste(&String::from_utf8_lossy(&out.stdout));
-            if !text.is_empty() {
-                return text;
-            }
-        }
-    }
-    String::new()
+    sanitize_single_line_paste(&gitshelf::platform::read_from_clipboard())
 }
 
 #[cfg(test)]

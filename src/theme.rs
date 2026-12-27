@@ -1,7 +1,14 @@
-use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::RecommendedWatcher;
+#[cfg(any(target_os = "linux", test))]
+use notify::{Event, EventKind};
+#[cfg(target_os = "linux")]
+use notify::{RecursiveMode, Watcher};
 use std::collections::HashMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
+use std::path::Path;
+use std::path::PathBuf;
+#[cfg(target_os = "linux")]
 use std::sync::Mutex;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -208,6 +215,7 @@ fn shift_rgb(c: Rgb, delta: i16) -> Rgb {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn is_relevant_theme_event(ev: &Event) -> bool {
     // CRITICAL: Ignore Access events (Open/Close/Read) — otherwise calling `load_live()`
     // inside the watched directory triggers another inotify Access event in an infinite loop!
@@ -236,37 +244,46 @@ pub fn spawn_theme_watcher<F>(on_change: F) -> Option<RecommendedWatcher>
 where
     F: Fn(OmarchyTheme) + Send + 'static,
 {
-    let target = OmarchyTheme::colors_toml_path();
-    let watch_dir = nearest_existing_dir(&target)?;
-    let last_theme = Mutex::new(OmarchyTheme::load_live());
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = on_change;
+        return None;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let target = OmarchyTheme::colors_toml_path();
+        let watch_dir = nearest_existing_dir(&target)?;
+        let last_theme = Mutex::new(OmarchyTheme::load_live());
 
-    let mut watcher = notify::recommended_watcher(move |res: Result<Event, notify::Error>| {
-        let Ok(ev) = res else {
-            return;
-        };
-        if !is_relevant_theme_event(&ev) {
-            return;
-        }
-        let fresh = OmarchyTheme::load_live();
-        let changed = {
-            let mut guard = last_theme.lock().unwrap();
-            if *guard != fresh {
-                *guard = fresh.clone();
-                true
-            } else {
-                false
+        let mut watcher = notify::recommended_watcher(move |res: Result<Event, notify::Error>| {
+            let Ok(ev) = res else {
+                return;
+            };
+            if !is_relevant_theme_event(&ev) {
+                return;
             }
-        };
-        if changed {
-            on_change(fresh);
-        }
-    })
-    .ok()?;
+            let fresh = OmarchyTheme::load_live();
+            let changed = {
+                let mut guard = last_theme.lock().unwrap();
+                if *guard != fresh {
+                    *guard = fresh.clone();
+                    true
+                } else {
+                    false
+                }
+            };
+            if changed {
+                on_change(fresh);
+            }
+        })
+        .ok()?;
 
-    watcher.watch(&watch_dir, RecursiveMode::Recursive).ok()?;
-    Some(watcher)
+        watcher.watch(&watch_dir, RecursiveMode::Recursive).ok()?;
+        Some(watcher)
+    }
 }
 
+#[cfg(target_os = "linux")]
 fn nearest_existing_dir(path: &Path) -> Option<PathBuf> {
     let mut cur = path.parent();
     while let Some(p) = cur {

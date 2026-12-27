@@ -2,7 +2,6 @@ use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -256,11 +255,10 @@ impl AppConfig {
             .unwrap_or("config.toml");
         let tmp = path.with_file_name(format!(".{file_name}.{pid}.{seq}.tmp"));
         let write_res: Result<()> = (|| {
-            let mut f = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&tmp)?;
+            let mut opts = OpenOptions::new();
+            opts.write(true).create_new(true);
+            crate::platform::set_owner_only_mode(&mut opts);
+            let mut f = opts.open(&tmp)?;
             f.write_all(content.as_bytes())?;
             f.sync_all()?;
             Ok(())
@@ -429,8 +427,6 @@ mod tests {
 
     #[test]
     fn save_to_uses_0600_mode_and_leaves_no_temp_files() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         let cfg = AppConfig {
@@ -439,8 +435,12 @@ mod tests {
         };
         cfg.save_to(&path).unwrap();
 
-        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
         let entries: Vec<_> = fs::read_dir(dir.path())
             .unwrap()
             .filter_map(Result::ok)

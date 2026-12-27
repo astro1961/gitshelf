@@ -45,7 +45,7 @@ pub struct ImageCache {
 impl ImageCache {
     pub fn new() -> Result<Self> {
         let dir = dirs::cache_dir()
-            .unwrap_or_else(|| PathBuf::from("/tmp"))
+            .unwrap_or_else(std::env::temp_dir)
             .join("gitshelf")
             .join("images");
         Self::with_dir(dir)
