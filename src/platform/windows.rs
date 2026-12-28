@@ -37,7 +37,13 @@ pub fn open_external_url(url: &str) {
 
 pub fn format_windows_explorer_select_arg(path: &Path) -> String {
     let raw = path.to_string_lossy().replace('/', "\\");
-    let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    let stripped = if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else if let Some(local) = raw.strip_prefix(r"\\?\") {
+        local.to_string()
+    } else {
+        raw
+    };
     let normalized = stripped.replace('"', "");
     format!("/select,\"{normalized}\"")
 }
@@ -259,6 +265,10 @@ mod tests {
                 r"\\?\C:/Users/John Doe/Downloads/app.exe"
             )),
             r#"/select,"C:\Users\John Doe\Downloads\app.exe""#
+        );
+        assert_eq!(
+            format_windows_explorer_select_arg(Path::new(r"\\?\UNC\server\share\My App\setup.msi")),
+            r#"/select,"\\server\share\My App\setup.msi""#
         );
         assert_eq!(
             format_windows_explorer_select_arg(Path::new(r#"C:\Users\Jane\bad"name.zip"#)),

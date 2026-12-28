@@ -1473,8 +1473,8 @@ impl AppInstaller {
                 String::new()
             };
 
-            let tmp_app = stage_parent.join(format!(".tx-stage-{slug}-{tag}"));
-            let backup_app = stage_parent.join(format!(".tx-backup-{slug}-{tag}"));
+            let tmp_app = stage_parent.join(format!(".tx-app-stage-{slug}-{tag}"));
+            let backup_app = stage_parent.join(format!(".tx-app-backup-{slug}-{tag}"));
             let _tmp_guard = DirCleanupGuard(tmp_app.clone());
             move_dir_to_applications_stage(&staged_app, &tmp_app)?;
 
@@ -3325,6 +3325,13 @@ fn sanitize_app_bundle_name(raw: &str, repo: &str) -> String {
 
 #[cfg(target_os = "macos")]
 fn move_dir_to_applications_stage(src: &Path, dst: &Path) -> Result<()> {
+    if src.starts_with(dst) {
+        anyhow::bail!(
+            "Некорректный путь временного каталога приложения: {} находится внутри {}",
+            src.display(),
+            dst.display()
+        );
+    }
     if dst.exists() {
         let _ = fs::remove_dir_all(dst);
     }
