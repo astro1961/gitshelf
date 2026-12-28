@@ -743,7 +743,12 @@ impl GitLab {
         };
 
         page.items.retain(|app| {
-            (filter.platform == "all" || app.platforms.contains(&filter.platform))
+            (filter.platform == "all"
+                || app.platforms.is_empty()
+                || app
+                    .platforms
+                    .iter()
+                    .any(|p| p.eq_ignore_ascii_case(&filter.platform)))
                 && (filter.category == "all" || app.category == filter.category)
         });
         Ok((page, notice))
@@ -820,7 +825,12 @@ impl SourceProvider for GitLab {
         for p in projects {
             let app = p.summary(&self.host)?;
             if direct
-                || ((filter.platform == "all" || app.platforms.contains(&filter.platform))
+                || ((filter.platform == "all"
+                    || app.platforms.is_empty()
+                    || app
+                        .platforms
+                        .iter()
+                        .any(|p| p.eq_ignore_ascii_case(&filter.platform)))
                     && (filter.category == "all" || app.category == filter.category))
             {
                 items.push(app);
@@ -999,6 +1009,52 @@ mod tests {
         assert_eq!(details.releases[0].assets[1].name, "app.AppImage");
         assert!(lab.project("other.org/group", "tool").is_err());
         assert!(!valid("group/../tool"));
+    }
+
+    #[tokio::test]
+    async fn untagged_projects_stay_visible_on_macos_and_windows_while_linux_only_filtered() {
+        let server = MockServer::start().await;
+        let lab = GitLab {
+            host: "git.example.org".into(),
+            api_root: format!("{}/api/v4", server.uri()),
+            api: format!("{}/api/v4/projects", server.uri()),
+            token: None,
+        };
+        let untagged = json!({
+            "name": "Generic",
+            "path_with_namespace": "team/generic",
+            "star_count": 10,
+            "forks_count": 1
+        });
+        let linux_only = json!({
+            "name": "LinuxOnly",
+            "path_with_namespace": "team/linux-only",
+            "description": "Linux desktop utility",
+            "star_count": 5,
+            "forks_count": 0
+        });
+        Mock::given(path("/api/v4/projects"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([untagged, linux_only])))
+            .mount(&server)
+            .await;
+
+        let cursor = SearchWindowCursor::default();
+        for platform in ["macos", "windows"] {
+            let filter = CatalogFilter {
+                platform: platform.into(),
+                ..Default::default()
+            };
+            let (page, _) = lab.search(&filter, &cursor, false).await.unwrap();
+            let names: Vec<_> = page.items.iter().map(|a| a.repo.as_str()).collect();
+            assert_eq!(names, vec!["generic"]);
+        }
+
+        let linux_filter = CatalogFilter {
+            platform: "linux".into(),
+            ..Default::default()
+        };
+        let (linux_page, _) = lab.search(&linux_filter, &cursor, false).await.unwrap();
+        assert_eq!(linux_page.items.len(), 2);
     }
 
     #[tokio::test]

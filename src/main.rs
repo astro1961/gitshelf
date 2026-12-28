@@ -203,7 +203,7 @@ fn main() -> Result<()> {
         }
     }
 
-    // Native Linux clipboard bridge (wl-paste / wl-copy / xclip fallback for Wayland & RU layout)
+    // Cross-platform clipboard bridge (Wayland/X11, pbcopy/pbpaste, PowerShell)
     {
         let cb = win.global::<ClipboardBridge>();
         cb.on_read_text(|| read_from_clipboard().into());
@@ -3400,6 +3400,7 @@ mod engine_tests {
     #[test]
     fn switching_sources_resets_results_and_cursor() {
         let mut state = AppState::new(AppConfig::default(), vec![], false);
+        state.filter.platform = "linux".into();
         state.filter.nav_section = "flathub".into();
         state.reset_feed(false);
         assert!(state.visible_apps().is_empty());
@@ -3444,7 +3445,7 @@ mod engine_tests {
         let mut app = state.seed_apps[0].clone();
         app.owner = "example".into();
         app.repo = "baseline".into();
-        app.platforms = vec!["linux".into()];
+        app.platforms = vec![state.host.platform_id().into()];
         app.is_new = true;
         db.record_news(&[app.clone()], NewsBatch::Refresh).unwrap();
         state.sync_news(&db, false).unwrap();

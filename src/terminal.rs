@@ -246,6 +246,7 @@ pub fn spawn_in_terminal(exec_path: &Path, hold: bool) -> Result<Child> {
             let shell = executable("pwsh.exe")
                 .or_else(|| executable("powershell.exe"))
                 .unwrap_or_else(|| PathBuf::from("powershell.exe"));
+            c.arg("--");
             c.arg(shell);
             c
         } else if matches!(lower.as_str(), "pwsh.exe" | "powershell.exe") {

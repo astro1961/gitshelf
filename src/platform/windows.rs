@@ -35,10 +35,24 @@ pub fn open_external_url(url: &str) {
     let _ = cmd.spawn();
 }
 
+pub fn format_windows_explorer_select_arg(path: &Path) -> String {
+    let raw = path.to_string_lossy().replace('/', "\\");
+    let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    let normalized = stripped.replace('"', "");
+    format!("/select,\"{normalized}\"")
+}
+
 pub fn reveal_in_file_manager(path: &Path) {
-    let _ = Command::new("explorer.exe")
-        .arg(format!("/select,{}", path.display()))
-        .spawn();
+    let arg = format_windows_explorer_select_arg(path);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new("explorer.exe").raw_arg(&arg).spawn();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = arg;
+    }
 }
 
 pub fn copy_to_clipboard(text: &str) {
@@ -48,7 +62,7 @@ pub fn copy_to_clipboard(text: &str) {
         "-NonInteractive",
         "-STA",
         "-Command",
-        "[Console]::InputEncoding = [System.Text.Encoding]::UTF8; $t = [Console]::In.ReadToEnd(); Set-Clipboard -Value $t",
+        "[Console]::InputEncoding = [Text.UTF8Encoding]::new($false); $t = [Console]::In.ReadToEnd(); if ($t.Length -gt 0) { Set-Clipboard -Value $t } else { Set-Clipboard -Value $null }",
     ])
     .stdin(Stdio::piped())
     .stdout(Stdio::null())
@@ -225,5 +239,30 @@ pub fn format_windows_io_error(context_msg: &str, err: io::Error) -> anyhow::Err
         )
     } else {
         anyhow!("{context_msg}: {err}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn explorer_select_arg_quotes_spaces_and_normalizes_paths() {
+        assert_eq!(
+            format_windows_explorer_select_arg(Path::new(
+                r"C:\Users\John Doe\Downloads\app (1).msi"
+            )),
+            r#"/select,"C:\Users\John Doe\Downloads\app (1).msi""#
+        );
+        assert_eq!(
+            format_windows_explorer_select_arg(Path::new(
+                r"\\?\C:/Users/John Doe/Downloads/app.exe"
+            )),
+            r#"/select,"C:\Users\John Doe\Downloads\app.exe""#
+        );
+        assert_eq!(
+            format_windows_explorer_select_arg(Path::new(r#"C:\Users\Jane\bad"name.zip"#)),
+            r#"/select,"C:\Users\Jane\badname.zip""#
+        );
     }
 }

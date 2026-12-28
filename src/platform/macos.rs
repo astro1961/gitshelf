@@ -47,9 +47,11 @@ pub fn copy_to_clipboard(text: &str) {
         .env("LANG", "en_US.UTF-8")
         .stdin(Stdio::piped())
         .spawn()
-        && let Some(mut stdin) = child.stdin.take()
     {
-        let _ = stdin.write_all(text.as_bytes());
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(text.as_bytes());
+        }
+        let _ = child.wait();
     }
 }
 

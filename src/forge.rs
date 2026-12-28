@@ -437,7 +437,12 @@ impl SourceProvider for Forge {
             let app = repo.summary(&self.host)?;
             if direct.is_some()
                 || ((filter.category == "all" || filter.category == app.category)
-                    && (filter.platform == "all" || app.platforms.contains(&filter.platform)))
+                    && (filter.platform == "all"
+                        || app.platforms.is_empty()
+                        || app
+                            .platforms
+                            .iter()
+                            .any(|p| p.eq_ignore_ascii_case(&filter.platform))))
             {
                 items.push(app);
             }
@@ -600,6 +605,53 @@ mod tests {
                 .await
                 .unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn untagged_repos_stay_visible_on_macos_and_windows_while_linux_only_filtered() {
+        let server = MockServer::start().await;
+        let forge = Forge {
+            host: "git.example.org".into(),
+            base: format!("{}/api/v1", server.uri()),
+            token: None,
+        };
+        let untagged = json!({"name":"untagged","owner":{"login":"alice"},"stars_count":10});
+        let linux_only = json!({
+            "name":"wayland-tool",
+            "owner":{"login":"bob"},
+            "description":"Wayland app for Linux",
+            "stars_count":5
+        });
+        Mock::given(method("GET"))
+            .and(path("/api/v1/repos/search"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"data":[untagged, linux_only]})),
+            )
+            .mount(&server)
+            .await;
+
+        for platform in ["macos", "windows"] {
+            let filter = CatalogFilter {
+                platform: platform.into(),
+                ..Default::default()
+            };
+            let (page, _) = forge
+                .search(&filter, &SearchWindowCursor::default(), false)
+                .await
+                .unwrap();
+            let names: Vec<_> = page.items.iter().map(|a| a.repo.as_str()).collect();
+            assert_eq!(names, vec!["untagged"]);
+        }
+
+        let linux_filter = CatalogFilter {
+            platform: "linux".into(),
+            ..Default::default()
+        };
+        let (linux_page, _) = forge
+            .search(&linux_filter, &SearchWindowCursor::default(), false)
+            .await
+            .unwrap();
+        assert_eq!(linux_page.items.len(), 2);
     }
     #[tokio::test]
     #[ignore = "requires Codeberg"]

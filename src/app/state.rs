@@ -353,7 +353,7 @@ impl AppState {
                 self.lang().format_installed_prefix(&inst.exec_path)
             },
             category: "utils".into(),
-            platforms: vec!["linux".into()],
+            platforms: vec![self.host.platform_id().into()],
             stars: 0,
             forks: 0,
             open_issues: 0,
@@ -1287,8 +1287,12 @@ pub fn update_selected_asset_cta(win: &MainWindow, state: &AppState) {
                     format!("~/Downloads/{} · Finder", r.asset.name)
                 } else {
                     match r.kind {
-                        AssetKind::MacDmg | AssetKind::MacPkg => {
-                            "~/Applications/GitShelf".to_string()
+                        AssetKind::MacDmg => {
+                            if state.config.install.create_desktop_entry {
+                                "~/Applications/GitShelf".to_string()
+                            } else {
+                                "~/Library/Application Support/gitshelf/apps".to_string()
+                            }
                         }
                         AssetKind::Archive | AssetKind::Binary => {
                             let name = state
@@ -1307,7 +1311,6 @@ pub fn update_selected_asset_cta(win: &MainWindow, state: &AppState) {
                     format!("Downloads\\{} · Explorer", r.asset.name)
                 } else {
                     match r.kind {
-                        AssetKind::WinInstaller => "Start Menu (GitShelf)".to_string(),
                         AssetKind::Archive | AssetKind::Binary => {
                             let name = state
                                 .current_app

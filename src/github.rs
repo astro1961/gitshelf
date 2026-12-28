@@ -1055,9 +1055,6 @@ pub(crate) fn infer_platforms(topics: &[String], desc: &str) -> Vec<String> {
             }
         }
     }
-    if plats.is_empty() {
-        plats.push("linux".into());
-    }
     plats
 }
 
@@ -1459,14 +1456,48 @@ mod tests {
                     "draft": false,
                     "published_at": "",
                     "html_url": "",
-                    "assets": [{
-                        "id": 10,
-                        "name": "app-linux-x86_64.AppImage",
-                        "size": 1024,
-                        "download_count": 1,
-                        "browser_download_url": "https://example.invalid/app.AppImage",
-                        "content_type": "application/octet-stream"
-                    }]
+                    "assets": [
+                        {
+                            "id": 10,
+                            "name": "app-linux-x86_64.AppImage",
+                            "size": 1024,
+                            "download_count": 1,
+                            "browser_download_url": "https://example.invalid/app-linux-x86_64.AppImage",
+                            "content_type": "application/octet-stream"
+                        },
+                        {
+                            "id": 11,
+                            "name": "app-linux-aarch64.AppImage",
+                            "size": 1024,
+                            "download_count": 1,
+                            "browser_download_url": "https://example.invalid/app-linux-aarch64.AppImage",
+                            "content_type": "application/octet-stream"
+                        },
+                        {
+                            "id": 12,
+                            "name": "app-macos-universal.dmg",
+                            "size": 1024,
+                            "download_count": 1,
+                            "browser_download_url": "https://example.invalid/app-macos-universal.dmg",
+                            "content_type": "application/octet-stream"
+                        },
+                        {
+                            "id": 13,
+                            "name": "app-windows-x86_64.zip",
+                            "size": 1024,
+                            "download_count": 1,
+                            "browser_download_url": "https://example.invalid/app-windows-x86_64.zip",
+                            "content_type": "application/octet-stream"
+                        },
+                        {
+                            "id": 14,
+                            "name": "app-windows-arm64.zip",
+                            "size": 1024,
+                            "download_count": 1,
+                            "browser_download_url": "https://example.invalid/app-windows-arm64.zip",
+                            "content_type": "application/octet-stream"
+                        }
+                    ]
                 }
             ])))
             .mount(&server)

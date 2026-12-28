@@ -1432,12 +1432,19 @@ impl AppInstaller {
             .and_then(|(icon_path, _)| fs::read(icon_path).ok());
 
         if let Some((staged_app, bundle_name)) = bundle_spec {
-            let final_app_path = self.paths.applications_dir.join(&bundle_name);
+            let (bundle_parent, stage_parent) = if cfg.create_desktop_entry {
+                (&self.paths.applications_dir, &self.paths.applications_dir)
+            } else {
+                (app_dir, &self.paths.apps_root)
+            };
+            let final_app_path = bundle_parent.join(&bundle_name);
             let exists = fs::symlink_metadata(&final_app_path).is_ok();
-            let owned_by_self = old_files.iter().any(|f| Path::new(f) == final_app_path)
+            let owned_by_self = old_files
+                .iter()
+                .any(|f| paths_equal_host(Path::new(f), &final_app_path))
                 || old
                     .as_ref()
-                    .is_some_and(|o| Path::new(&o.exec_path) == final_app_path);
+                    .is_some_and(|o| paths_equal_host(Path::new(&o.exec_path), &final_app_path));
             let owned_by_other = self
                 .db
                 .list_installed()
@@ -1447,8 +1454,11 @@ impl AppInstaller {
                 .iter()
                 .any(|other| {
                     !other.full_name.eq_ignore_ascii_case(&app.full_name())
-                        && (Path::new(&other.exec_path) == final_app_path
-                            || other.files.iter().any(|f| Path::new(f) == final_app_path))
+                        && (paths_equal_host(Path::new(&other.exec_path), &final_app_path)
+                            || other
+                                .files
+                                .iter()
+                                .any(|f| paths_equal_host(Path::new(f), &final_app_path)))
                 });
             if exists && (!owned_by_self || owned_by_other) {
                 return Err(anyhow!(
@@ -1457,24 +1467,27 @@ impl AppInstaller {
                 ));
             }
             tracked_files.push(final_app_path.to_string_lossy().to_string());
+            let desktop_path = if cfg.create_desktop_entry {
+                final_app_path.to_string_lossy().to_string()
+            } else {
+                String::new()
+            };
 
-            let tmp_app = self
-                .paths
-                .applications_dir
-                .join(format!(".tx-stage-{slug}-{tag}"));
-            let backup_app = self
-                .paths
-                .applications_dir
-                .join(format!(".tx-backup-{slug}-{tag}"));
+            let tmp_app = stage_parent.join(format!(".tx-stage-{slug}-{tag}"));
+            let backup_app = stage_parent.join(format!(".tx-backup-{slug}-{tag}"));
             let _tmp_guard = DirCleanupGuard(tmp_app.clone());
             move_dir_to_applications_stage(&staged_app, &tmp_app)?;
 
+            let created_app_dir = !cfg.create_desktop_entry && !app_dir.exists();
             if exists {
                 fs::rename(&final_app_path, &backup_app)
                     .context("не удалось создать бэкап предыдущего .app")?;
             }
 
             let commit_res: Result<InstalledApp> = (|| {
+                if !cfg.create_desktop_entry {
+                    fs::create_dir_all(app_dir).context("не удалось создать каталог приложения")?;
+                }
                 fs::rename(&tmp_app, &final_app_path)
                     .context("не удалось перенести .app в каталог приложений")?;
                 if let Some((ref icon_path, ref png_bytes)) = icon_spec {
@@ -1488,7 +1501,7 @@ impl AppInstaller {
                     asset_name: ranked.asset.name.clone(),
                     install_kind: ranked.kind.label().to_string(),
                     exec_path: final_app_path.to_string_lossy().to_string(),
-                    desktop_path: String::new(),
+                    desktop_path,
                     files: tracked_files.clone(),
                     installed_at: chrono::Utc::now().to_rfc3339(),
                     latest_available: version.to_string(),
@@ -1518,6 +1531,9 @@ impl AppInstaller {
                     }
                     if exists && backup_app.exists() {
                         let _ = fs::rename(&backup_app, &final_app_path);
+                    }
+                    if created_app_dir {
+                        let _ = fs::remove_dir(app_dir);
                     }
                     if let Some((ref icon_path, _)) = icon_spec {
                         if let Some(ref prev_bytes) = prev_icon_bytes {
@@ -1753,10 +1769,11 @@ impl AppInstaller {
             .collect();
         let prev_shim_content = if let Some((ref shim_path, _)) = shim_spec {
             let prev = ensure_safe_windows_shim_slot(shim_path, &old_files)?;
-            if other_apps
-                .iter()
-                .any(|o| o.files.iter().any(|f| Path::new(f) == shim_path))
-            {
+            if other_apps.iter().any(|o| {
+                o.files
+                    .iter()
+                    .any(|f| paths_equal_host(Path::new(f), shim_path))
+            }) {
                 return Err(anyhow!(
                     "Конфликт: shim '{}' уже используется другим установленным приложением GitShelf",
                     shim_path.display()
@@ -1768,13 +1785,17 @@ impl AppInstaller {
         };
         let prev_lnk_bytes = if let Some((ref lnk_path, _)) = lnk_spec {
             let exists = fs::symlink_metadata(lnk_path).is_ok();
-            let owned_by_self = old_files.iter().any(|f| Path::new(f) == lnk_path)
+            let owned_by_self = old_files
+                .iter()
+                .any(|f| paths_equal_host(Path::new(f), lnk_path))
                 || old
                     .as_ref()
-                    .is_some_and(|o| Path::new(&o.desktop_path) == lnk_path);
+                    .is_some_and(|o| paths_equal_host(Path::new(&o.desktop_path), lnk_path));
             let owned_by_other = other_apps.iter().any(|o| {
-                Path::new(&o.desktop_path) == lnk_path
-                    || o.files.iter().any(|f| Path::new(f) == lnk_path)
+                paths_equal_host(Path::new(&o.desktop_path), lnk_path)
+                    || o.files
+                        .iter()
+                        .any(|f| paths_equal_host(Path::new(f), lnk_path))
             });
             if exists && (!owned_by_self || owned_by_other) {
                 return Err(anyhow!(
@@ -1782,7 +1803,13 @@ impl AppInstaller {
                     lnk_path.display()
                 ));
             }
-            exists.then(|| fs::read(lnk_path).ok()).flatten()
+            if exists {
+                Some(fs::read(lnk_path).map_err(|e| {
+                    format_windows_io_error("не удалось прочитать существующий ярлык", e)
+                })?)
+            } else {
+                None
+            }
         } else {
             None
         };
@@ -1817,7 +1844,8 @@ impl AppInstaller {
                 format_windows_io_error("не удалось перенести подготовленные файлы приложения", e)
             })?;
             if let Some((ref shim_path, ref content)) = shim_spec {
-                write_file_atomic(shim_path, content.as_bytes())?;
+                write_file_atomic_io(shim_path, content.as_bytes())
+                    .map_err(|e| format_windows_io_error("не удалось записать .cmd shim", e))?;
             }
             if let Some((ref lnk_path, ref desc)) = lnk_spec {
                 crate::platform::windows::create_start_menu_shortcut(
@@ -1827,7 +1855,8 @@ impl AppInstaller {
                 )?;
             }
             if let Some((ref icon_path, ref png_bytes)) = icon_spec {
-                write_file_atomic(icon_path, png_bytes)?;
+                write_file_atomic_io(icon_path, png_bytes)
+                    .map_err(|e| format_windows_io_error("не удалось записать иконку", e))?;
             }
             let installed = InstalledApp {
                 full_name: app.full_name(),
@@ -1903,7 +1932,10 @@ impl AppInstaller {
         app_dir: &Path,
     ) {
         for old_file in old_files {
-            if !installed.files.iter().any(|nf| nf == old_file)
+            if !installed
+                .files
+                .iter()
+                .any(|nf| paths_equal_host(Path::new(nf), Path::new(old_file)))
                 && let Err(err) = remove_owned_path_safe(
                     Path::new(old_file),
                     &self.paths.apps_root,
@@ -1917,7 +1949,7 @@ impl AppInstaller {
         }
         if let Some(prev) = old
             && let Some(old_dir) = app_dir_from_exec(&prev.exec_path, &self.paths.apps_root)
-            && old_dir != app_dir
+            && !paths_equal_host(&old_dir, app_dir)
             && old_dir.exists()
         {
             let _ = fs::remove_dir(&old_dir);
@@ -3082,11 +3114,25 @@ fn build_desktop_entry_raw_exec(
     )
 }
 
-fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+#[cfg(any(test, target_os = "macos", target_os = "windows"))]
+fn paths_equal_ci(a: &Path, b: &Path) -> bool {
+    a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn paths_equal_host(a: &Path, b: &Path) -> bool {
+    paths_equal_ci(a, b)
+}
+
+fn write_file_atomic_io(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let tmp = path.with_extension("tmp");
     fs::write(&tmp, bytes)?;
     fs::rename(&tmp, path)?;
     Ok(())
+}
+
+fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    write_file_atomic_io(path, bytes).map_err(Into::into)
 }
 
 #[cfg(unix)]
@@ -5137,32 +5183,35 @@ IsRuntime=true
         fs::create_dir_all(&abs_out).unwrap();
         assert!(extract_archive_safe(&abs_tar, &abs_out).is_err());
 
-        // 4) Chained symlink write-through (symlink dir + file through it) must fail
-        let chain_tar = dir.path().join("chain.tar.gz");
+        // 4) Chained symlink write-through (symlink dir + file through it) must fail on Unix
+        #[cfg(unix)]
         {
-            let f = File::create(&chain_tar).unwrap();
-            let enc = GzEncoder::new(f, Compression::fast());
-            let mut builder = tar::Builder::new(enc);
-            let mut link_hdr = tar::Header::new_gnu();
-            link_hdr.set_entry_type(tar::EntryType::Symlink);
-            link_hdr.set_size(0);
-            link_hdr.set_mode(0o777);
-            link_hdr.set_cksum();
-            builder.append_link(&mut link_hdr, "sub", "real").unwrap();
+            let chain_tar = dir.path().join("chain.tar.gz");
+            {
+                let f = File::create(&chain_tar).unwrap();
+                let enc = GzEncoder::new(f, Compression::fast());
+                let mut builder = tar::Builder::new(enc);
+                let mut link_hdr = tar::Header::new_gnu();
+                link_hdr.set_entry_type(tar::EntryType::Symlink);
+                link_hdr.set_size(0);
+                link_hdr.set_mode(0o777);
+                link_hdr.set_cksum();
+                builder.append_link(&mut link_hdr, "sub", "real").unwrap();
 
-            let data = b"via-symlink";
-            let mut file_hdr = tar::Header::new_gnu();
-            file_hdr.set_size(data.len() as u64);
-            file_hdr.set_mode(0o644);
-            file_hdr.set_cksum();
-            builder
-                .append_data(&mut file_hdr, "sub/payload", &data[..])
-                .unwrap();
-            builder.finish().unwrap();
+                let data = b"via-symlink";
+                let mut file_hdr = tar::Header::new_gnu();
+                file_hdr.set_size(data.len() as u64);
+                file_hdr.set_mode(0o644);
+                file_hdr.set_cksum();
+                builder
+                    .append_data(&mut file_hdr, "sub/payload", &data[..])
+                    .unwrap();
+                builder.finish().unwrap();
+            }
+            let chain_out = dir.path().join("chain-out");
+            fs::create_dir_all(&chain_out).unwrap();
+            assert!(extract_archive_safe(&chain_tar, &chain_out).is_err());
         }
-        let chain_out = dir.path().join("chain-out");
-        fs::create_dir_all(&chain_out).unwrap();
-        assert!(extract_archive_safe(&chain_tar, &chain_out).is_err());
 
         // 5) Chained dangling symlink escape must fail on Unix
         let dangling_tar = dir.path().join("dangling-escape.tar.gz");
@@ -5420,5 +5469,21 @@ IsRuntime=true
         )
         .unwrap();
         assert!(foreign_cmd.exists());
+    }
+
+    #[test]
+    fn paths_equal_ci_matches_case_variants_and_rejects_different_paths() {
+        assert!(paths_equal_ci(
+            Path::new("/Applications/GitShelf/MyApp.app"),
+            Path::new("/applications/gitshelf/myapp.app")
+        ));
+        assert!(paths_equal_ci(
+            Path::new(r"C:\Users\Me\AppData\Local\gitshelf\bin\RG.cmd"),
+            Path::new(r"C:\Users\me\appdata\local\GitShelf\bin\rg.CMD")
+        ));
+        assert!(!paths_equal_ci(
+            Path::new("/Applications/GitShelf/MyApp.app"),
+            Path::new("/Applications/GitShelf/OtherApp.app")
+        ));
     }
 }

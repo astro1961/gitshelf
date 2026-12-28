@@ -336,7 +336,10 @@ pub fn is_macos_helper_binary(path: &Path) -> bool {
 }
 
 pub fn format_windows_cmd_shim(exec_path: &Path) -> String {
-    let escaped = exec_path.to_string_lossy().replace('"', "");
+    let escaped = exec_path
+        .to_string_lossy()
+        .replace('"', "")
+        .replace('%', "%%");
     format!("@echo off\r\n{WINDOWS_SHIM_MARKER}\r\n\"{escaped}\" %*\r\n")
 }
 
@@ -522,18 +525,23 @@ pub fn read_from_clipboard() -> String {
 }
 
 pub fn detect_os_locale() -> Option<String> {
-    #[cfg(target_os = "macos")]
-    {
-        macos::detect_os_locale()
-    }
-    #[cfg(target_os = "windows")]
-    {
-        windows::detect_os_locale()
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        linux::detect_os_locale()
-    }
+    static CACHED: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    CACHED
+        .get_or_init(|| {
+            #[cfg(target_os = "macos")]
+            {
+                macos::detect_os_locale()
+            }
+            #[cfg(target_os = "windows")]
+            {
+                windows::detect_os_locale()
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            {
+                linux::detect_os_locale()
+            }
+        })
+        .clone()
 }
 
 pub fn set_owner_only_mode(opts: &mut std::fs::OpenOptions) {
@@ -727,6 +735,9 @@ mod tests {
         assert!(!is_gitshelf_cmd_shim(
             "@echo off\r\nrem foreign tool\r\nfoo.exe %*\r\n"
         ));
+
+        let with_percent = format_windows_cmd_shim(Path::new(r"C:\Users\me%20you\%TEMP%\app.exe"));
+        assert!(with_percent.contains(r#""C:\Users\me%%20you\%%TEMP%%\app.exe" %*"#));
     }
 
     #[test]

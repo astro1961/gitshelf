@@ -15,95 +15,116 @@ const STALE: i64 = 7 * 24 * 60 * 60;
 
 // No requests are made for these entries until a user opens a card.
 // Public API snapshot, 2026-12-17.
-const PICKS: &[(&str, u64, u64, &str, &str, &str)] = &[
-    (
-        "forgejo/forgejo",
-        5946,
-        1067,
-        "2026-12-16T21:15:57Z",
-        "dev",
-        "Сервер для совместной работы над Git-проектами",
-    ),
-    (
-        "dnkl/foot",
-        2399,
-        268,
-        "2026-12-14T14:18:08Z",
-        "dev",
-        "Терминал для Wayland",
-    ),
-    (
-        "dnkl/fuzzel",
-        1013,
-        89,
-        "2026-12-14T13:49:30Z",
-        "utils",
-        "Запуск приложений и поиск в Wayland",
-    ),
-    (
-        "kramo/cartridges",
-        73,
-        15,
-        "2026-09-03T11:03:02Z",
-        "media",
-        "Библиотека игр и лаунчер для Linux",
-    ),
-    (
-        "mikf/gallery-dl",
-        621,
-        117,
-        "2026-12-16T16:46:35Z",
-        "network",
-        "Загрузка галерей и подборок изображений из терминала",
-    ),
-    (
-        "ravachol/kew",
-        301,
-        44,
-        "2026-12-11T20:56:30Z",
-        "media",
-        "Музыкальный проигрыватель для терминала",
-    ),
-    (
-        "LGFae/awww",
-        490,
-        29,
-        "2026-12-01T00:26:01Z",
-        "utils",
-        "Управление обоями в Wayland",
-    ),
-    (
-        "dnkl/fnott",
-        195,
-        31,
-        "2026-12-14T13:53:04Z",
-        "utils",
-        "Уведомления рабочего стола Wayland",
-    ),
-    (
-        "forgejo-contrib/forgejo-cli",
-        592,
-        96,
-        "2026-12-15T16:31:08Z",
-        "dev",
-        "Клиент командной строки для Forgejo",
-    ),
-    (
-        "fairyglade/ly",
-        782,
-        85,
-        "2026-12-16T00:05:32Z",
-        "utils",
-        "Текстовый экран входа в систему",
-    ),
-    (
-        "naev/naev",
-        82,
-        27,
-        "2026-12-16T02:32:50Z",
-        "media",
-        "Космическая ролевая игра",
-    ),
+struct Pick {
+    key: &'static str,
+    stars: u64,
+    forks: u64,
+    updated: &'static str,
+    category: &'static str,
+    platforms: &'static [&'static str],
+    description: &'static str,
+}
+
+const PICKS: &[Pick] = &[
+    Pick {
+        key: "forgejo/forgejo",
+        stars: 5946,
+        forks: 1067,
+        updated: "2026-12-16T21:15:57Z",
+        category: "dev",
+        platforms: &["linux", "macos", "windows"],
+        description: "Сервер для совместной работы над Git-проектами",
+    },
+    Pick {
+        key: "dnkl/foot",
+        stars: 2399,
+        forks: 268,
+        updated: "2026-12-14T14:18:08Z",
+        category: "dev",
+        platforms: &["linux"],
+        description: "Терминал для Wayland",
+    },
+    Pick {
+        key: "dnkl/fuzzel",
+        stars: 1013,
+        forks: 89,
+        updated: "2026-12-14T13:49:30Z",
+        category: "utils",
+        platforms: &["linux"],
+        description: "Запуск приложений и поиск в Wayland",
+    },
+    Pick {
+        key: "kramo/cartridges",
+        stars: 73,
+        forks: 15,
+        updated: "2026-09-03T11:03:02Z",
+        category: "media",
+        platforms: &["linux"],
+        description: "Библиотека игр и лаунчер для Linux",
+    },
+    Pick {
+        key: "mikf/gallery-dl",
+        stars: 621,
+        forks: 117,
+        updated: "2026-12-16T16:46:35Z",
+        category: "network",
+        platforms: &["linux", "macos", "windows"],
+        description: "Загрузка галерей и подборок изображений из терминала",
+    },
+    Pick {
+        key: "ravachol/kew",
+        stars: 301,
+        forks: 44,
+        updated: "2026-12-11T20:56:30Z",
+        category: "media",
+        platforms: &["linux"],
+        description: "Музыкальный проигрыватель для терминала",
+    },
+    Pick {
+        key: "LGFae/awww",
+        stars: 490,
+        forks: 29,
+        updated: "2026-12-01T00:26:01Z",
+        category: "utils",
+        platforms: &["linux"],
+        description: "Управление обоями в Wayland",
+    },
+    Pick {
+        key: "dnkl/fnott",
+        stars: 195,
+        forks: 31,
+        updated: "2026-12-14T13:53:04Z",
+        category: "utils",
+        platforms: &["linux"],
+        description: "Уведомления рабочего стола Wayland",
+    },
+    Pick {
+        key: "forgejo-contrib/forgejo-cli",
+        stars: 592,
+        forks: 96,
+        updated: "2026-12-15T16:31:08Z",
+        category: "dev",
+        platforms: &["linux", "macos", "windows"],
+        description: "Клиент командной строки для Forgejo",
+    },
+    Pick {
+        key: "fairyglade/ly",
+        stars: 782,
+        forks: 85,
+        updated: "2026-12-16T00:05:32Z",
+        category: "utils",
+        platforms: &["linux"],
+        description: "Текстовый экран входа в систему",
+    },
+    Pick {
+        key: "naev/naev",
+        stars: 82,
+        forks: 27,
+        updated: "2026-12-16T02:32:50Z",
+        category: "media",
+        platforms: &["linux", "macos", "windows"],
+        description: "Космическая ролевая игра",
+    },
 ];
 
 pub(super) const LOCAL_TAG: &str = "Codeberg";
@@ -112,24 +133,28 @@ fn picks(query: &str) -> PagedRepos {
     let query = query.to_lowercase();
     let items: Vec<_> = PICKS
         .iter()
-        .filter(|(key, .., desc)| format!("{key} {desc}").to_lowercase().contains(&query))
-        .map(|(key, stars, forks, updated, category, description)| {
-            let (owner, repo) = key.split_once('/').unwrap();
+        .filter(|p| {
+            format!("{} {}", p.key, p.description)
+                .to_lowercase()
+                .contains(&query)
+        })
+        .map(|p| {
+            let (owner, repo) = p.key.split_once('/').unwrap();
             AppSummary {
                 owner: format!("{CODEBERG}/{owner}"),
                 repo: repo.into(),
                 name: repo.into(),
-                description: (*description).into(),
-                category: (*category).into(),
-                platforms: vec!["linux".into()],
-                stars: *stars,
-                forks: *forks,
+                description: p.description.into(),
+                category: p.category.into(),
+                platforms: p.platforms.iter().map(|plat| (*plat).into()).collect(),
+                stars: p.stars,
+                forks: p.forks,
                 open_issues: 0,
                 downloads: 0,
                 latest_version: String::new(),
                 best_format: LOCAL_TAG.into(),
                 license: "—".into(),
-                pushed_at: (*updated).into(),
+                pushed_at: p.updated.into(),
                 default_branch: String::new(),
                 is_new: false,
                 avatar_url: String::new(),
@@ -231,7 +256,12 @@ impl Forge {
         };
         page.items.retain(|app| {
             (filter.category == "all" || filter.category == app.category)
-                && (filter.platform == "all" || app.platforms.contains(&filter.platform))
+                && (filter.platform == "all"
+                    || app.platforms.is_empty()
+                    || app
+                        .platforms
+                        .iter()
+                        .any(|p| p.eq_ignore_ascii_case(&filter.platform)))
         });
         Ok((page, notice))
     }
@@ -287,7 +317,10 @@ mod tests {
             .expect(1)
             .mount(&server)
             .await;
-        let mut filter = CatalogFilter::default();
+        let mut filter = CatalogFilter {
+            platform: "all".into(),
+            ..Default::default()
+        };
         let cursor = SearchWindowCursor::default();
         let (page, msg) = forge.catalog_page(&db, &filter, &cursor).await.unwrap();
         assert!(msg.contains("Локальная") && !page.has_next_page && !page.items.is_empty());
@@ -357,5 +390,45 @@ mod tests {
         let (page, msg) = forge.catalog_page(&db, &filter, &cursor).await.unwrap();
         assert!(msg.contains("кэша"));
         assert_eq!(page.items[0].repo, "demo");
+    }
+
+    #[tokio::test]
+    async fn catalog_page_keeps_untagged_and_filters_linux_only_on_macos_and_windows() {
+        let server = MockServer::start().await;
+        let forge = provider(&server);
+        let dir = tempfile::tempdir().unwrap();
+        let db = StoreDb::open(&dir.path().join("cache.db")).unwrap();
+        let cursor = SearchWindowCursor::default();
+        Mock::given(path("/api/v1/repos/search"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": [
+                    {"name": "untagged", "owner": {"login": "alice"}},
+                    {"name": "linux-app", "owner": {"login": "bob"}, "description": "Linux only tool"}
+                ]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        for platform in ["macos", "windows"] {
+            let filter = CatalogFilter {
+                platform: platform.into(),
+                ..Default::default()
+            };
+            let (page, msg) = forge.catalog_page(&db, &filter, &cursor).await.unwrap();
+            assert!(msg.is_empty());
+            let names: Vec<_> = page.items.iter().map(|a| a.repo.as_str()).collect();
+            assert_eq!(names, vec!["untagged"]);
+        }
+
+        let linux_filter = CatalogFilter {
+            platform: "linux".into(),
+            ..Default::default()
+        };
+        let (linux_page, _) = forge
+            .catalog_page(&db, &linux_filter, &cursor)
+            .await
+            .unwrap();
+        assert_eq!(linux_page.items.len(), 2);
     }
 }
