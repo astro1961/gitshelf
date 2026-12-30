@@ -21,7 +21,6 @@
       <a href="#sources">Sources</a> ·
       <a href="#localization">Localization</a> ·
       <a href="#development">Development</a> ·
-      <a href="#roadmap">Roadmap</a> ·
       <a href="#support">Support</a>
     </strong>
   </p>
@@ -170,19 +169,6 @@ Live API smoke tests (opt-in, require network access):
 cargo test --lib live_aur -- --ignored --nocapture
 cargo test --lib live_flathub -- --ignored --nocapture
 ```
-
-<a id="roadmap"></a>
-## Roadmap
-
-See [ROADMAP.md](ROADMAP.md) for the detailed plan. Upcoming milestones:
-
-- [ ] **Packaging & Distribution**: AUR `PKGBUILD`, `.AppImage` releases, Flatpak manifest, and `aarch64` Linux builds.
-- [ ] **Cross-Platform Desktop Testing**: Production verification and polish for Windows and macOS native builds.
-- [ ] **Additional Sources**: F-Droid / IzzyOnDroid provider support.
-
-## Inspiration & Credits
-
-GitShelf was inspired by **[GitHub Store](https://github.com/rainxchzed/Github-Store)** and **[Komi-Store](https://github.com/komi-store/komi-store)** for the concept of turning Git releases into a clean, platform-aware app storefront, reimagined as a lightweight native **Rust + Slint** desktop application.
 
 <a id="support"></a>
 ## Support

@@ -21,7 +21,6 @@
       <a href="#sources">Источники</a> ·
       <a href="#localization">Локализация</a> ·
       <a href="#development">Разработка</a> ·
-      <a href="#roadmap">Дорожная карта</a> ·
       <a href="#support">Поддержка</a>
     </strong>
   </p>
@@ -170,19 +169,6 @@ Smoke-тесты реальных API (opt-in, требуют доступа в 
 cargo test --lib live_aur -- --ignored --nocapture
 cargo test --lib live_flathub -- --ignored --nocapture
 ```
-
-<a id="roadmap"></a>
-## Дорожная карта
-
-Подробный план смотрите в [ROADMAP.md](../../ROADMAP.md). Ближайшие цели:
-
-- [ ] **Пакеты и дистрибуция**: AUR `PKGBUILD`, релизы `.AppImage`, манифест Flatpak и сборки Linux `aarch64`.
-- [ ] **Тестирование кроссплатформенных сборок**: проверка на продакшене и полировка нативных сборок для Windows и macOS.
-- [ ] **Дополнительные источники**: поддержка F-Droid / IzzyOnDroid.
-
-## Вдохновение и благодарности
-
-GitShelf вдохновлён проектами **[GitHub Store](https://github.com/rainxchzed/Github-Store)** и **[Komi-Store](https://github.com/komi-store/komi-store)** — идеей превратить Git-релизы в удобный магазин приложений с учётом платформы, переосмысленной в виде лёгкого нативного десктопного приложения на **Rust + Slint**.
 
 <a id="support"></a>
 ## Поддержка проекта

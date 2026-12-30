@@ -21,7 +21,6 @@
       <a href="#sources">支持来源</a> ·
       <a href="#localization">界面语言</a> ·
       <a href="#development">开发与测试</a> ·
-      <a href="#roadmap">路线图</a> ·
       <a href="#support">赞助支持</a>
     </strong>
   </p>
@@ -170,19 +169,6 @@ cargo run --features screenshots -- --screenshot out.png --view grid --lang zh
 cargo test --lib live_aur -- --ignored --nocapture
 cargo test --lib live_flathub -- --ignored --nocapture
 ```
-
-<a id="roadmap"></a>
-## 路线图
-
-详细计划请查看 [ROADMAP.md](../../ROADMAP.md)。近期目标：
-
-- [ ] **打包与分发**：AUR `PKGBUILD`、`.AppImage` 发布包、Flatpak 清单与 Linux `aarch64` 构建。
-- [ ] **跨平台桌面测试**：Windows 与 macOS 原生构建的生产环境验证与打磨。
-- [ ] **更多来源**：支持 F-Droid / IzzyOnDroid。
-
-## 灵感与致谢
-
-GitShelf 受到 **[GitHub Store](https://github.com/rainxchzed/Github-Store)** 和 **[Komi-Store](https://github.com/komi-store/komi-store)** 的启发，借鉴了将 Git Release 转化为清晰、跨平台感知应用商店的理念，并以轻量的 **Rust + Slint** 原生桌面应用重新打造。
 
 <a id="support"></a>
 ## 赞助支持
