@@ -2,4 +2,5 @@
 *.psd
 *.png
 !docs/screenshots/*.png
+!docs/assets/*.png
 .DS_Store

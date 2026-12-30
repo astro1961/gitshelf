@@ -1,16 +1,55 @@
-# GitShelf
+<div align="center">
+  <img src="docs/assets/cover.jpg" alt="GitShelf" width="840" />
 
-[![Release](https://img.shields.io/github/v/release/astro1961/gitshelf?style=flat-square)](https://github.com/astro1961/gitshelf/releases)
-[![CI](https://img.shields.io/github/actions/workflow/status/astro1961/gitshelf/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/astro1961/gitshelf/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
-[![Built with Rust + Slint](https://img.shields.io/badge/Rust%20%2B%20Slint-native%20GUI-orange.svg?style=flat-square)](https://slint.dev)
+  <h3>Native App Store for GitHub, GitLab, Codeberg, Flathub &amp; AUR</h3>
 
-**A fast, native Linux app store for GitHub, GitLab, Codeberg/Forgejo, Flathub, and AUR — built with Rust and Slint. Zero Electron, zero WebView, single binary.**
+  <p>
+    <a href="https://github.com/astro1961/gitshelf/releases"><img src="https://img.shields.io/github/v/release/astro1961/gitshelf?style=flat&logo=github&label=Release" alt="Release" /></a>
+    <a href="https://github.com/astro1961/gitshelf/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/astro1961/gitshelf/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI" alt="CI" /></a>
+    <a href="https://slint.dev"><img src="https://img.shields.io/badge/Rust%20%2B%20Slint-Native%20GUI-f97316?style=flat&logo=rust&logoColor=white" alt="Built with Rust + Slint" /></a>
+    <a href="#overview"><img src="https://img.shields.io/badge/Linux-Tested%20on%20Omarchy-3b82f6?style=flat&logo=linux&logoColor=white" alt="Linux — Tested on Omarchy" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-22c55e?style=flat&logo=opensourceinitiative&logoColor=white" alt="License: MIT" /></a>
+    <a href="#support"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-FFDD00?style=flat&logo=buymeacoffee&logoColor=black" alt="Buy Me a Coffee" /></a>
+  </p>
 
-Browse releases with infinite scroll, read rich natively rendered READMEs with inline images and Lightbox zoom, pick the right release asset for your Linux architecture (or grab Windows/macOS/Android builds), translate READMEs on the fly, and install, update, or uninstall apps cleanly in one click.
+  <p>
+    <strong>
+      <a href="#overview">Overview</a> ·
+      <a href="#features">Features</a> ·
+      <a href="#screenshots">Screenshots</a> ·
+      <a href="#installation">Installation</a> ·
+      <a href="#sources">Sources</a> ·
+      <a href="#localization">Localization</a> ·
+      <a href="#development">Development</a> ·
+      <a href="#roadmap">Roadmap</a> ·
+      <a href="#support">Support</a>
+    </strong>
+  </p>
+
+  <p>
+    <strong>English</strong> ·
+    <a href="docs/i18n/README.ru.md">Русский</a> ·
+    <a href="docs/i18n/README.uk.md">Українська</a> ·
+    <a href="docs/i18n/README.zh.md">中文</a>
+  </p>
+</div>
+
+<a id="overview"></a>
+## Overview
+
+<img src="docs/assets/logo.png" alt="GitShelf logo" width="108" align="right" />
+
+**GitShelf** is a native GitHub app store written in **Rust** (powered by **Slint** — zero Electron, zero WebView, single binary). It also supports **GitLab**, **Codeberg**, **Flathub**, and **AUR**.
+
+It runs natively on **Linux** and is tested on Arch-based **[Omarchy](https://omarchy.org)**; **Windows** and **macOS** builds are available, but have not yet been tested in production. GitShelf renders rich descriptions directly from each repository's `README.md` and includes built-in translation providers to translate descriptions on the fly.
+
+Inspired by **[komi-store](https://github.com/komi-store/komi-store)** and **[github-store](https://github.com/rainxchzed/Github-Store)**, the goal of this project is to improve the user experience of discovering and installing apps from GitHub and make open-source projects by independent developers more accessible to everyday users.
+
+<br clear="right" />
 
 ![GitShelf Discovery Grid](docs/screenshots/grid.png)
 
+<a id="features"></a>
 ## Why GitShelf?
 
 - **Truly native desktop performance** — Compiled Rust + Slint UI (~15 MB binary, low RAM footprint, instant startup) with crisp 2px pixel-bordered styling, Catppuccin Mocha default theme, and live [Omarchy](https://omarchy.org) `colors.toml` theme hot-reload.
@@ -20,6 +59,7 @@ Browse releases with infinite scroll, read rich natively rendered READMEs with i
 - **Built-in README translation** — Translate app descriptions and READMEs with DeepL, Google Translate, LibreTranslate, OpenAI-compatible LLMs, Yandex, or Microsoft while protecting fenced code blocks and caching results in SQLite.
 - **Multi-language UI** — American English (`EN`) by default, plus Russian (`RU`), Ukrainian (`UA`), and Chinese (`ZH`), with `AUTO` system locale detection and instant live switching in Settings.
 
+<a id="screenshots"></a>
 ## Screenshots
 
 ### App Detail, Release Picker & Native README
@@ -28,6 +68,7 @@ Browse releases with infinite scroll, read rich natively rendered READMEs with i
 ### Multi-Service Accounts, Auth & Settings
 ![GitShelf Settings](docs/screenshots/settings.png)
 
+<a id="installation"></a>
 ## Installation
 
 ### Prebuilt Linux Binary (x86_64)
@@ -43,6 +84,9 @@ chmod +x gitshelf-linux-x86_64.AppImage
 tar -xzf gitshelf-linux-x86_64.tar.gz
 install -Dm755 gitshelf/gitshelf ~/.local/bin/gitshelf
 ```
+
+> [!NOTE]
+> Linux (Arch-based **Omarchy**) is the primary tested platform. Windows and macOS CI/release builds are available, but have not yet been tested in production.
 
 ### Build from Source (Linux)
 
@@ -61,6 +105,7 @@ This builds the release binary and installs:
 
 For local development, run `./scripts/install-local.sh --link` once so the launcher symlinks directly to `target/release/gitshelf` after every `cargo build --release`.
 
+<a id="sources"></a>
 ## Supported Sources
 
 | Source | Discovery & Search | Auth & Starring | Installation |
@@ -73,11 +118,12 @@ For local development, run `./scripts/install-local.sh --link` once so the launc
 
 ### Source Notes
 
-- **Smart Release Picker**: Shows supported OS chips (`LINUX`, `WINDOWS`, `MACOS`, `ANDROID`) in the app header and automatically selects the best asset for your Linux architecture. Toggle `[ ] ALL PLATFORMS` to download builds for other operating systems straight into `~/Downloads` (using atomic non-overwriting filenames).
-- **Source-only projects**: When a repository ships no prebuilt Linux binaries, GitShelf automatically extracts the installation section and primary one-liner command from its README.
+- **Smart Release Picker**: Shows supported OS chips (`LINUX`, `WINDOWS`, `MACOS`, `ANDROID`) in the app header and automatically selects the best asset for your architecture. Toggle `[ ] ALL PLATFORMS` to download builds for other operating systems straight into `~/Downloads` (using atomic non-overwriting filenames).
+- **Source-only projects**: When a repository ships no prebuilt binaries, GitShelf automatically extracts the installation section and primary one-liner command from its README.
 - **Background sync & New Releases**: Configure independent update-check and new-releases intervals (including `OFF`) in **Settings → Install & Sync**. Opening **New Releases** clears the unread badge and persists seen repositories in SQLite.
 - **Wayland / Hyprland input** — Touchpad scrolling follows each frame and glides briefly after a quick swipe. Discrete wheel steps use Slint's standard scrolling. Clipboard support uses `wl-paste`/`wl-copy` with an `xclip`/`xsel` fallback. Keyboard shortcuts work across Latin and Cyrillic layouts.
 
+<a id="localization"></a>
 ## Interface Localization
 
 Switch languages immediately in **Settings → Interface & Cache** (`AUTO`, `EN`, `RU`, `UA`, `ZH`) without restarting.
@@ -100,6 +146,7 @@ GITSHELF_LANG=en gitshelf
 | Desktop entries | `~/.local/share/applications/gitshelf-*.desktop` |
 | Image cache (auto-pruned at 150 MB) | `~/.cache/gitshelf/images/` |
 
+<a id="development"></a>
 ## Development & Tests
 
 ```bash
@@ -124,17 +171,31 @@ cargo test --lib live_aur -- --ignored --nocapture
 cargo test --lib live_flathub -- --ignored --nocapture
 ```
 
+<a id="roadmap"></a>
 ## Roadmap
 
 See [ROADMAP.md](ROADMAP.md) for the detailed plan. Upcoming milestones:
 
-- [ ] **Packaging & Distribution (`v0.3`)**: AUR `PKGBUILD`, `.AppImage` releases, and `aarch64` Linux builds.
-- [ ] **Cross-Platform Desktop (`v0.3`)**: Native Windows and macOS installers & builds.
+- [ ] **Packaging & Distribution**: AUR `PKGBUILD`, `.AppImage` releases, Flatpak manifest, and `aarch64` Linux builds.
+- [ ] **Cross-Platform Desktop Testing**: Production verification and polish for Windows and macOS native builds.
 - [ ] **Additional Sources**: F-Droid / IzzyOnDroid provider support.
 
 ## Inspiration & Credits
 
 GitShelf was inspired by **[GitHub Store](https://github.com/rainxchzed/Github-Store)** and **[Komi-Store](https://github.com/komi-store/komi-store)** for the concept of turning Git releases into a clean, platform-aware app storefront, reimagined as a lightweight native **Rust + Slint** desktop application.
+
+<a id="support"></a>
+## Support
+
+If you find GitShelf useful and want to support independent open-source development, you can buy me a coffee:
+
+<p>
+  <img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-USDT%20(TRC--20)%20%2F%20TRX-FFDD00?style=flat&logo=buymeacoffee&logoColor=black" alt="Buy Me a Coffee" height="22" />
+</p>
+
+```text
+TAexfhEYR5xDgCrf9R923BnUX5XRR3PN32
+```
 
 ## License
 
