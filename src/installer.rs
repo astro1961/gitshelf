@@ -1433,9 +1433,12 @@ impl AppInstaller {
 
         if let Some((staged_app, bundle_name)) = bundle_spec {
             let (bundle_parent, stage_parent) = if cfg.create_desktop_entry {
-                (&self.paths.applications_dir, &self.paths.applications_dir)
+                (
+                    self.paths.applications_dir.as_path(),
+                    self.paths.applications_dir.as_path(),
+                )
             } else {
-                (app_dir, &self.paths.apps_root)
+                (app_dir, self.paths.apps_root.as_path())
             };
             let final_app_path = bundle_parent.join(&bundle_name);
             let exists = fs::symlink_metadata(&final_app_path).is_ok();

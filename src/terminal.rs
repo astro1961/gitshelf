@@ -325,7 +325,7 @@ mod tests {
             let bytes = input.as_bytes();
             assert_eq!(bytes.len() % 4, 0);
             let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
-            for chunk in bytes.chunks_exact(4) {
+            for chunk in bytes.as_chunks::<4>().0 {
                 let n = (val(chunk[0]) << 18)
                     | (val(chunk[1]) << 12)
                     | (if chunk[2] == b'=' { 0 } else { val(chunk[2]) } << 6)
@@ -351,8 +351,11 @@ mod tests {
         let raw = decode_base64(&encoded);
         assert_eq!(raw.len() % 2, 0);
         let units: Vec<u16> = raw
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_le_bytes)
             .collect();
         let decoded = String::from_utf16(&units).unwrap();
         assert_eq!(

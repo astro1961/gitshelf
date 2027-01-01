@@ -4,17 +4,17 @@
 
 Обнаружено при разборе падения workflow `CI` после пуша `2d9a7fc` (`docs: add CONTRIBUTING.md guide`):
 
-- [ ] **P1 · Clippy на Rust 1.101.0 (`clippy::chunks_exact_to_as_chunks`, `-D warnings`) — Linux / Windows / macOS.**
+- [x] **P1 · Clippy на Rust 1.101.0 (`clippy::chunks_exact_to_as_chunks`, `-D warnings`) — Linux / Windows / macOS.**
   В [`src/terminal.rs`](../src/terminal.rs#L328-L355) (тест `encodes_powershell_command_as_utf16le_base64`):
   - строка 328: заменить `bytes.chunks_exact(4)` на `bytes.as_chunks::<4>().0`;
-  - строка 354: заменить `raw.chunks_exact(2)` на `raw.as_chunks::<2>().0.iter()`.
-- [ ] **P1 · Ошибка компиляции `E0308` на macOS (`target_os = "macos"`).**
+  - строка 354: заменить `raw.chunks_exact(2)` на `raw.as_chunks::<2>().0.iter().copied().map(u16::from_le_bytes)`.
+- [x] **P1 · Ошибка компиляции `E0308` на macOS (`target_os = "macos"`).**
   В [`src/installer.rs`](../src/installer.rs#L1435-L1439): ветка `if` возвращает `(&PathBuf, &PathBuf)`, а `else` — `(&Path, &PathBuf)`. Привести обе ветки к `(&Path, &Path)` через `.as_path()`.
-- [ ] **P2 · Убрать предупреждение Cargo и лишние прогоны CI для доков (опционально).**
+- [x] **P2 · Убрать предупреждение Cargo и лишние прогоны CI для доков (опционально).**
   - Удалить дублирующий `homepage` в [`Cargo.toml`](../Cargo.toml#L8-L9) (совпадает с `repository`).
   - Добавить `paths-ignore` (`**.md`, `docs/**`) в [`.github/workflows/ci.yml`](../.github/workflows/ci.yml#L3-L6), чтобы правки документации не запускали полный 3-OS билд.
   - Примечание: в ране `52747057091` джоба `macOS arm64` дополнительно отвалилась по таймауту выдачи GitHub hosted runner (временный сбой GitHub), а `actions/checkout@v4` выдаёт предупреждение о переходе на Node.js 24 (можно обновить при следующем обновлении workflow).
-- [ ] **Проверка:** прогнать `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets --all-features -- -D warnings`, `cargo test --locked --all-features`, запушить и проверить зелёный CI на всех 3 ОС.
+- [ ] **Проверка:** локальные `cargo fmt`, `cargo clippy`, `cargo test` и `--screenshot` smoke пройдены; осталось запушить в `origin` и проверить зелёный CI на всех 3 ОС.
 
 ---
 

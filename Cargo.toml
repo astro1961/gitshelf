@@ -6,7 +6,6 @@ description = "Native cross-platform app store for GitHub, GitLab, Codeberg, Fla
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/astro1961/gitshelf"
-homepage = "https://github.com/astro1961/gitshelf"
 keywords = ["github", "store", "linux", "macos", "windows"]
 categories = ["gui", "command-line-utilities"]
 
